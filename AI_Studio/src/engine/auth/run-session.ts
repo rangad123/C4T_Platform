@@ -75,11 +75,12 @@ export default async function renewSignIn(config: FullConfig): Promise<void> {
     const user = process.env.TEST_USERNAME;
     const pass = process.env.TEST_PASSWORD;
     if (!file || !user || !pass) return;
-    const use = (config.projects[0]?.use ?? {}) as { channel?: string; launchOptions?: Record<string, unknown> };
+    const use = (config.projects[0]?.use ?? {}) as { channel?: string; launchOptions?: Record<string, unknown>; proxy?: { server: string; bypass?: string } };
     const browser = await chromium.launch({ headless: process.env.PW_HEADLESS !== "false", ...(use.channel ? { channel: use.channel } : {}), ...(use.launchOptions ?? {}) }).catch(() => undefined);
     if (!browser) return;
     try {
-        const context = await browser.newContext({ storageState: file, serviceWorkers: "block", acceptDownloads: false });
+        // The run's proxy (a runner's address guard) holds for this browser too: the sign-in it renews may be sent on anywhere by a redirect.
+        const context = await browser.newContext({ storageState: file, serviceWorkers: "block", acceptDownloads: false, ...(use.proxy ? { proxy: use.proxy } : {}) });
         const page = await context.newPage();
         const open = async () => {
             await page.goto(CHECK_URL, { waitUntil: "domcontentloaded", timeout: 30_000 });

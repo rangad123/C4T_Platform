@@ -150,7 +150,8 @@ function secHeaders(calls, expected) {
     // Plain http cannot have HSTS, so it is only judged on https responses.
     if (want.has("hsts") && /^https:/i.test(c.url)) {
         const hsts = String(h["strict-transport-security"] || "");
-        const age = /max-age\s*=\s*(\d+)/i.exec(hsts);
+        // The header's grammar allows a quoted value (max-age="31536000").
+        const age = /max-age\s*=\s*"?(\d+)/i.exec(hsts);
         if (!hsts.trim()) lines.push("- [low] Strict-Transport-Security is missing on this https site, so browsers may try plain http. Add Strict-Transport-Security: max-age=31536000.");
         else if (!age || Number(age[1]) < 15552000) lines.push("- [low] Strict-Transport-Security lasts under 6 months, which weakens it. Use max-age=31536000 or more.");
     }

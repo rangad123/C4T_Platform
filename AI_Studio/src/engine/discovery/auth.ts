@@ -8,6 +8,7 @@ import { activityLine } from "../frames/activity.js";
 import type { FrameSink } from "../frames/sink.js";
 import { secondsLeft, totp } from "../identity/totp.js";
 import { settle, type BrowserSession } from "./browser.js";
+import { routePath } from "./network.js";
 import { captchaMessage, detectCaptcha } from "../auth/captcha.js";
 import { SIGN_IN_PATH } from "../auth/storage-state.js";
 import { readEmail } from "../auth/mail-rpc.js";
@@ -190,7 +191,7 @@ export async function offersSignOut(page: Page): Promise<boolean> {
  */
 async function nameFirstStep(page: Page): Promise<{ field: Locator; next: Locator } | undefined> {
     if (await hasPasswordField(page)) return undefined;
-    const onSignInPage = SIGN_IN_PATH.test(new URL(page.url()).pathname);
+    const onSignInPage = SIGN_IN_PATH.test(routePath(page.url()));
     const field = page.locator(onSignInPage ? `${NAME_FIRST_FIELD}, ${NAME_FIRST_ON_SIGN_IN_PAGE}` : NAME_FIRST_FIELD).first();
     if (!(await field.count().catch(() => 0))) return undefined;
     const form = field.locator("xpath=ancestor::form[1]");
@@ -269,7 +270,7 @@ async function signInFrom(page: Page, startUrl: string, creds: Credentials, fram
             remembered = "failed";
             // The usual search, and a second try only on another page (the same form twice would only fail twice).
             const other = await findSignIn(page, startUrl);
-            if (!other.ok || new URL(page.url()).pathname === r.loginPath) return { ...r, remembered };
+            if (!other.ok || routePath(page.url()) === r.loginPath) return { ...r, remembered };
             return { ...(await signInHere(page, creds, frames, startUrl)), remembered };
         }
         remembered = "not-found";
@@ -304,7 +305,8 @@ function offSite(page: Page, startUrl: string): LoginResult | undefined {
 async function signInHere(page: Page, creds: Credentials, frames: FrameSink | undefined, startUrl: string): Promise<LoginResult> {
     const away = offSite(page, startUrl);
     if (away) return away;
-    const loginPath = new URL(page.url()).pathname;
+    // With its hash route or routing value: "/" alone is the home page of an app whose sign-in is at /#/login or ?route=account/login.
+    const loginPath = routePath(page.url());
     // An emailed code counts only when it arrived after this sign-in started.
     const since = Date.now();
     // A captcha is never solved: the sign-in stops with a plain finding (hard sign-ins, ../auth/captcha.ts).

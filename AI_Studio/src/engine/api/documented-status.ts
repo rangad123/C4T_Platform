@@ -11,6 +11,9 @@ import type { Step, TestSpec } from "../spec/schema.js";
 import type { ApiEndpointModel, OpenApiOperation } from "../understanding/app-model.js";
 import type { ScriptRun } from "../validation/runner.js";
 
+/** A documented status as a number; OpenAPI's range keys ("2XX") stand for the first of their class (200). "default" is NaN. */
+export const statusNumber = (status: string): number => (/^[1-5]XX$/i.test(status) ? Number(status[0]) * 100 : Number(status));
+
 export function streamingReason(ep: Pick<ApiEndpointModel, "spec">): string | undefined {
     const responses = ep.spec?.responses ?? [];
     if (responses.some((r) => r.status === "101")) return "a WebSocket upgrade: request tests cannot hold its connection, so it is not tested here";
@@ -23,7 +26,8 @@ export function happyStatus(ep: Pick<ApiEndpointModel, "spec" | "source" | "stat
     // A call seen succeeding expects success, whatever came first: an app asks GET /api/me on its sign-in page too, and is answered 401
     // there. A 304 is the browser's cache revalidating a success.
     if (ep.source === "network") return { check: "statusClass", expected: ep.statuses.some((s) => (s >= 200 && s < 300) || s === 304) ? "2xx" : `${String(ep.statuses[0] ?? 200).charAt(0)}xx` };
-    const listed = (ep.spec?.responses ?? []).map((r) => Number(r.status)).filter((n) => Number.isInteger(n) && n >= 100).sort((a, b) => a - b);
+    // A range key ("2XX") counts as its class: "2XX" and "404" list a success.
+    const listed = (ep.spec?.responses ?? []).map((r) => statusNumber(r.status)).filter((n) => Number.isInteger(n) && n >= 100).sort((a, b) => a - b);
     if (!listed.length || listed.some((n) => n >= 200 && n < 300)) return { check: "statusClass", expected: "2xx" };
     if (listed.length === 1) return { check: "status", expected: listed[0]! };
     return { check: "statusClass", expected: `${String(listed[0]).charAt(0)}xx` };

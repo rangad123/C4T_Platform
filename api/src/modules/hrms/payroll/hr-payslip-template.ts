@@ -37,6 +37,8 @@ export interface PayslipSnapshot {
      *  prorated a partial month — treated as "full month" by the template. */
     workingDaysPaid?: number
     workingDaysInMonth?: number
+    /** Approved unpaid leave taken out of the paid days; absent on older snapshots. */
+    unpaidLeaveDays?: number
   }
   deductions: {
     tdsMonthly: number
@@ -84,7 +86,10 @@ function prorationNote(earnings: PayslipSnapshot['earnings']): string {
   ) {
     return ''
   }
-  return `<p class="proration-note">Prorated: paid for ${workingDaysPaid} of ${workingDaysInMonth} working days this month.</p>`
+  const unpaid = earnings.unpaidLeaveDays ?? 0
+  const unpaidNote =
+    unpaid > 0 ? ` ${unpaid} ${unpaid === 1 ? 'day was' : 'days were'} unpaid leave.` : ''
+  return `<p class="proration-note">Prorated: paid for ${workingDaysPaid} of ${workingDaysInMonth} working days this month.${unpaidNote}</p>`
 }
 
 export function renderPayslipHtml(snapshot: PayslipSnapshot): string {

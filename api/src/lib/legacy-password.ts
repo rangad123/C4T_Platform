@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { PasswordAlgo } from '@prisma/client'
 import { env } from '../config/env.js'
+import { verifyPassword } from './password.js'
 
 /**
  * Verification for passwords carried over from the legacy MySQL platform.
@@ -119,4 +120,19 @@ export function verifyLegacyPassword(
 /** True when this algorithm must be upgraded after a successful verification. */
 export function isLegacyAlgo(algo: PasswordAlgo): boolean {
   return algo === PasswordAlgo.LEGACY_MD5 || algo === PasswordAlgo.LEGACY_SHA1
+}
+
+/**
+ * Checks a password against whatever the row stores, Argon2 or legacy. Every
+ * "type your current password" check goes through here, not `verifyPassword`
+ * alone: a migrated account that signs in with Google keeps its legacy digest,
+ * which Argon2 reads as a wrong password even when it is the right one.
+ */
+export async function verifyStoredPassword(
+  stored: { passwordHash: string; passwordAlgo: PasswordAlgo },
+  plain: string,
+): Promise<boolean> {
+  return isLegacyAlgo(stored.passwordAlgo)
+    ? verifyLegacyPassword(stored.passwordAlgo, stored.passwordHash, plain)
+    : verifyPassword(stored.passwordHash, plain)
 }

@@ -109,7 +109,8 @@ async function keyboardChecks(page) {
         await page.keyboard.press("Shift+Tab");
         const back = await look();
         if (back.at < 0 || !ids.includes(back.at)) return null;
-        return { id: KEYBOARD_TRAP_RULE, impact: "serious", help: "Keyboard focus cannot leave this part of the page with Tab or Shift+Tab (WCAG 2.1.2)", nodes: await describe(ids) };
+        // critical (high severity): a keyboard user cannot go on at all, like axe's blocking rules.
+        return { id: KEYBOARD_TRAP_RULE, impact: "critical", help: "Keyboard focus cannot leave this part of the page with Tab or Shift+Tab (WCAG 2.1.2)", nodes: await describe(ids) };
     };
     const walk = async () => {
         const order = [];

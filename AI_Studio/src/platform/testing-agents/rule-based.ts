@@ -26,10 +26,22 @@ export function runsWithoutAi(agentId: string | null | undefined, targets: reado
 const FOUND_PROBLEMS = "Every test ran and gave a result: ";
 /** That note: a fixed rule's finding is a result, so the run completed and found problems. */
 export const foundProblemsNote = (found: number, total: number): string => `${FOUND_PROBLEMS}${found} of ${total} found a problem.`;
+/** First words of the note of a Localization run that checked every page it opened and found something to review: it makes no tests. */
+const PAGES_CHECKED = "Every page was checked in every language: ";
+export const pagesCheckedNote = (findings: number): string => `${PAGES_CHECKED}${findings === 1 ? "1 finding" : `${findings} findings`} to review.`;
+export const isPagesCheckedNote = (error: string | null | undefined): boolean => (error ?? "").startsWith(PAGES_CHECKED);
+/** First words of the note of a Localization run some of whose pages (one address in one language each) could not be checked. */
+const PAGES_NOT_CHECKED = "Not every page could be checked in every language: ";
+export const pagesNotCheckedNote = (notChecked: number, asked: number, whatWentWrong: string): string => `${PAGES_NOT_CHECKED}${notChecked} of ${asked} ${notChecked === 1 ? "was" : "were"} not checked.${whatWentWrong}`;
+/** How many pages that note says were not checked; undefined for any other note. */
+export const pagesNotChecked = (error: string | null | undefined): number | undefined => {
+    const m = (error ?? "").startsWith(PAGES_NOT_CHECKED) ? /^(\d+) of /.exec(error!.slice(PAGES_NOT_CHECKED.length)) : null;
+    return m ? Number(m[1]) : undefined;
+};
 /**
  * A run that completed and found problems: never "partly completed". Its job still ends PARTIALLY_COMPLETED, so triggers, runbooks and
  * gates count its problems as before; only the words differ.
  */
 export const completedWithProblems = (job: { status: string; error?: string | null }): boolean => job.status === "PARTIALLY_COMPLETED" && isFoundProblemsNote(job.error);
 /** The job's error is that note: nothing went wrong, so the run page shows it as no problem. */
-export const isFoundProblemsNote = (error: string | null | undefined): boolean => (error ?? "").startsWith(FOUND_PROBLEMS);
+export const isFoundProblemsNote = (error: string | null | undefined): boolean => (error ?? "").startsWith(FOUND_PROBLEMS) || isPagesCheckedNote(error);

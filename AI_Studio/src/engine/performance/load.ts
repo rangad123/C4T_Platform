@@ -22,7 +22,7 @@
  * judge the math with a virtual clock.
  */
 import type { DraftSpec } from "../api/test-specs.js";
-import { fillPath, queryFor } from "../api/test-specs.js";
+import { fillPath, queryFor, withRequiredHeaders } from "../api/test-specs.js";
 import type { Step, TestSpec } from "../spec/schema.js";
 import type { ApiEndpointModel } from "../understanding/app-model.js";
 import type { ScriptRun } from "../validation/runner.js";
@@ -366,7 +366,8 @@ export function generateLoadSpecs(endpoints: ApiEndpointModel[], opts: LoadGenOp
             source: { origin: "performance-check" },
         });
     }
-    return out;
+    // A request without a required header (X-Tenant-Id) is refused: the load check would only time refusals.
+    return withRequiredHeaders(out, endpoints);
 }
 
 /** A failed run is a load finding only when the failing step is the load check and its error is the check's own message. */

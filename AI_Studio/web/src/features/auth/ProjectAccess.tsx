@@ -29,7 +29,7 @@ export function AccessBadge({ access }: { access?: ProjectAccessView }) {
 }
 
 /** Per-project access for one person: all projects, or only some with a role in each (PUT /api/users/:userId/projects). */
-export function ProjectAccessEditor({ person, projects, onSaved }: { person: Person; projects: ProjectRow[] | null; onSaved: () => void }) {
+export function ProjectAccessEditor({ person, projects, projectsProblem, onRetryProjects, onSaved }: { person: Person; projects: ProjectRow[] | null; /** Why the projects could not be read. */ projectsProblem?: string | null; onRetryProjects?: () => void; onSaved: () => void }) {
     const start = person.access ?? { mode: "all" as const };
     const [mode, setMode] = useState<"all" | "only">(start.mode);
     const [chosen, setChosen] = useState<Map<string, Role>>(() => new Map((start.projects ?? []).map((p) => [p.projectId, ORDER.indexOf(p.role) > ORDER.indexOf(person.role) ? person.role : p.role])));
@@ -93,7 +93,11 @@ export function ProjectAccessEditor({ person, projects, onSaved }: { person: Per
                             <span className="t-card">Projects and the role in each</span>
                             <HelpTip label="Role in a project" text={ROLE_TIP(person.role)} />
                         </div>
-                        {!projects ? (
+                        {!projects && projectsProblem ? (
+                            <Callout tone="warning" title="Could not load the projects" actions={onRetryProjects && <Button size="sm" onClick={onRetryProjects}>Try again</Button>}>
+                                {projectsProblem}
+                            </Callout>
+                        ) : !projects ? (
                             <p className="t-meta">Loading projects…</p>
                         ) : projects.length === 0 ? (
                             <p className="t-meta">No projects yet. Create one first, then choose it here.</p>
@@ -127,7 +131,7 @@ export function ProjectAccessEditor({ person, projects, onSaved }: { person: Per
                 )}
                 {note && <Callout tone={note.tone}>{note.text}</Callout>}
                 <div className="row">
-                    <Button size="sm" variant="primary" loading={busy} onClick={() => void save()} tip="Takes effect at once, also for their API tokens.">
+                    <Button size="sm" variant="primary" loading={busy} disabled={mode === "only" && !projects} onClick={() => void save()} tip="Takes effect at once, also for their API tokens.">
                         Save access
                     </Button>
                 </div>

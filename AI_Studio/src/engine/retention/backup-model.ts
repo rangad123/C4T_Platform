@@ -105,7 +105,8 @@ export const ProjectDocSchema = z.object({
 });
 
 export const TestEntrySchema = z.object({
-    testKey: z.string().min(1).max(60),
+    // The key becomes the test's file names (scripts, baselines, evidence, a run's files), so it is a name, never a path.
+    testKey: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,59}$/, "a test key uses letters, digits, - or _"),
     suite: z.object({ name: z.string().min(1).max(120), slug: z.string().min(1).max(60) }),
     framework: z.string().min(1).max(40),
     spec: z.unknown(),

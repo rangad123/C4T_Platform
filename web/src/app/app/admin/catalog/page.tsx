@@ -306,7 +306,9 @@ export default async function CatalogPage({
         >
           {params.error === 'duplicate'
             ? 'That entry already exists.'
-            : 'Could not save that entry. Try again.'}
+            : params.error === 'forbidden'
+              ? 'Changing these lists needs the catalog.write permission.'
+              : 'Could not save that entry. Try again.'}
         </p>
       ) : null}
 

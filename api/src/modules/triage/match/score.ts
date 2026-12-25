@@ -171,7 +171,7 @@ export function scoreDeterministic(a: MatchFacts, b: MatchFacts): Verdict | null
     phrases.push('the same test case')
   }
 
-  if (signals.length === 0) return null
+  if (signals.every((s) => s.signal === 'component')) return null
 
   // Each extra corroborating signal adds a little, inside the kind's band.
   const extra = (used: number) => Math.max(0, signals.length - used) * 2

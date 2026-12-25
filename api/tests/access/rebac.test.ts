@@ -302,7 +302,16 @@ describe('project managers on creation', () => {
 
     // `subFull` holds project.write; `subLimited` only reads, so gains nothing.
     const body = (title: string) => ({ title, organisationId: world.orgA.id })
+    // `subFull` also holds project.scope_to_assigned, so it creates projects only for
+    // an organisation it manages a project of (owner decision 48, round 9).
+    await subFull.post('/v1/projects', body('Out of scope')).expect(404)
+    await prisma.managerAssignment.create({
+      data: { managerId: subFull.userId, projectId: world.projectA.id },
+    })
     const byFull = await subFull.post('/v1/projects', body('Made by full sub-admin')).expect(201)
+    await prisma.managerAssignment.delete({
+      where: { managerId_projectId: { managerId: subFull.userId, projectId: world.projectA.id } },
+    })
     expect(await managersOf(byFull.body.data.id)).toEqual([{ managerId: subFull.userId }])
     const byLimited = await subLimited.post('/v1/projects', body('Made by limited')).expect(201)
     expect(await managersOf(byLimited.body.data.id)).toEqual([])

@@ -31,6 +31,31 @@ describe("form purpose", () => {
     it("still reads the password-only second step of a sign-in as sign-in", () => {
         expect(form([field("password", "Password")], "https://h.test/login/password")).toBe("login");
     });
+
+    it("reads a sign-up that asks for the password once as a sign-up (round 8)", () => {
+        // Who you are and your email, then one password (GitHub, most SaaS sign-ups).
+        expect(form([field("text", "Username", "login"), field("email", "Email"), field("password", "Password")], "https://h.test/users")).toBe("signup");
+        expect(form([field("text", "Full name"), field("email", "Work email"), field("password", "Password")], "https://h.test/users")).toBe("signup");
+        // Email and one password on a sign-up address (Devise's /users/sign_up too).
+        expect(form([field("email", "Email"), field("password", "Password")], "https://h.test/signup")).toBe("signup");
+        expect(form([field("email", "Email"), field("password", "Password")], "https://h.test/users/sign_up")).toBe("signup");
+        expect(form([field("email", "Email"), field("password", "Password")], "https://h.test/create-account")).toBe("signup");
+        // Sign-ins stay sign-ins: one name or email, also beside a workspace field or under a "users" address.
+        expect(form([field("text", "Email or username"), field("password", "Password")], "https://h.test/users/sign_in")).toBe("login");
+        expect(form([field("text", "Workspace"), field("email", "Email"), field("password", "Password")], "https://h.test/session")).toBe("login");
+        expect(form([field("text", "Username"), field("password", "Password")], "https://h.test/")).toBe("login");
+    });
+
+    it("reads a multi-tenant sign-in (company, organisation or account name, email, one password) as a sign-in", () => {
+        expect(form([field("text", "Company name"), field("email", "Email"), field("password", "Password")], "https://h.test/session")).toBe("login");
+        expect(form([field("text", "Organization name", "org_name"), field("email", "Email"), field("password", "Password")], "https://h.test/session")).toBe("login");
+        expect(form([field("text", "Account name"), field("email", "Email"), field("password", "Password")], "https://h.test/session")).toBe("login");
+        // A real sign-up that asks who you are stays a sign-up.
+        expect(form([field("text", "Full name", "name"), field("email", "Email"), field("password", "Password")], "https://h.test/users")).toBe("signup");
+        expect(form([field("text", "Your name"), field("email", "Email"), field("password", "Password")], "https://h.test/users")).toBe("signup");
+        // The most common sign-up of all: just "Name", email and one password.
+        expect(form([field("text", "Name", "name"), field("email", "Email"), field("password", "Password")], "https://h.test/users")).toBe("signup");
+    });
 });
 
 import { inIncludedPaths } from "../../../src/engine/discovery/crawler.js";

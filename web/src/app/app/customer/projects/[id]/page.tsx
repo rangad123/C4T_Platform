@@ -32,6 +32,7 @@ import { Select } from '@/components/ds/forms/Select'
 import { Textarea } from '@/components/ds/forms/Textarea'
 import { Checkbox } from '@/components/ds/forms/Checkbox'
 import { TrackedForm } from '@/components/ds/forms/TrackedForm'
+import { BuildBugVisibilityField } from '@/components/projects/BuildBugVisibilityField'
 import { serverFetch, serverFetchOrNull } from '@/lib/api/server'
 import { loadList, parsePage } from '@/lib/admin/list'
 import { requireRole } from '@/lib/auth/session'
@@ -361,6 +362,8 @@ export default async function CustomerProjectDetailPage({
     edit?: string
     buildId?: string
     notice?: string
+    /** The API's sentence for a refused brief or build save. */
+    detail?: string
     /** The tester being rated, when the rating dialog is open. */
     rate?: string
     /** Tester id whose "award a badge" modal is open. */
@@ -586,6 +589,14 @@ export default async function CustomerProjectDetailPage({
   const transitions = allowedTransitions(project.status).filter(
     (next) => project.status === 'DRAFT' && next === 'SUBMITTED',
   )
+  /**
+   * Whether the brief and the priority can be changed. `canUpdate` is the
+   * relation check alone; `updateProject` also refuses a customer once the
+   * project is past SUBMITTED ("This project can no longer be edited"), so
+   * offering the forms then led only to that refusal.
+   */
+  const canEditProject =
+    capabilities.canUpdate && (project.status === 'DRAFT' || project.status === 'SUBMITTED')
   const detailPath = `/app/customer/projects/${project.id}`
   const closedHref = (() => {
     const sp = new URLSearchParams()
@@ -594,8 +605,22 @@ export default async function CustomerProjectDetailPage({
     const qs = sp.toString()
     return qs ? `${detailPath}?${qs}` : detailPath
   })()
+  // A refused save carries the API's own sentence ("End date must be on or
+  // after the start date"), which says what to change; "try again" does not.
+  const refusal = resolvedSearchParams.detail
+  const noticesWithDetail: Record<string, NoticeCopy> = refusal
+    ? {
+        ...NOTICES,
+        'brief-save-failed': { tone: 'error', message: refusal },
+        'build-save-failed': { tone: 'error', message: refusal },
+      }
+    : NOTICES
   const briefModalOpen = edit === 'brief'
   const buildDetailsModalOpen = edit === 'build-details'
+  // `updateBuild` refuses a customer once the project is past SUBMITTED, as the brief does, so the build
+  // "Edit" is offered only before then. Adding a new build stays open.
+  const canEditBuild =
+    capabilities.canUpdate && (project.status === 'DRAFT' || project.status === 'SUBMITTED')
   const activeBuild = project.builds.find((b) => b.id === activeBuildId)
 
   /**
@@ -1139,7 +1164,7 @@ export default async function CustomerProjectDetailPage({
               title="Priority and progress"
               description="Progress is the figure your delivery team reports, not a computed one."
             >
-              {capabilities.canUpdate ? (
+              {canEditProject ? (
                 <form action={updateProjectDelivery} style={stackStyle}>
                   <input type="hidden" name="id" value={project.id} />
                   <Field label="Priority" htmlFor="priority">
@@ -1153,20 +1178,9 @@ export default async function CustomerProjectDetailPage({
                       }))}
                     />
                   </Field>
-                  <Field label="Progress" htmlFor="progress" hint="A whole percentage, 0 to 100.">
-                    <Input
-                      id="progress"
-                      name="progressPercent"
-                      type="number"
-                      min={0}
-                      max={100}
-                      step={1}
-                      defaultValue={project.progressPercent}
-                    />
-                  </Field>
                   <ProgressBar percent={project.progressPercent} />
                   <SubmitButton variant="secondary" fullWidth pendingLabel="Saving…">
-                    Save priority and progress
+                    Save priority
                   </SubmitButton>
                 </form>
               ) : (
@@ -1237,7 +1251,7 @@ export default async function CustomerProjectDetailPage({
               title="Project brief"
               description="Facts about the project itself. Per-cycle detail is in Build details."
               actions={
-                capabilities.canUpdate ? (
+                canEditProject ? (
                   <Button
                     // Carries the selected build, like every other link here.
                     // Without it, opening the brief silently reset the picker
@@ -1257,7 +1271,7 @@ export default async function CustomerProjectDetailPage({
         ) : undefined
       }
     >
-      <Notice code={resolvedSearchParams.notice} notices={NOTICES} />
+      <Notice code={resolvedSearchParams.notice} notices={noticesWithDetail} />
 
       {section === 'dashboard' ? (
         <>
@@ -1440,7 +1454,7 @@ export default async function CustomerProjectDetailPage({
             </Modal>
           ) : null}
 
-          {capabilities.canUpdate ? (
+          {canEditProject ? (
             <Modal open={briefModalOpen} closedHref={closedHref} title="Edit the brief">
               <TrackedForm action={updateProjectBrief} style={stackStyle}>
                 <input type="hidden" name="id" value={project.id} />
@@ -1575,7 +1589,7 @@ export default async function CustomerProjectDetailPage({
             title={`Build details — ${activeBuild?.name ?? 'this build'}`}
             description="Everything specific to this test cycle. Switch builds above to see another cycle's own details."
             actions={
-              capabilities.canUpdate ? (
+              canEditBuild ? (
                 <Button
                   href={`${detailPath}?section=build&buildId=${activeBuildId}&edit=build-details`}
                   variant="primary"
@@ -1703,7 +1717,7 @@ export default async function CustomerProjectDetailPage({
         </>
       ) : null}
 
-      {capabilities.canUpdate && buildDetail ? (
+      {canEditBuild && buildDetail ? (
         <Modal open={buildDetailsModalOpen} closedHref={closedHref} title="Edit build details">
           <TrackedForm action={updateBuild} style={stackStyle}>
             <input type="hidden" name="id" value={project.id} />
@@ -1868,11 +1882,9 @@ export default async function CustomerProjectDetailPage({
                 defaultValue={buildDetail.releaseNotes ?? ''}
               />
             </Field>
-            <Checkbox
-              name="testersCanSeeOtherBugs"
-              defaultChecked={buildDetail.testersCanSeeOtherBugs ?? false}
-              label="Testers can see bugs raised by others (this build)"
-              description="Overrides the project's own setting for this build only."
+            <BuildBugVisibilityField
+              id="build-testersCanSeeOtherBugs"
+              value={buildDetail.testersCanSeeOtherBugs}
             />
             <div>
               <SubmitButton variant="primary" pendingLabel="Saving…">
@@ -2419,7 +2431,9 @@ export default async function CustomerProjectDetailPage({
                 items={[
                   {
                     label: 'Currently',
-                    value: buildDetail?.bugCustomizationEnabled ? (
+                    value: !buildDetail ? (
+                      '—'
+                    ) : buildDetail.bugCustomizationEnabled ? (
                       <Badge tone="success" uppercase={false}>
                         On
                       </Badge>
@@ -2431,7 +2445,7 @@ export default async function CustomerProjectDetailPage({
                   },
                   {
                     label: 'Fields configured',
-                    value: String(customFields?.length ?? 0),
+                    value: customFields === null ? '—' : String(customFields.length),
                   },
                 ]}
               />
@@ -2448,7 +2462,9 @@ export default async function CustomerProjectDetailPage({
                 them, or the answers already given.
               </p>
 
-              {capabilities.canManageMaterials ? (
+              {/* Not offered when the build could not be read: on or off is unknown. It is a build
+                  edit, which the API refuses a customer once the project is live. */}
+              {capabilities.canManageMaterials && canEditBuild && buildDetail ? (
                 <form
                   action={setBugCustomization}
                   style={{ display: 'flex', gap: 'var(--space-3)', flexWrap: 'wrap' }}
@@ -2668,12 +2684,8 @@ export default async function CustomerProjectDetailPage({
                 defaultValue={buildDetail?.releaseNotes ?? ''}
               />
             </Field>
-            <Checkbox
-              name="testersCanSeeOtherBugs"
-              defaultChecked={buildDetail?.testersCanSeeOtherBugs ?? false}
-              label="Testers can see bugs raised by others (this build)"
-              description="Overrides the project's own setting for this build only."
-            />
+            {/* A new build starts on "Same as the project" (decision 17), not a copy of this build's choice. */}
+            <BuildBugVisibilityField id="new-build-testersCanSeeOtherBugs" value={null} />
             <div>
               <SubmitButton variant="primary" pendingLabel="Creating…">
                 Create build

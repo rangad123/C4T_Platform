@@ -106,7 +106,7 @@ const ERRORS: Record<string, NoticeCopy> = {
   'no-org': {
     tone: 'error',
     message:
-      'Your account is not linked to an organisation yet, so there is nothing to create the project under. Contact your account manager to get set up.',
+      'Your account is not linked to an organisation yet, so there is nothing to create the project under. Name your organisation on the Organisation page, then create the project.',
   },
   'many-orgs': {
     tone: 'error',

@@ -49,6 +49,7 @@ import { Select } from '@/components/ds/forms/Select'
 import { Textarea } from '@/components/ds/forms/Textarea'
 import { Checkbox } from '@/components/ds/forms/Checkbox'
 import { TrackedForm } from '@/components/ds/forms/TrackedForm'
+import { BuildBugVisibilityField } from '@/components/projects/BuildBugVisibilityField'
 import { serverFetch, serverFetchOrNull } from '@/lib/api/server'
 import { Pagination } from '@/components/ds/admin/Pagination'
 import { parsePage, loadList } from '@/lib/admin/list'
@@ -565,6 +566,7 @@ export default async function ProjectDetailPage({
       tone: 'error',
       message: 'The assignment could not be updated. Try again in a moment.',
     },
+    'assignment-refused': { tone: 'error', message: 'The assignment could not be updated.' },
     'test-type-unset': {
       tone: 'warning',
       message:
@@ -641,7 +643,7 @@ export default async function ProjectDetailPage({
       : resolvedSearchParams.notice === 'assignments-partial'
         ? {
             tone: 'warning',
-            message: `${plural(bulkCount)} updated. ${bulkFailed} could not be changed — reload to see where they stand.`,
+            message: `${plural(bulkCount)} updated. ${bulkFailed} could not be changed — reload to see where they stand. Someone who declined or was removed comes back only if the project has a free seat and they can still be assigned.`,
           }
         : undefined
 
@@ -656,8 +658,15 @@ export default async function ProjectDetailPage({
     'build-save-failed': 'The build could not be saved. Try again.',
     'brief-save-failed': 'The brief could not be saved. Try again.',
   }
+  // A refused brief or build save carries the API's sentence ("End date must
+  // be on or after the start date"), which says what to change.
   const modalError = resolvedSearchParams.error
-    ? (MODAL_ERRORS[resolvedSearchParams.error] ?? 'That did not save. Try again.')
+    ? ((resolvedSearchParams.error === 'brief-save-failed' ||
+      resolvedSearchParams.error === 'build-save-failed'
+        ? resolvedSearchParams.detail
+        : undefined) ??
+      MODAL_ERRORS[resolvedSearchParams.error] ??
+      'That did not save. Try again.')
     : null
 
   const modalErrorNote = modalError ? (
@@ -2065,11 +2074,9 @@ export default async function ProjectDetailPage({
               />
             </Field>
 
-            <Checkbox
-              name="testersCanSeeOtherBugs"
-              defaultChecked={buildDetail.testersCanSeeOtherBugs ?? false}
-              label="Testers can see bugs raised by others (this build)"
-              description="Overrides the project's own setting for this build only."
+            <BuildBugVisibilityField
+              id="build-testersCanSeeOtherBugs"
+              value={buildDetail.testersCanSeeOtherBugs}
             />
 
             <div>
@@ -3087,12 +3094,8 @@ export default async function ProjectDetailPage({
               />
             </Field>
 
-            <Checkbox
-              name="testersCanSeeOtherBugs"
-              defaultChecked={buildDetail?.testersCanSeeOtherBugs ?? false}
-              label="Testers can see bugs raised by others (this build)"
-              description="Overrides the project's own setting for this build only."
-            />
+            {/* A new build starts on "Same as the project" (decision 17), not a copy of this build's choice. */}
+            <BuildBugVisibilityField id="new-build-testersCanSeeOtherBugs" value={null} />
 
             <div>
               <SubmitButton variant="primary" pendingLabel="Creating…">

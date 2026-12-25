@@ -219,9 +219,13 @@ describe('top-up, lock, draw, release', () => {
     expect(await wallet()).toMatchObject({ balanceMinor: '90000', lockedMinor: '0' })
   })
 
-  it('after release, the build takes no more locks or earnings', async () => {
+  it('after release, the build takes no more locks, and an earning is recorded unfunded', async () => {
     expect((await lock(1_000)).status).toBe(400)
-    expect((await earn(1_000)).status).toBe(400)
+    // Owner decision 2026-12-25 (round 8 question 16): allowed, not drawn from the lock.
+    const late = await earn(1_000)
+    expect(late.status).toBe(201)
+    const row = await prisma.transaction.findUniqueOrThrow({ where: { id: late.body.data.id } })
+    expect(row).toMatchObject({ walletMove: null, organisationId: null })
     expect(await wallet()).toMatchObject({ balanceMinor: '90000', lockedMinor: '0' })
   })
 

@@ -68,6 +68,17 @@ const DESTINATIONS: Record<string, Partial<Record<Role, (id: string) => string>>
     SUB_ADMIN: (id: string) => `/app/admin/triage?projectId=${encodeURIComponent(id)}`,
     CUSTOMER: (id: string) => `/app/customer/triage?projectId=${encodeURIComponent(id)}`,
   },
+  /**
+   * A platform-wide announcement, from `/app/communication?announcement=`.
+   * Same split as `messages`: the admin portal has a page per announcement,
+   * the others open it inside their communication list.
+   */
+  announcements: {
+    ADMIN: (id: string) => `/app/admin/communication/announcements/${encodeURIComponent(id)}`,
+    SUB_ADMIN: (id: string) => `/app/admin/communication/announcements/${encodeURIComponent(id)}`,
+    CUSTOMER: (id: string) => `/app/customer/communication?announcement=${encodeURIComponent(id)}`,
+    TESTER: (id: string) => `/app/tester/communication?announcement=${encodeURIComponent(id)}`,
+  },
   /** Leads are an admin-side concept; nobody else has a page for one. */
   leads: {
     ADMIN: (id: string) => `/app/admin/leads/${id}`,
@@ -77,7 +88,8 @@ const DESTINATIONS: Record<string, Partial<Record<Role, (id: string) => string>>
   },
 } as const
 
-export type ResolvableKind = 'bugs' | 'projects' | 'messages' | 'leads' | 'triage' | 'triageProject'
+export type ResolvableKind =
+  'bugs' | 'projects' | 'messages' | 'leads' | 'triage' | 'triageProject' | 'announcements'
 
 /**
  * The path this role should be sent to, or their portal home when the record
@@ -87,7 +99,29 @@ export type ResolvableKind = 'bugs' | 'projects' | 'messages' | 'leads' | 'triag
  * lands somewhere sensible, because bouncing someone to an error page for
  * following their own notification is worse than bouncing them home.
  */
-export function resolveNotificationLink(kind: ResolvableKind, id: string, role: Role): string {
+export function resolveNotificationLink(
+  kind: ResolvableKind,
+  id: string,
+  role: Role,
+  /**
+   * The link's own query (`section`, `buildId`), kept on the destination so an
+   * email lands where the bell does. Dropped when the role is sent home.
+   */
+  query?: URLSearchParams,
+): string {
   const destination = DESTINATIONS[kind]?.[role]
-  return destination ? destination(id) : ROLE_HOME[role]
+  if (!destination) return ROLE_HOME[role]
+  const path = destination(id)
+  const extra = query?.toString()
+  if (!extra) return path
+  return `${path}${path.includes('?') ? '&' : '?'}${extra}`
+}
+
+/** A page's `searchParams` as a query, keeping only single string values. */
+export function toQuery(params: Record<string, string | string[] | undefined>): URLSearchParams {
+  const query = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (typeof value === 'string') query.set(key, value)
+  }
+  return query
 }

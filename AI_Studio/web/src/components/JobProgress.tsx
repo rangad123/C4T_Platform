@@ -2,6 +2,7 @@ import { Check, LoaderCircle, Minus, X } from "lucide-react";
 import { useState } from "react";
 import type { Job } from "../api";
 import { PHASES, isActive, jobLabel, phaseText, progressPercent } from "../lib/labels";
+import { treePhases } from "../features/explore/explore-tree";
 import { StopRun } from "../features/runs/StopDialog";
 import { LiveLine } from "../features/live/LiveStatus";
 import { useJobStream } from "../lib/stream";
@@ -31,13 +32,15 @@ export function JobProgress({ job: polled, onChanged }: { job: Job; onChanged?: 
     // Validation-only runs skip every earlier phase; hide them rather than listing five "skipped".
     const quick = job.mode === "plain" || job.mode === "agent" || job.mode === "validate" || job.mode === "variants" || job.mode === "environment" || job.mode === "verify";
     // An exploration that stops at a plan has no generation or run phase: listing them would only suggest it is about to run tests.
-    const phases = job.planOnly ? PHASES.slice(0, 3) : quick ? PHASES.filter((p) => job.progress[p] !== "skipped") : PHASES;
+    // A Localization run's own steps: find the pages, check each in each language (explore-tree.ts treePhases).
+    const l10n = job.agentId === "localization" && !quick;
+    const phases = job.planOnly ? PHASES.slice(0, 3) : l10n ? treePhases(job) : quick ? PHASES.filter((p) => job.progress[p] !== "skipped") : PHASES;
     const creating = Boolean(job.fromPlan);
     // When the Explorer view is open it carries the Stop control itself (the same one), so it is not offered twice.
     const [explorerOpen, setExplorerOpen] = useState(false);
     // The live list of tests belongs to an exploration that creates tests (not to a plan, a re-run or a test built from a description).
     // A finished run kept on an agent's Outcome shows its stages only: the outcome below it is what the run found (sheet 35.6).
-    const makesTests = !quick && !job.planOnly && isActive(job.status);
+    const makesTests = !quick && !job.planOnly && !l10n && isActive(job.status);
     // An exploration of an Android app says so in its title and steps; the picture, counters and skipped list follow the app, not the page.
     const phoneJob = isPhoneJob(job) && (job.mode === undefined || job.mode === "generate");
     const phoneAlone = phoneJob && isPhoneOnly(job);
@@ -80,12 +83,12 @@ export function JobProgress({ job: polled, onChanged }: { job: Job; onChanged?: 
             {caseAgent ? (
                 <CaseStages job={job} />
             ) : treeFits ? (
-                <JobExploreTree job={job} active={isActive(job.status)} stream={stream} stageText={(p, state) => phaseText(p, state, job.counters)} />
+                <JobExploreTree job={job} active={isActive(job.status)} stream={stream} stageText={(p, state) => phaseText(p, state, job.counters, job.agentId)} />
             ) : (
             <ol className="steps">
                 {phases.map((p) => {
                     const state = job.progress[p];
-                    const t = (phoneAlone ? phonePhase(p, state, screens) : null) ?? (job.mode === "plain" ? plainPhaseText(p, state) : job.mode === "variants" && p === "validation" ? variantsPhaseText(state, job.counters) : phaseText(p, state, job.counters));
+                    const t = (phoneAlone ? phonePhase(p, state, screens) : null) ?? (job.mode === "plain" ? plainPhaseText(p, state) : job.mode === "variants" && p === "validation" ? variantsPhaseText(state, job.counters) : phaseText(p, state, job.counters, job.agentId));
                     return (
                         <li key={p} className={`step ${state}`}>
                             <span className="mark" aria-hidden>
@@ -111,7 +114,7 @@ export function JobProgress({ job: polled, onChanged }: { job: Job; onChanged?: 
             {isActive(job.status) && !explorerOpen && (
                 <div>
                     {/* Asks first, says what is kept, and then stops (see features/runs/StopDialog.tsx). */}
-                    <StopRun job={{ jobId: job.jobId, projectId: job.projectId, mode: job.mode, planOnly: job.planOnly, caseAgent }} onRequested={() => onChanged?.()} />
+                    <StopRun job={{ jobId: job.jobId, projectId: job.projectId, mode: job.mode, planOnly: job.planOnly, caseAgent, agentId: job.agentId }} onRequested={() => onChanged?.()} />
                 </div>
             )}
         </section>

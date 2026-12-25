@@ -1,6 +1,10 @@
 import { Router } from 'express'
 import { validate } from '../../../middleware/validate.js'
-import { hrAuthLimiter, hrAuthIpLimiter } from '../../../middleware/rateLimit.js'
+import {
+  hrAuthLimiter,
+  hrAuthIpLimiter,
+  hrChangePasswordLimiter,
+} from '../../../middleware/rateLimit.js'
 import { hrAuthenticate } from '../hr-auth.middleware.js'
 import * as controller from './hr-auth.controller.js'
 import {
@@ -26,6 +30,7 @@ hrAuthRouter.get('/me', hrAuthenticate, controller.me)
 hrAuthRouter.post(
   '/change-password',
   hrAuthenticate,
+  hrChangePasswordLimiter,
   validate({ body: hrChangePasswordSchema }),
   controller.changePassword,
 )

@@ -281,7 +281,7 @@ function InvitePage({ token, onDone }: { token: string; onDone: () => void }) {
                         <div className="stack-sm">
                             <h1 className="t-page">{who.purpose === "invite" ? "Set up your account" : "Choose a new password"}</h1>
                             <p className="t-secondary">
-                                For <strong>{who.email}</strong>. Use at least 10 characters.
+                                For <strong>{who.email}</strong>. Use at least 10 characters.{who.purpose === "reset" && " Saving it signs you out everywhere else and removes your personal API tokens."}
                             </p>
                         </div>
                         <form

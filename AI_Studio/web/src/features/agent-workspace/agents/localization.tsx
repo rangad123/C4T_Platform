@@ -31,6 +31,10 @@ interface Finding {
     /** Every page the same problem was seen on, its own page first. */
     where: Array<{ page: string | null; route: string | null }>;
     locale: string;
+    /** Every language it was seen in, its own first. */
+    locales: string[];
+    /** The source language shows it too: not caused by the translation. */
+    sourceToo: boolean;
     element: string | null;
     expected: string;
     actual: string;
@@ -81,8 +85,12 @@ const pagesLine = (f: Finding) => {
     return pages.slice(0, PAGES_SHOWN).join(", ") + (pages.length > PAGES_SHOWN ? ` and ${pages.length - PAGES_SHOWN} more` : "");
 };
 
+/** Why a row the source language shows too is listed after the others (agent-outcomes/localization.ts grouped). */
+const sourceTooLine = (f: Pick<Finding, "locales">, source: string | null): string =>
+    f.locales.length === 1 && f.locales[0] === source ? `Seen in the source language (${source}) itself, so the translation did not cause it.` : `Also in the source language${source ? ` (${source})` : ""}, so the translation did not cause it: more likely the page's own layout.`;
+
 /** One finding to review: page, language, element, what was expected and what was seen, the evidence and its pictures. */
-function FindingItem({ f }: { f: Finding }) {
+function FindingItem({ f, source }: { f: Finding; source: string | null }) {
     return (
         <li className="stack-sm" style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: 12 }} data-testid="l10n-finding">
             <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
@@ -95,8 +103,8 @@ function FindingItem({ f }: { f: Finding }) {
                 <dd className="mono" style={{ overflowWrap: "anywhere" }}>
                     {f.where.length > 1 ? pagesLine(f) : (f.page ?? "No page named")}
                 </dd>
-                <dt>Language</dt>
-                <dd>{f.locale}</dd>
+                <dt>{f.locales.length > 1 ? `Languages (${f.locales.length})` : "Language"}</dt>
+                <dd>{f.locales.join(", ")}</dd>
                 {f.element && (
                     <>
                         <dt>Element</dt>
@@ -110,6 +118,11 @@ function FindingItem({ f }: { f: Finding }) {
                 <dt>Actual</dt>
                 <dd>{f.actual}</dd>
             </dl>
+            {f.sourceToo && (
+                <p className="t-secondary" style={{ margin: 0 }} data-testid="l10n-source-too">
+                    {sourceTooLine(f, source)}
+                </p>
+            )}
             {f.evidence.length > 0 && (
                 <ul className="t-secondary" style={{ margin: 0, paddingLeft: 20 }} aria-label="Evidence">
                     {f.evidence.map((e, n) => (
@@ -204,7 +217,7 @@ function OutcomeBody({ projectId, run }: { projectId: string; run?: string }) {
                 ) : (
                     <ul className="stack-sm" style={{ listStyle: "none", margin: 0, padding: 0 }}>
                         {o.findings.map((f) => (
-                            <FindingItem key={f.id} f={f} />
+                            <FindingItem key={f.id} f={f} source={o.baselineLocale} />
                         ))}
                     </ul>
                 )}
@@ -354,12 +367,28 @@ function nameOf(tag: string): string {
     }
 }
 
+/**
+ * New chosen languages: the source stays when it is still chosen; else the first chosen one becomes the source, and `moved` says so in
+ * words (unticking English must not make German the source without a word).
+ */
+export function withLocales(value: LocalizationSettings, locales: string[]): { value: LocalizationSettings; moved: string | null } {
+    if (locales.includes(value.baselineLocale)) return { value: { ...value, locales }, moved: null };
+    const next = locales[0] ?? "";
+    const was = value.baselineLocale ? `${nameOf(value.baselineLocale)} (${value.baselineLocale}) is no longer chosen, so the source language` : "The source language";
+    return { value: { ...value, locales, baselineLocale: next }, moved: next ? `${was} is now ${nameOf(next)} (${next}). Choose another below if that is not the one the others are compared with.` : null };
+}
+
 /** The languages a Localization run compares (at least two), the source language among them, and how the site picks its language. */
 export function LocalePicker({ value, onChange }: { value: LocalizationSettings; onChange: (v: LocalizationSettings) => void }) {
     const [extra, setExtra] = useState("");
     const [error, setError] = useState("");
+    const [moved, setMoved] = useState<string | null>(null);
     const shown = [...COMMON, ...value.locales.filter((l) => !COMMON.includes(l))];
-    const set = (locales: string[]) => onChange({ ...value, locales, baselineLocale: locales.includes(value.baselineLocale) ? value.baselineLocale : (locales[0] ?? "") });
+    const set = (locales: string[]) => {
+        const next = withLocales(value, locales);
+        setMoved(next.moved);
+        onChange(next.value);
+    };
     const toggle = (l: string, on: boolean) => {
         // An eleventh tick says why it did not take, rather than staying empty without a word.
         if (on && value.locales.length >= MAX_LOCALES) return setError(TOO_MANY);
@@ -429,7 +458,7 @@ export function LocalePicker({ value, onChange }: { value: LocalizationSettings;
                 <label htmlFor="l10n-baseline" className="t-card">
                     Source language
                 </label>
-                <select id="l10n-baseline" className="input" style={{ maxWidth: 280 }} value={value.baselineLocale} onChange={(e) => onChange({ ...value, baselineLocale: e.target.value })}>
+                <select id="l10n-baseline" className="input" style={{ maxWidth: 280 }} value={value.baselineLocale} onChange={(e) => (setMoved(null), onChange({ ...value, baselineLocale: e.target.value }))}>
                     {value.locales.map((l) => (
                         <option key={l} value={l}>
                             {nameOf(l)} ({l})
@@ -437,6 +466,10 @@ export function LocalePicker({ value, onChange }: { value: LocalizationSettings;
                     ))}
                 </select>
                 <p className="hint">The other languages are compared with this one.</p>
+                {/* Always there, so a screen reader hears the line when it appears. */}
+                <div role="status" data-testid="source-moved">
+                    {moved && <p className="hint">{moved}</p>}
+                </div>
             </div>
             <fieldset className="stack-sm" style={{ border: 0, margin: 0, padding: 0 }}>
                 <legend className="t-card" style={{ marginBottom: 8 }}>

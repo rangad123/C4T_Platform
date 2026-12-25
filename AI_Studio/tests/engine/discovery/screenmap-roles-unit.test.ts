@@ -118,10 +118,12 @@ describe("the screen map", () => {
         expect(gaps.map((g) => g.label)).toEqual([
             'transition on /: "Courses" leads to /courses ("Courses")',
             'transition on /: "Apply" leads to /apply ("Apply")',
-            'transition on /courses: "Biology" leads to /course/algebra ("Algebra")',
-            'transition on /courses: "Chemistry" leads to /course/algebra ("Algebra")',
+            // Each link names the page it leads to, not the first page of its template (round 8: "Biology" led to Algebra).
+            'transition on /courses: "Biology" leads to /course/biology',
+            'transition on /courses: "Chemistry" leads to /course/chemistry',
         ]);
     });
+
 });
 
 const REACH: Reach[] = [
@@ -163,7 +165,7 @@ describe("exploring as each role", () => {
             ["Teacher sees Delete course", "teacher"],
             ["Student has no Delete course", "student"],
         ]);
-        expect(prompts.some((p) => p.includes('transition on /courses: "Biology" leads to /course/algebra') && p.includes("Not tested yet"))).toBe(true);
+        expect(prompts.some((p) => p.includes('transition on /courses: "Biology" leads to /course/biology') && p.includes("Not tested yet"))).toBe(true);
         expect(prompts.some((p) => p.includes("conditional fields (plan a scenario per branch): after Role = Other it shows Please specify"))).toBe(true);
         // A form a button shows: the planner is told to click it first.
         expect(prompts.some((p) => p.includes('form[other] (shown after clicking "Add referee")'))).toBe(true);

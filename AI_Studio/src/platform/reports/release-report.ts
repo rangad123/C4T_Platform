@@ -6,7 +6,7 @@
  */
 import { RESULT_LABEL } from "../../engine/manual/cases.js";
 import type { ReleaseView } from "../cases/manual-releases.js";
-import { esc, when } from "./writing.js";
+import { counted, esc, when } from "./writing.js";
 
 const day = (iso: string | null) => (iso ? iso.slice(0, 10) : "");
 
@@ -70,10 +70,10 @@ ${v.notes ? `<p>${esc(v.notes)}</p>` : ""}
 <div class="box">
 <p><strong>${esc(a.readiness.label)}</strong>${a.readiness.reasons.length ? "" : ", nothing needs attention"}</p>
 ${list(a.readiness.reasons.map((x) => x.text))}
-<p class="mute">${a.tests.total} tests: ${a.tests.validated} passed, ${a.tests.needsAttention} need review, ${a.tests.couldNotValidate} could not be validated, ${a.tests.waiting} waiting.
+<p class="mute">${counted(a.tests.total, "test")}: ${a.tests.validated} passed, ${a.tests.needsAttention} ${a.tests.needsAttention === 1 ? "needs" : "need"} review, ${a.tests.couldNotValidate} could not be validated, ${a.tests.waiting} waiting.
 ${a.latestRun?.sentence ? ` Last run: ${a.latestRun.sentence}${a.latestRun.others ? ` ${a.latestRun.others}` : ""}` : a.latestRun?.passRate != null ? ` Last run: ${a.latestRun.passRate}% of the tests that ran passed.` : ""}
 ${a.findings.critical + a.findings.high + a.findings.medium + a.findings.low ? ` Findings: ${a.findings.critical} critical, ${a.findings.high} high, ${a.findings.medium} medium, ${a.findings.low} low.` : ""}
-${a.flaky ? ` ${a.flaky} unreliable.` : ""}${a.apiBreakingChanges ? ` ${a.apiBreakingChanges} breaking API changes.` : ""}
+${a.flaky ? ` ${a.flaky} unreliable.` : ""}${a.apiBreakingChanges ? ` ${counted(a.apiBreakingChanges, "breaking API change")}.` : ""}
 State taken ${esc(when(a.takenAt))}${v.frozen ? " (frozen at sign-off)" : " (live)"}.</p>
 ${a.quarantine ? `<p><strong>${a.quarantine.count} quarantined ${a.quarantine.count === 1 ? "test is" : "tests are"} not counted above</strong></p>${list(a.quarantine.tests.map((t) => `${t.testKey} ${t.title}: ${t.reason} (until ${day(t.expiresAt)})`))}` : ""}
 </div>

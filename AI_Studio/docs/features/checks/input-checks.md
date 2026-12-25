@@ -26,10 +26,11 @@ password / card / code fields, GET forms unless data-changing tests are on), the
 | Problem | Severity |
 |---|---|
 | A text, search or text-area field says it takes at most N characters (`maxlength`, N up to 500) but **accepts more** when N+10 characters are typed | Medium |
-| A form with **required** fields could be submitted with them empty (the form has `novalidate`, or its submit button has `formnovalidate`, or the browser does not treat the empty field as missing) | Low (advice) |
-| An **email** or **web address** field does not reject a clearly wrong value (`not-an-email`), or the form switches the browser's own checks off; a **number** field accepts letters | Low (advice) |
+| A form with **required** fields could be submitted with them empty (the browser does not treat the empty field as missing; or the form has `novalidate`, or its submit button has `formnovalidate`, and the site accepted the form when the "nothing is entered" probe sent it: the app's own script may check the field, as Angular and React form libraries do) | Low (advice) |
+| An **email** or **web address** field does not reject a clearly wrong value (`not-an-email`) although the browser's own checks are on (a form with `novalidate`, or whose every submit button has `formnovalidate`, is left out: its own script checks the field, as Angular and React form libraries do); a **number** field accepts letters | Low (advice) |
 
-How it stays safe: nothing is submitted for these checks. The submit button is never clicked (so the form's own script never runs).
+How it stays safe: nothing is submitted for these checks. The submit button is never clicked (so the form's own script never runs); the
+one `novalidate` case above reads the answer to the probe that is submitted anyway.
 Required is judged by emptying the fields and reading the browser's own validity state; `maxlength` is judged by really typing
 (`fill` would bypass the limit); types by entering a wrong value and reading the validity state. The page is reloaded before
 the probes start, so nothing typed here reaches them. Findings use the same message, `[severity]` lines and "How to fix" as the probes.

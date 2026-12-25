@@ -242,20 +242,28 @@ export function assessPriority(f: PriorityFacts): PriorityAssessment {
     }
 
     const score = factors.reduce((s, x) => s + x.points, 0);
-    let priority = bandOf(score);
+    const banded = bandOf(score);
     // Plain words for what the points came from (the card lists the factors with their points).
     const basis = ["the severity", ...factors.flatMap((x) => BASIS_WORDS[x.code] ?? [])];
-    const priorityReasons = [`The priority model suggests ${priority} from ${basis.length > 1 ? `${basis.slice(0, -1).join(", ")} and ${basis.at(-1)}` : basis[0]}.`];
-    // The two overrides below set the priority instead of adding points, so they are reasons, not factors (the card shows both lists).
+    const priorityReasons = [`The priority model suggests ${banded} from ${basis.length > 1 ? `${basis.slice(0, -1).join(", ")} and ${basis.at(-1)}` : basis[0]}.`];
+    // The two overrides set the priority instead of adding points, so they are reasons, not factors (the card shows both lists).
     const aiP = f.aiPriority;
-    if (aiP && aiP.confidence >= AI_MIN_CONFIDENCE && aiP.priority !== priority) {
-        priority = aiP.priority;
-        priorityReasons.push(`The AI's view (${aiP.confidence}%) makes it ${priority}.`);
-    }
-    if (sev.lock && PRIORITY_RANK[priority] > PRIORITY_RANK.P1) {
-        priority = "P1";
-        priorityReasons.push(sev.lock.priority);
-    }
+    const overridden = (p: Priority, reasons?: string[]): Priority => {
+        if (aiP && aiP.confidence >= AI_MIN_CONFIDENCE && aiP.priority !== p) {
+            p = aiP.priority;
+            reasons?.push(`The AI's view (${aiP.confidence}%) makes it ${p}.`);
+        }
+        if (sev.lock && PRIORITY_RANK[p] > PRIORITY_RANK.P1) {
+            p = "P1";
+            reasons?.push(sev.lock.priority);
+        }
+        return p;
+    };
+    const priority = overridden(banded, priorityReasons);
+    // A severity a person set wins over the AI's view of it, so that view does not move the priority either: it follows the rules' severity
+    // (the card still suggests what the AI's view would give).
+    const extra = (s: Severity) => (blockFlag ? BLOCKAGE_POINTS : 0) + (f.recurrenceCount > 0 ? HISTORY_RETURN_POINTS : 0) + (workaround && s !== "critical" ? WORKAROUND_POINTS : 0);
+    const ownPriority = f.human.severity && sev.severity !== sev.rule ? overridden(bandOf(SEVERITY_BASE[sev.rule] + extra(sev.rule))) : priority;
 
     const category = categoryOf(f);
     const humanUsed = f.human.severity !== null || f.human.priority !== null || f.human.category !== null;
@@ -268,7 +276,7 @@ export function assessPriority(f: PriorityFacts): PriorityAssessment {
         category,
         effective: {
             severity: f.human.severity ?? sev.severity,
-            priority: f.human.priority ?? priority,
+            priority: f.human.priority ?? ownPriority,
             category: f.human.category ?? category,
             source: humanUsed ? "human" : "engine",
         },

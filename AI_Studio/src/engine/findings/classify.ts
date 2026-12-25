@@ -80,6 +80,19 @@ const norm = (s: string | undefined) => (s ?? "").normalize("NFKC").toLowerCase(
  */
 const received = (a: Attempt) => norm(a.error?.split("\n").map((l) => /^\s*Received(?: [a-z]+)?:\s*(.+)$/.exec(l)?.[1]).find(Boolean)).replace(/\d+/g, "#");
 /**
+ * The problems a rule check reported (health, input, contract, speed: "- [high] GET /api/cart returned HTTP 500"; accessibility: "- rule
+ * [serious]: … (3 nodes: …)"), without the rating, the accessibility node list or a "(2 times)", every number as # except an HTTP status (owner
+ * 2026-12-25: a 503 does not confirm a finding about a 500, while a run's own timings and counts still match). Empty when it lists none.
+ */
+export const problemLines = (error: string | undefined): string[] => [
+    ...new Set(
+        (error ?? "").split("\n").flatMap((l) => {
+            const m = /^- (?:\[[a-z]+\] |([\w-]+) \[[a-z]+\]: )(.+?)(?: \((?:\d+ nodes?: .*|\d+ times)\))?$/.exec(l.trim());
+            return m ? [norm(`${m[1] ? `${m[1]}: ` : ""}${m[2]}`).replace(/\b(http )?(\d+)/g, (_x, http: string | undefined, d: string) => (http ? `http ${d}` : "#"))] : [];
+        }),
+    ),
+];
+/**
  * The same failure: the same step, check, target and expected value and, for a check of a value, what the page showed (owner 2026-12-11:
  * "Loading…" after the wait is not the wrong total); with none of them known, the same first error line.
  */
@@ -87,6 +100,11 @@ const failureKey = (a: Attempt) => {
     const key = [a.failedStep ?? "", norm(a.check), norm(a.target), norm(a.value)].join("|");
     if (key === "|||") return `error:${norm(a.error?.split("\n")[0])}`;
     return a.value ? `${key}|${received(a)}` : key;
+};
+/** The ways an attempt failed: its failure key and, for a rule check, one per problem it reported, so only the same problem counts as the same. */
+const failureKeys = (a: Attempt) => {
+    const lines = a.value ? [] : problemLines(a.error);
+    return lines.length ? lines.map((l) => `${failureKey(a)}|${l}`) : [failureKey(a)];
 };
 
 const decided = (c: FindingClass, reason: string, reproduced: Classification["reproduced"]): Classification => ({ class: c, candidates: [c], reason, reproduced });
@@ -101,7 +119,7 @@ const open = (candidates: FindingClass[], reason: string, reproduced: Classifica
 export function reproduction(attempts: readonly Attempt[]): Classification["reproduced"] {
     const counts = new Map<string, number>();
     // A failure with nothing known of it (no step, check or error) says nothing, so two of them are not the same failure (V10 R7, R9).
-    for (const a of attempts) if (a.outcome === "failed" && causeOf(a) === "app" && failureKey(a) !== "error:") counts.set(failureKey(a), (counts.get(failureKey(a)) ?? 0) + 1);
+    for (const a of attempts) if (a.outcome === "failed" && causeOf(a) === "app" && failureKey(a) !== "error:") for (const k of failureKeys(a)) counts.set(k, (counts.get(k) ?? 0) + 1);
     return { same: Math.max(0, ...counts.values()), of: attempts.length };
 }
 

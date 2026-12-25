@@ -173,6 +173,8 @@ export async function runPlainAuthoring(ctx: EngineContext, req: PlainRequest, s
                     secrets: [req.credentials?.password, req.credentials?.totpSecret, req.credentials?.apiToken, req.credentials?.apiAuthHeader, ...(req.roles ?? []).flatMap((r) => [r.password, r.totpSecret, r.apiToken])].filter((v): v is string => typeof v === "string" && v.length >= 4),
                     onAction: (a) => sink.agentAction(runId, a),
                     maxSteps: PLAIN_MAX_STEPS,
+                    // The project's "include tests that change data": the writer's payment rule, and the read-back check after a save.
+                    allowPurchases: req.allowChanges,
                     ...(req.siteNotes?.length ? { notes: req.siteNotes } : {}),
                     // The Explorer view: only this builder shows its browser (the exploration's test writers do not).
                     frames: ctx.frames,

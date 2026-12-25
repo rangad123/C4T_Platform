@@ -134,12 +134,13 @@ export function runningLine(mode: Mode, c: RunCounts, scopedToTest: boolean): st
 }
 
 /** Said in the dialog before a run is stopped. `counts` undefined: the platform could not say how many finished, so nothing is promised about them. */
-export function stopQuestion(mode: Mode, counts: RunCounts | undefined, planOnly?: boolean): { title: string; body: string } {
+export function stopQuestion(mode: Mode, counts: RunCounts | undefined, planOnly?: boolean, agentId?: string): { title: string; body: string } {
     // An exploration that stops at a plan has created nothing: stopping it only means there is no plan.
     if (planOnly) return { title: "Stop exploring?", body: "No plan is made and nothing is created. Tests you already have are unchanged. You can explore again at any time." };
     if (mode === "plain") return { title: "Stop building this test?", body: "Stopping ends this attempt. You can describe the test again at any time." };
     if (mode === "agent") return { title: "Stop this agent run?", body: "The agent stops at its next step. What it did so far is kept." };
     if (mode === "generate" || mode === undefined) {
+        if (agentId === "localization") return L10N_STOP_QUESTION;
         const made = counts ? (counts.planned === 0 ? "No tests have been created yet." : `The ${plural(counts.planned, "test")} created so far ${counts.planned === 1 ? "is" : "are"} kept.`) : "Tests that were already created are kept.";
         return { title: "Stop exploring?", body: `${made} Tests that were not run yet show as Not run yet.` };
     }
@@ -263,4 +264,6 @@ export function caseStageText(stage: CaseStage, state: "pending" | "running" | "
 }
 
 /** Asked before such a run is stopped: what it found so far stays in the tree. */
+/** A Localization run makes no test, and a stopped scan saves no report (engine/localization: the report is kept only when the scan ends). */
+export const L10N_STOP_QUESTION = { title: "Stop checking the languages?", body: "The languages checked so far are not kept: a stopped run saves no localization report. What earlier runs found stays. You can run it again at any time." };
 export const CASE_STOP_QUESTION = { title: "Stop exploring?", body: "Pages found so far are kept. Test cases are kept once they have been written. You can explore again at any time, and the next run adds to it." };

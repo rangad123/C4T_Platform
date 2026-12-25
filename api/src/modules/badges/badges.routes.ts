@@ -4,7 +4,9 @@ import { Role, type Prisma } from '@prisma/client'
 import { param } from '../../lib/http.js'
 import { prisma } from '../../lib/prisma.js'
 import { authenticate } from '../../middleware/authenticate.js'
-import { isAdminSide } from '../../middleware/authorize.js'
+import { hasPermission, isAdminSide } from '../../middleware/authorize.js'
+import { PERMISSIONS } from '../../config/permissions.js'
+import { projectScope } from '../../lib/access/scopes.js'
 import { validate, validatedQuery } from '../../middleware/validate.js'
 import { buildMeta, paginationQuery, toSkipTake } from '../../lib/pagination.js'
 import { BadRequestError, ForbiddenError, NotFoundError, ConflictError } from '../../lib/errors.js'
@@ -189,20 +191,27 @@ badgesRouter.post('/awards', validate({ body: awardBadgeSchema }), async (req, r
 })
 
 /**
- * Take one back. The person who gave it may withdraw it; admin-side can
- * remove any, which is the moderation path for one awarded in error or in
- * bad faith — mirroring how a rating is hidden rather than left standing.
+ * Take one back. The person who gave it may withdraw it; removing someone
+ * else's is moderation, so it needs `rating.moderate` — the permission that
+ * hides a rating — and a scoped sub-admin moderates only their own projects.
  */
 badgesRouter.delete('/awards/:id', async (req, res) => {
   const user = req.user!
   const award = await prisma.testerBadge.findUnique({
     where: { id: param(req, 'id') },
-    select: { id: true, awardedById: true },
+    select: { id: true, awardedById: true, projectId: true },
   })
   if (!award) throw new NotFoundError('Badge award')
 
-  if (award.awardedById !== user.id && !isAdminSide(user)) {
-    throw new ForbiddenError('That badge is not yours to remove')
+  if (award.awardedById !== user.id) {
+    if (!isAdminSide(user) || !hasPermission(user, PERMISSIONS.RATING_MODERATE)) {
+      throw new ForbiddenError('That badge is not yours to remove')
+    }
+    const inScope = await prisma.project.findFirst({
+      where: { id: award.projectId, ...projectScope(user) },
+      select: { id: true },
+    })
+    if (!inScope) throw new ForbiddenError('That badge is not yours to remove')
   }
 
   await prisma.testerBadge.delete({ where: { id: award.id } })

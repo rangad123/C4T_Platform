@@ -197,8 +197,9 @@ export function registerAuthRoutes(ctx: RouteCtx): void {
         users.setPassword(person.id, await hashPassword(body.password));
         if (body.name && !person.name) users.update(person.id, { name: body.name });
         users.useInvite(body.token);
-        // A new password ends every earlier session (a reset is often because someone else may have had access).
+        // A new password ends every earlier session and personal API token (a reset is often because someone else may have had access).
         users.endAllSessions(person.id);
+        users.removeAllTokens(person.id);
         limiter.succeeded(person.email);
         const me = signIn(req, reply, users.get(person.id)!, "invite");
         event({ kind: "user", id: person.id, name: me.name }, inv.purpose === "invite" ? "joined from an invite link" : "password set from a reset link");

@@ -134,6 +134,8 @@ export interface ProjectRow {
     validated_count: number;
     url: string | null;
     last_job_status: JobStatus | null;
+    /** The newest job's mode ("agent" for an Agent Workspace run); absent from older servers. */
+    last_job_mode?: Job["mode"] | null;
     /** The folder the project is in, and when it was archived (archived ones are listed only with ?archived=include). */
     folder_id?: string | null;
     archived_at?: string | null;

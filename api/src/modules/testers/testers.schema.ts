@@ -110,7 +110,7 @@ export const ndaDocumentSchema = z.object({
 
 /**
  * §2.2 — Admin verifies or suspends a tester. ARCHIVED is not offered: it only
- * follows from the account being archived (see `syncTesterArchivedState`), and
+ * follows from the account being archived (see `syncTesterProfileState`), and
  * setting it here left an account that was live with a profile that was not.
  */
 export const changeTesterStatusSchema = z.object({

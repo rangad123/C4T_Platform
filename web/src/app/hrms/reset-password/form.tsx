@@ -32,7 +32,12 @@ export function HrResetPasswordForm({ token, invite }: { token: string; invite: 
     hrResetPasswordAction,
     {},
   )
-  const error = state.error ? (ERROR_MESSAGES[state.error] ?? 'Something went wrong.') : null
+  const error =
+    state.error === 'weak'
+      ? `${state.detail ?? 'That password does not meet the rule'}. Your link still works: choose another password.`
+      : state.error
+        ? (ERROR_MESSAGES[state.error] ?? 'Something went wrong.')
+        : null
 
   useEffect(() => {
     if (state.done) hrBrowserNavigate('/login?notice=password_reset')

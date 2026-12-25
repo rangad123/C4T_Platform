@@ -62,15 +62,24 @@ async function escrowOf(db: Db, buildId: string) {
   }
 }
 
-async function buildWithOrg(buildId: string) {
+/** A live build: neither it nor its project has been removed. */
+const LIVE_BUILD = { deletedAt: null, project: { deletedAt: null } } as const
+
+/**
+ * The build and its organisation. `archived` finds a removed build too (or
+ * one on a removed project), for the one move it still needs: releasing what
+ * it holds locked, which otherwise stayed in Locked for good.
+ */
+async function buildWithOrg(buildId: string, { archived = false } = {}) {
   const build = await prisma.build.findFirst({
-    where: { id: buildId, deletedAt: null },
+    where: { id: buildId, ...(archived ? {} : LIVE_BUILD) },
     select: {
       id: true,
       name: true,
       status: true,
       projectId: true,
-      project: { select: { organisationId: true } },
+      deletedAt: true,
+      project: { select: { organisationId: true, deletedAt: true } },
     },
   })
   if (!build) throw new NotFoundError('Build')
@@ -212,10 +221,12 @@ export async function lockForBuild(
 
 /**
  * Returns what is left of a closed build's lock to the balance. Once per
- * build: the key is the build, so a retry finds the first release.
+ * build: the key is the build, so a retry finds the first release. A build
+ * that was removed (or whose project was) counts as closed: nothing more can
+ * be drawn from it.
  */
 export async function releaseForBuild(recordedById: string, buildId: string) {
-  const build = await buildWithOrg(buildId)
+  const build = await buildWithOrg(buildId, { archived: true })
   const organisationId = build.project.organisationId
   const walletKey = `release:${buildId}`
   const reference = await nextReference('transaction')
@@ -224,7 +235,8 @@ export async function releaseForBuild(recordedById: string, buildId: string) {
     await lockWallet(db, organisationId)
     const existing = await db.transaction.findUnique({ where: { walletKey } })
     if (existing) return { replayed: true, transaction: await rowById(db, existing.id) }
-    if (build.status !== BuildStatus.CLOSED) {
+    const removed = build.deletedAt !== null || build.project.deletedAt !== null
+    if (build.status !== BuildStatus.CLOSED && !removed) {
       throw new BadRequestError('Close the build before releasing its locked funds')
     }
     const escrow = await escrowOf(db, buildId)
@@ -271,11 +283,22 @@ export async function releaseForBuild(recordedById: string, buildId: string) {
  * organisation's locked figure goes down by it. A build that never had funds
  * locked returns null and the earning is recorded exactly as before.
  *
+ * Two more cases return null, so the earning is recorded unfunded, not drawn
+ * from the lock (owner decisions 2026-12-25):
+ * - the lock was already released: nothing is left to draw from, and the same
+ *   credit is accepted on a build that was never funded;
+ * - the tester is paid in another currency than the organisation's wallet (a
+ *   PayPal tester on a rupee-funded build): a draw must be in the wallet's
+ *   currency and the credit in the tester's, and there is no exchange rate.
+ *   `testerPaidIn` is the currency of the tester's payment details; a credit
+ *   in any other currency than the wallet's is still refused, so a typed
+ *   currency cannot slip past as unfunded.
+ *
  * The returned fields go onto the earning row, which is the DRAW record.
  */
 export async function drawForEarning(
   db: Db,
-  input: { buildId: string; amountMinor: bigint; currency: string },
+  input: { buildId: string; amountMinor: bigint; currency: string; testerPaidIn: string | null },
 ): Promise<{ walletMove: WalletMove; organisationId: string } | null> {
   const build = await db.build.findFirst({
     where: { id: input.buildId },
@@ -285,16 +308,14 @@ export async function drawForEarning(
   const organisationId = build.project.organisationId
   await lockWallet(db, organisationId)
   const escrow = await escrowOf(db, input.buildId)
-  if (escrow.lockedMinor === 0n) return null
+  if (escrow.lockedMinor === 0n || escrow.releasedMinor > 0n) return null
 
-  if (escrow.releasedMinor > 0n) {
-    throw new BadRequestError("This build's locked funds were already released")
-  }
   const org = await db.organisation.findUniqueOrThrow({
     where: { id: organisationId },
     select: { walletCurrency: true },
   })
   if (input.currency !== org.walletCurrency) {
+    if (input.currency === input.testerPaidIn) return null
     throw new BadRequestError(`This build is funded in ${org.walletCurrency}`)
   }
   if (input.amountMinor > escrow.remainingMinor) {
@@ -445,10 +466,14 @@ export async function getWallet(organisationId: string) {
   })
   if (!org) throw new NotFoundError('Organisation')
 
-  const now = new Date()
   const [builds, sums, plans, history] = await Promise.all([
+    // A removed build stays listed while funds are still locked for it, so
+    // they can be released; `archived` says it was removed.
     prisma.build.findMany({
-      where: { deletedAt: null, project: { organisationId, deletedAt: null } },
+      where: {
+        project: { organisationId },
+        OR: [LIVE_BUILD, { transactions: { some: { walletMove: WalletMove.LOCK } } }],
+      },
       orderBy: [{ project: { createdAt: 'desc' } }, { createdAt: 'asc' }],
       select: {
         id: true,
@@ -456,7 +481,8 @@ export async function getWallet(organisationId: string) {
         status: true,
         testerRewardMinor: true,
         rewardsCurrency: true,
-        project: { select: { id: true, reference: true, title: true } },
+        deletedAt: true,
+        project: { select: { id: true, reference: true, title: true, deletedAt: true } },
       },
     }),
     prisma.transaction.groupBy({
@@ -485,30 +511,51 @@ export async function getWallet(organisationId: string) {
   const sum = (buildId: string, move: WalletMove) =>
     sums.find((s) => s.buildId === buildId && s.walletMove === move)?._sum.amountMinor ?? 0n
 
+  // By calendar day in India, both ends included. A date-only plan date is
+  // stored at 00:00 UTC (05:30 IST), so comparing instants ended a plan at
+  // 05:30 on its last day and started it at 05:30 on its first.
+  const today = indianDay(new Date())
   const current =
-    plans.find((p) => p.startDate <= now && (p.endDate === null || p.endDate >= now)) ?? null
+    plans.find(
+      (p) =>
+        indianDay(p.startDate) <= today && (p.endDate === null || indianDay(p.endDate) >= today),
+    ) ?? null
 
   return {
     organisation: { id: org.id, name: org.name },
     currency: org.walletCurrency,
     balanceMinor: org.walletBalanceMinor,
     lockedMinor: org.lockedAmountMinor,
-    builds: builds.map((b) => {
-      const lockedTotal = sum(b.id, WalletMove.LOCK)
-      const drawn = sum(b.id, WalletMove.DRAW)
-      const released = sum(b.id, WalletMove.RELEASE)
-      return {
-        ...b,
-        lockedTotalMinor: lockedTotal,
-        drawnMinor: drawn,
-        releasedMinor: released,
-        remainingMinor: lockedTotal - drawn - released,
-      }
-    }),
+    builds: builds.flatMap(
+      ({ deletedAt, project: { deletedAt: projectDeletedAt, ...project }, ...b }) => {
+        const lockedTotal = sum(b.id, WalletMove.LOCK)
+        const drawn = sum(b.id, WalletMove.DRAW)
+        const released = sum(b.id, WalletMove.RELEASE)
+        const remaining = lockedTotal - drawn - released
+        const archived = deletedAt !== null || projectDeletedAt !== null
+        if (archived && remaining <= 0n) return []
+        return [
+          {
+            ...b,
+            project,
+            archived,
+            lockedTotalMinor: lockedTotal,
+            drawnMinor: drawn,
+            releasedMinor: released,
+            remainingMinor: remaining,
+          },
+        ]
+      },
+    ),
     currentPlan: current,
     plans,
     history,
   }
+}
+
+/** `2026-12-31` for any instant on 31 December in India (UTC+05:30, no daylight saving). */
+function indianDay(at: Date): string {
+  return at.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
 }
 
 /** Ids of the organisations a customer belongs to. */

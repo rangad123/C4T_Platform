@@ -5,6 +5,7 @@ Status:
 - **AI Studio side not started.** AI Studio (c4t-platform, `AI_Studio/`, HEAD `97935f62`) was inspected read-only, with the user's permission. Changing that repository needs a new explicit decision (CLAUDE.md: "Never touch any Crowd4Test repository").
 - **Licence: not required** (the owner's decision, prompt 77). The kit still carries the third-party notices ([LICENSING_RECOMMENDATION.md](LICENSING_RECOMMENDATION.md) §1, gap G2).
 - **E9 `resourceHosts` (2026-12-24, tag `aistudio-v2`).** AI Studio decision L1: files may load from any public host, pages stay on `scope` (§3.11).
+- **E10 fallback pages (2026-12-25, tag `aistudio-v4`).** A page the site answered with the same document as another address of that locale (an outage or fallback page at HTTP 200) is not checked, and `scan.errors` says why (§3.12).
 - **Integration prompt** for Claude Code inside AI Studio: [AI_STUDIO_CLAUDE_PROMPT.md](AI_STUDIO_CLAUDE_PROMPT.md).
 
 Evidence:
@@ -209,6 +210,25 @@ Security notes (also in SECURITY_REVIEW.md §16):
   (`aistudio-v3`: in `aistudio-v2`, `allowPrivate` held for any name, so an out-of-scope name such as `admin.corp` resolving to the
   target's private `ip:port` on a runner's network was allowed.)
 
+### 3.12 Fallback pages (E10)
+
+A site can answer many addresses with one page and HTTP 200: an outage or maintenance page, a sign-in or consent wall, a soft 404.
+(Live case: during an outage www.mozilla.org answered most `/de/...` addresses with its English "temporarily unavailable" page, so the
+language check reported "declares en" on each German page and the fresh-context re-check saw it again.)
+
+- **Signal.** After each fixed page loads, the engine takes the document's title and visible text (open shadow roots included; script,
+  style and noscript text left out; whitespace collapsed) and hashes them. Within one locale, the same hash at **two or more different
+  addresses** (final URL after redirects) is that site's fallback page. Exact match only; a page with no text is never one.
+- **Fixed pages.** Every such page of that locale (the first one too) keeps no findings, adds no `checkedScopes` and is not counted in
+  `coverage.pages`; each adds one line to `report.scan.errors`:
+  `<url>: the site showed the same page ("<title>") at <other url(s)>, not this page, so it was not checked`. The scan's exit code is 2,
+  as for any page that could not be checked.
+- **Static replay.** A re-checked page whose fresh load shows a document that another address of the same locale showed (in that replay
+  or in the fixed-page pass) reproduces nothing: its findings are `unconfirmed`, and the verification says
+  `it did not reappear (the site showed the same page ("<title>") at <url>)`.
+- **Not caught.** Different locales are never compared (`/de/x` and `/fr/x` showing one untranslated English page are real findings);
+  a locale with one page, or a fallback page that repeats its own address in the text, is not seen.
+
 ## 4. Readiness of the engine as a reusable capability
 
 | Item | State | Evidence |
@@ -241,6 +261,7 @@ Security notes (also in SECURITY_REVIEW.md §16):
 | E7 (phase 2) | Accept an injected completion client for the AI review (today: `llm` config and `ledger` only) | Not started (phase 2) |
 | E8 | Remove the process-global origin state | **Done** (per-scan identity; the old setters remain for the scripts) |
 | E9 | `resourceHosts: "any-public"`: files from any public host, pages on `scope` (AI Studio decision L1; called "E4" in AI Studio's notes) | **Done** (2026-12-24, tag `aistudio-v2`; `allowPrivate` limited to `scope` names in `aistudio-v3`) |
+| E10 | A page the site answered with the same document as another address of that locale is not checked, with the reason (owner-approved; called "E8" in AI Studio's notes) | **Done** (2026-12-25, tag `aistudio-v4`) |
 
 ### AI Studio (needs explicit permission first; nothing here was changed)
 

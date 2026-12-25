@@ -8,7 +8,7 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../../api";
 import { useFetch } from "../../lib/hooks";
-import type { Tone } from "../../lib/labels";
+import { describeApiError, type Tone } from "../../lib/labels";
 import type {
     AssessmentState,
     Confidence,
@@ -154,6 +154,9 @@ export const sec = {
 export interface SecurityStatus {
     enabled: boolean;
     limits?: Record<string, number | boolean | string | null>;
+    /** Set when the status could not be read (not when the module is off): what went wrong, and a way to ask again. */
+    problem?: string;
+    retry?: () => void;
 }
 
 /** Whether an application's recorded authorization covers its current target, scope and limits. */
@@ -283,8 +286,9 @@ export function loadSecurityStatus(): Promise<SecurityStatus> {
         (s) => ({ ...s, enabled: s?.enabled === true }),
         (e) => {
             // Off (404) is an answer; anything else (the server unreachable) is tried again on the next page.
-            if (!(e instanceof ApiError && (e.status === 404 || e.status === 403))) statusPromise = undefined;
-            return { enabled: false };
+            if (e instanceof ApiError && (e.status === 404 || e.status === 403)) return { enabled: false };
+            statusPromise = undefined;
+            return { enabled: false, problem: describeApiError(e) };
         },
     );
     return statusPromise;
@@ -292,13 +296,14 @@ export function loadSecurityStatus(): Promise<SecurityStatus> {
 
 export function useSecurityStatus(): SecurityStatus | undefined {
     const [s, setS] = useState<SecurityStatus>();
+    const [tick, setTick] = useState(0);
     useEffect(() => {
         let gone = false;
-        void loadSecurityStatus().then((x) => !gone && setS(x));
+        void loadSecurityStatus().then((x) => !gone && setS(x.problem ? { ...x, retry: () => { setS(undefined); setTick((t) => t + 1); } } : x));
         return () => {
             gone = true;
         };
-    }, []);
+    }, [tick]);
     return s;
 }
 

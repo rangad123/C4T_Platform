@@ -135,6 +135,23 @@ describe("a first analysis", () => {
         const rule = (await intel.rules(PID)).find((x) => x.expected.includes("take a card"))!;
         expect(rule.workflows).toEqual(["journey-1-checkout"]);
     });
+
+    it("links an unchanged requirement again when the next exploration's journeys come in another order (r9 workflows-1)", async () => {
+        const req = [{ ref: "REQ-2", title: "Pay", description: "Checkout must take a card.", acceptanceCriteria: "" }];
+        await analysis.run(PID, inputs({ requirements: req }), { llm: scripted() });
+        const before = (await intel.rules(PID)).find((x) => x.expected.includes("take a card"))!;
+        await intel.decide(PID, before.id, "confirmed", "u-1");
+        // The next exploration found one more journey, listed first: the checkout journey's id is journey-2-checkout now.
+        const model = understanding(PAGES);
+        model.journeys = [{ name: "Browse the catalogue", description: "Look", steps: ["Open the shop"], priority: "medium", pages: ["/orders"], requiresAuth: false }, ...model.journeys];
+        const llm = scripted();
+        await analysis.run(PID, inputs({ requirements: req, exploration: { ref: "https://shop.test", model } }), { llm });
+        expect(llm.prompts.some((p) => p.includes("REQ-2"))).toBe(true);
+        const after = (await intel.rules(PID)).find((x) => x.id === before.id)!;
+        expect(after).toMatchObject({ status: "confirmed", workflows: ["journey-2-checkout"] });
+        const checkout = (await intel.latest(PID))!.model.workflows.find((w) => w.name === "Checkout")!;
+        expect(checkout).toMatchObject({ id: "journey-2-checkout", sourceType: "requirement" });
+    });
 });
 
 describe("analysing again", () => {

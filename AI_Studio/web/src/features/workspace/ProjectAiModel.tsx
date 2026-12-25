@@ -62,6 +62,11 @@ export function ProjectAiModelSetting({ id }: { id: string }) {
                 <Skeleton h={40} />
             ) : answer.error || !a ? (
                 <Callout tone="warning">{answer.error?.message ?? "The AI model could not be loaded."}</Callout>
+            ) : !p ? (
+                // Who may change it comes from the project: an unread project is said, not shown as a missing permission.
+                <Callout tone="warning" title="Could not load this project" actions={<Button size="sm" onClick={() => void project.reload()}>Try again</Button>}>
+                    {project.error?.message ?? "Try again in a moment."}
+                </Callout>
             ) : (
                 <>
                     <select className="input" aria-label="AI model" disabled={!canEdit || busy} value={value} onChange={(e) => (setValue(e.target.value), setNote(null))} style={{ maxWidth: 420 }}>

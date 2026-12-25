@@ -177,6 +177,8 @@ export interface SetupFacts {
     /** Whether a connected runner (or this server) can run iOS tests. */
     canRunIos: boolean;
     aiConfigured: boolean;
+    /** Whether the project's agents need an AI key (testing-agents/agents.ts agentsNeedAi); unset: they do. */
+    aiNeeded?: boolean;
     /** Where the tests run: this server, or runners (and whether one is online for the project). */
     runner: { runOn: "platform" } | { runOn: "agent"; online: number };
     /** Whether a run started now would start at all (suite-run.ts `runsCanStartHere`): false while tests are switched off on this server. */
@@ -204,7 +206,8 @@ export function setupItems(f: SetupFacts): SetupItem[] {
         items.push({ key: "ios-app", ok: f.hasIosApp, text: f.hasIosApp ? "An iOS app is set." : "iOS tests need an app: give its bundle id." });
         items.push({ key: "ios-runner", ok: f.canRunIos, text: f.canRunIos ? "A runner can run iOS tests." : "iOS tests need a runner on a Mac with Xcode." });
     }
-    if (testingModes.includes("agent"))
+    // A project whose agents are all rule-based (Localization alone) runs without an AI key: none is asked for.
+    if (testingModes.includes("agent") && f.aiNeeded !== false)
         items.push({ key: "ai-model", ok: f.aiConfigured, text: f.aiConfigured ? "Your AI key is set up." : "Agent mode needs your AI key. Add your own in Settings, AI keys, or ask an admin to assign one." });
     const r = f.runner;
     // A Test Case Generation project runs no tests (FX22, F3 review L5).

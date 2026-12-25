@@ -1,0 +1,39 @@
+/* Detail page frame. Tokens only.
+ *
+ * One column below 1100px, two above. Always two columns meant a 280px aside
+ * beside the main column on every phone: on a 375px screen, after the 40px
+ * page padding, the main column got no width at all and the page scrolled
+ * sideways. Same breakpoint as the triage issue page (detail.module.css). */
+
+.main {
+  padding: var(--space-9);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-7);
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+  align-items: start;
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+@media (min-width: 1100px) {
+  .columns {
+    grid-template-columns: minmax(0, 1.9fr) minmax(280px, 1fr);
+  }
+}
+
+@media (max-width: 600px) {
+  .main {
+    padding: var(--space-5);
+  }
+}

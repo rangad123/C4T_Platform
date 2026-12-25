@@ -8,7 +8,7 @@ import { ApiError } from '@/lib/api/types'
 import { requireRole } from '@/lib/auth/session'
 import { bugHref, listFrom } from '@/lib/admin/bug-back'
 import { formString, formTrimmed } from '@/lib/form-data'
-import { BUG_SEVERITIES } from '@/lib/domain/enums'
+import { BUG_SEVERITIES, BUG_STATUSES } from '@/lib/domain/enums'
 
 /**
  * Server Actions for bug triage.
@@ -40,18 +40,9 @@ const LIST_PATH = '/app/admin/bugs'
 
 const SEVERITIES: readonly string[] = BUG_SEVERITIES
 
-const STATUSES: readonly string[] = [
-  'NEW',
-  'TRIAGED',
-  'CONFIRMED',
-  'IN_PROGRESS',
-  'FIXED',
-  'VERIFIED',
-  'REOPENED',
-  'REJECTED',
-  'DUPLICATE',
-  'WONT_FIX',
-]
+// Every status, FEATURE_REQUEST included: a hand-kept copy left it out, so
+// choosing "Feature request" (which the API offers on new bugs) was refused here.
+const STATUSES: readonly string[] = BUG_STATUSES
 
 /**
  * The two moves the API refuses without a note — `changeBugStatusSchema`'s
@@ -62,6 +53,15 @@ const NOTE_REQUIRED_STATUSES: readonly string[] = ['REJECTED', 'WONT_FIX']
 
 function detailPath(id: string): string {
   return `${LIST_PATH}/${id}`
+}
+
+/**
+ * The comment form lives on the Comments tab, so a refusal must land there:
+ * without `section` it opened the Report tab, where neither the message nor
+ * the form is shown, and the comment looked lost without a word.
+ */
+function commentFailurePath(id: string, from: string | undefined, reason: string): string {
+  return bugHref(`${detailPath(id)}?section=comments&error=comment:${reason}`, from)
 }
 
 /** `from` is the list the bug page was opened from, kept so its breadcrumb still leads there. */
@@ -198,7 +198,11 @@ export async function moveBugStatus(formData: FormData): Promise<void> {
   try {
     await actionFetch(`bugs/${id}/status`, { method: 'POST', body })
   } catch (error) {
-    reason = reasonFor(error)
+    // A 400 here is the pasted duplicate id: missing, the bug itself, or on another project.
+    reason =
+      status === 'DUPLICATE' && error instanceof ApiError && error.status === 400
+        ? 'duplicate-target'
+        : reasonFor(error)
   }
   if (reason) redirect(failurePath(id, from, 'status', reason))
 
@@ -216,7 +220,7 @@ export async function addBugComment(formData: FormData): Promise<void> {
   if (!id) redirect(LIST_PATH)
 
   const body = formTrimmed(formData, 'body')
-  if (!body) redirect(failurePath(id, from, 'comment', 'empty'))
+  if (!body) redirect(commentFailurePath(id, from, 'empty'))
 
   // An internal note is hidden from the customer and the reporter. The API
   // gates it on bug.comment_internal regardless of what is posted here.
@@ -228,11 +232,13 @@ export async function addBugComment(formData: FormData): Promise<void> {
   } catch (error) {
     reason = reasonFor(error)
   }
-  if (reason) redirect(failurePath(id, from, 'comment', reason))
+  if (reason) redirect(commentFailurePath(id, from, reason))
 
   // The comment count is a column on the list, so both paths go stale.
   revalidatePath(LIST_PATH)
   revalidatePath(detailPath(id))
+  // Back to the Comments tab without the error of an earlier attempt.
+  redirect(bugHref(`${detailPath(id)}?section=comments`, from))
 }
 
 export async function removeBugAttachment(formData: FormData): Promise<void> {
@@ -243,7 +249,10 @@ export async function removeBugAttachment(formData: FormData): Promise<void> {
   if (!id) redirect(LIST_PATH)
 
   const attachmentId = formTrimmed(formData, 'attachmentId')
-  if (!attachmentId) redirect(failurePath(id, from, 'attachment', 'invalid'))
+  // The message shows on the Attachments tab, like the comment one on Comments.
+  const back = (reason: string) =>
+    bugHref(`${detailPath(id)}?section=attachments&error=attachment:${reason}`, from)
+  if (!attachmentId) redirect(back('invalid'))
 
   let reason: string | null = null
   try {
@@ -251,10 +260,11 @@ export async function removeBugAttachment(formData: FormData): Promise<void> {
   } catch (error) {
     reason = reasonFor(error)
   }
-  if (reason) redirect(failurePath(id, from, 'attachment', reason))
+  if (reason) redirect(back(reason))
 
   revalidatePath(LIST_PATH)
   revalidatePath(detailPath(id))
+  redirect(bugHref(`${detailPath(id)}?section=attachments`, from))
 }
 
 /**

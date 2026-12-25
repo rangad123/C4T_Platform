@@ -5,12 +5,13 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { ConfigError, resolveConfig, runScan } from "@l10n/report";
-import { L10N_REPORT_KIND, allowPrivateFor, localizationConfig, maskedReport, reportJson, runLocalizationChecks } from "../../../src/engine/localization/index.js";
+import { L10N_REPORT_KIND, allowPrivateFor, doneEvent, localizationConfig, localizationPaths, maskedReport, reportJson, runLocalizationChecks } from "../../../src/engine/localization/index.js";
 import { BASELINE_NOT_CHOSEN, NEEDS_TWO_LOCALES, checkLocalizationSettings, type LocalizationSettings } from "../../../src/engine/localization/settings.js";
 import { AGENT_REQUIREMENTS } from "../../../src/platform/preflight/requirements.js";
 import { DEFAULT_JOB_OPTIONS } from "../../../src/platform/repo.js";
 import { agentById, agentRunOptions, agentSettingKeys, agentsMatching, applyAgentChoice, parseAgentSettings, switchesFor, switchNeedsAgent, TESTING_AGENTS } from "../../../src/platform/testing-agents/agents.js";
 import { ruleBasedRun, runsWithoutAi } from "../../../src/platform/testing-agents/rule-based.js";
+import { modelFor } from "../../fixtures/checks-app.js";
 
 const GOOD = { locales: ["en", "de-DE"], baselineLocale: "en", localeStrategy: "path" };
 
@@ -213,5 +214,64 @@ describe("a run that cannot start", () => {
     it("the engine rejects an invalid configuration with its own error type before it opens a browser", async () => {
         await expect(runScan({ config: { url: "http://127.0.0.1:1/", locales: ["en"] }, outDir: "/nonexistent-l10n-out" })).rejects.toBeInstanceOf(ConfigError);
         expect(L10N_REPORT_KIND).toBe("l10n-report");
+    });
+});
+
+describe("round 8 (lane l10n)", () => {
+    const PATH: LocalizationSettings = { locales: ["en", "de"], baselineLocale: "en", localeStrategy: "path" };
+    const shop = (loggedIn: boolean) => {
+        const m = modelFor("http://shop.example.test", [
+            { path: "/", type: "home" },
+            { path: "/item?id=4", type: "detail" },
+            { path: "/#/basket", type: "cart" },
+            { path: "/account", type: "account" },
+            { path: "/dashboard/", type: "dashboard" },
+        ]);
+        return { ...m, authentication: { ...m.authentication, loggedIn } };
+    };
+    const opts = { maxPages: 20, perTypeScale: 1 };
+
+    it("l10n-1: a page addressed by its query or its hash route is checked as itself, not as /item or the home page", async () => {
+        const paths = localizationPaths(shop(false), { ...opts, signedIn: false });
+        expect(paths).toEqual(expect.arrayContaining(["/", "/item?id=4", "/#/basket"]));
+        expect(paths).not.toContain("/item");
+        // The language in the query is the engine's to set: a crawled ?lang=en is given without it, the page's own query stays.
+        expect((await localizationConfig("http://shop.example.test/", ["/item?id=4&lang=en", "/?lang=de", "/#/basket"], { ...PATH, localeStrategy: "query" })).pages).toEqual(["/item?id=4", "/", "/#/basket"]);
+        expect((await localizationConfig("http://shop.example.test/en/", ["/en/#/basket", "/de/item?id=4"], PATH)).pages).toEqual(["/#/basket", "/item?id=4"]);
+    });
+
+    it("l10n-2: with a sign-in, the account and dashboard pages are checked too; without one they are left out", () => {
+        const signedIn = localizationPaths(shop(true), { ...opts, signedIn: true });
+        expect(signedIn).toEqual(expect.arrayContaining(["/account", "/dashboard/"]));
+        const visitor = localizationPaths(shop(true), { ...opts, signedIn: false, gated: new Set(["/orders/"]) });
+        expect(visitor).not.toContain("/account");
+        expect(visitor).not.toContain("/dashboard/");
+        // A page found behind the sign-in, named with or without its slash, and a page reached only through a journey are left out.
+        const gated = localizationPaths(modelFor("http://shop.example.test", [{ path: "/", type: "home" }, { path: "/orders", type: "listing" }, { path: "/checkout", type: "checkout" }]), { ...opts, signedIn: false, gated: new Set(["/orders/"]), viaJourney: new Set(["/checkout"]) });
+        expect(gated).toEqual(["/"]);
+    });
+
+    const finding = (over: Record<string, unknown> = {}) => ({
+        id: "f1", fingerprint: "a".repeat(32), application: "x", category: "layout", subcategory: "overflow", method: "deterministic", detector: "checks/overflow@1", locale: "de", page: "https://x.test/de/",
+        element: "p", severity: "minor", confidence: 0.8, description: "d", expected: "e", actual: "a", evidence: [], artifacts: [], reproduction: [], sourceRefs: [], firstDetected: "t", lastDetected: "t", status: "detected", verifications: [], triage: { review: false }, ...over,
+    });
+    const report = (findings: unknown[], extra: Record<string, unknown> = {}) => ({ schemaVersion: 1, tool: { name: "l10n-scan", version: "0" }, scan: { target: "https://x.test/en/", startedAt: "", endedAt: "", config: {}, environment: {}, coverage: {}, errors: [] }, verdict: { counts: {} }, checkedScopes: [], findings, ...extra }) as never;
+
+    it("l10n-6: the report keeps no secret or personal detail in its re-checks, checked scopes, configuration or coverage", () => {
+        const r = report([finding({ status: "unconfirmed", verifications: [{ at: "t", by: "l10n-scan static replay", method: "deterministic", result: "not-reproduced", evidence: [{ kind: "text", summary: "re-checked in a fresh context: it did not reappear (page.goto: failed at https://x.test/de/?token=abc123def456ghi789 for hunter2-pass)" }] }] })], {
+            checkedScopes: ["checks/overflow|de|https://x.test/de/?token=abc123def456ghi789"],
+        });
+        const withRecord = { ...(r as any), scan: { ...(r as any).scan, config: { pages: ["/account?session=abc123def456ghi789"] }, coverage: { staticReplay: { unconfirmed: [{ element: 'a[href="mailto:maria@example.org"]', page: "https://x.test/de/?token=abc123def456ghi789" }] } } } };
+        const text = JSON.stringify(maskedReport(withRecord, ["hunter2-pass"]));
+        for (const secret of ["hunter2-pass", "abc123def456ghi789", "maria@example.org"]) expect(text).not.toContain(secret);
+        expect(text).toContain("a".repeat(32));
+    });
+
+    it("l10n-7: the run log counts the findings to review as the Outcome tab does, and names every problem the scan reported", () => {
+        const e = doneEvent(report([finding(), finding({ fingerprint: "b".repeat(32), subcategory: "not-checked" }), finding({ fingerprint: "c".repeat(32), subcategory: "check-error" })], {
+            scan: { target: "x", startedAt: "", endedAt: "", config: {}, environment: {}, coverage: {}, errors: ["checks/overflow@1 did not run on https://x.test/de/: boom"] },
+        }), 0);
+        expect(e.message).toBe("Localization checks: 1 finding(s) to review, 1 problem(s) the scan reported.");
+        expect(e.data).toMatchObject({ findings: 1, errors: 1 });
     });
 });

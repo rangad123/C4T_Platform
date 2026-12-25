@@ -101,10 +101,13 @@ function stepLinks(
 const pathSegments = (p: string) => p.split(/[?#]/)[0]!.split("/").filter(Boolean);
 const isParam = (x: string) => /^(\{[^}]*\}|:\w+)$/.test(x);
 
-/** "METHOD /path" as the model lists it, when the text names a listed request (its template, or a concrete address of it). */
+/**
+ * "METHOD /path" as the model lists it, when the text names a listed request (its template, or a concrete address of it). A GraphQL
+ * request is named with its operation, as the crawl lists it ("POST /graphql PlaceOrder"); the model keeps one endpoint per path.
+ */
 function listedEndpoint(text: string, apis: UnderstandingModel["apis"]): string | undefined {
-    const m = /^\s*([A-Za-z]+)\s+(\S+)\s*$/.exec(text);
-    if (!m) return undefined;
+    const m = /^\s*([A-Za-z]+)\s+(\S+)(?:\s+([A-Za-z_]\w*))?\s*$/.exec(text);
+    if (!m || (m[3] && !apis.some((a) => a.graphql?.operation === m[3]))) return undefined;
     const method = m[1]!.toUpperCase();
     let path = m[2]!;
     try {

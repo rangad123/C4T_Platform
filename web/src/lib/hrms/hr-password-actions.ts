@@ -61,6 +61,8 @@ export async function hrForgotPasswordAction(
 
 export interface HrResetPasswordState {
   error?: string
+  /** The API's sentence when the password itself was refused ("Include a number"). */
+  detail?: string
   /** Set once the password is saved; the form navigates to sign-in on it. */
   done?: boolean
 }
@@ -90,10 +92,26 @@ export async function hrResetPasswordAction(
   }
 
   if (!response.ok) {
+    if (response.status === 429) return { error: 'rate_limited' }
+    // A password that breaks the rule is a 422 naming the `password` field.
+    // It used to read as "This link is invalid", though the link still works
+    // and a new starter cannot request another invitation themselves.
+    const refused = response.status === 422 ? await passwordRefusal(response) : null
+    if (refused) return { error: 'weak', detail: refused }
     // 400 covers an expired, already-used or unknown link — all of which mean
     // "ask for a new one", so they share a message.
-    return { error: response.status === 429 ? 'rate_limited' : 'invalid' }
+    return { error: 'invalid' }
   }
 
   return { done: true }
+}
+
+/** The validation message for the `password` field of a 422, if that is what was refused. */
+async function passwordRefusal(response: Response): Promise<string | null> {
+  const body = (await response.json().catch(() => null)) as {
+    error?: { details?: { field?: string; message?: string }[] }
+  } | null
+  const details = Array.isArray(body?.error?.details) ? body.error.details : []
+  const hit = details.find((d) => d?.field === 'password' && typeof d.message === 'string')
+  return hit?.message ? hit.message.slice(0, 200) : null
 }

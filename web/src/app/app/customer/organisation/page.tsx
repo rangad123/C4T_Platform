@@ -22,6 +22,7 @@ import { Badge } from '@/components/ds/core/Badge'
 import { LocationSelect } from '@/components/ds/forms/LocationSelect'
 import { countryOptions, stateCodeForName } from '@/lib/geo/source'
 import {
+  createOwnOrganisationAction,
   removeOrgMemberAction,
   updateOrgMemberAction,
   updateOrgProfileAction,
@@ -78,6 +79,11 @@ interface OrganisationDetail {
 }
 
 const NOTICES: Record<string, NoticeCopy> = {
+  'organisation-created': { tone: 'success', message: 'Organisation created.' },
+  'already-member': {
+    tone: 'warning',
+    message: 'You already belong to an organisation. Reload the page.',
+  },
   'profile-saved': { tone: 'success', message: 'Profile saved.' },
   'member-role-saved': { tone: 'success', message: 'Member role updated.' },
   'member-removed': { tone: 'success', message: 'Member removed.' },
@@ -154,11 +160,31 @@ export default async function CustomerOrganisationPage({
           eyebrow="Account"
           title="Organisation"
         >
-          <p style={{ color: 'var(--text-secondary)' }}>
-            {mine === null
-              ? 'Your organisation could not be loaded. Refresh in a moment.'
-              : 'You are not attached to an organisation yet. Contact support if this looks wrong.'}
-          </p>
+          <Notice code={notice} notices={NOTICES} />
+          {mine === null ? (
+            <p style={{ color: 'var(--text-secondary)' }}>
+              Your organisation could not be loaded. Refresh in a moment.
+            </p>
+          ) : (
+            /* A customer who signed up with Google has none: Google gives no
+               company name. Naming it here makes them its owner. */
+            <Panel
+              title="Name your organisation"
+              description="You are not attached to an organisation yet. You need one to create projects, and you become its owner."
+            >
+              <form
+                action={createOwnOrganisationAction}
+                style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}
+              >
+                <Field label="Name" htmlFor="name" required>
+                  <Input id="name" name="name" required minLength={2} maxLength={160} />
+                </Field>
+                <div>
+                  <SubmitButton variant="primary">Create organisation</SubmitButton>
+                </div>
+              </form>
+            </Panel>
+          )}
         </DetailShell>
       </>
     )

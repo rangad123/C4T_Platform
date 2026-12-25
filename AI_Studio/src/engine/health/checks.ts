@@ -40,6 +40,26 @@ export const HEALTH_MAX_LINES = 5;
 export const HEALTH_MAX_LINKS = 40;
 
 /**
+ * Plain JavaScript, under its own `name` (the input check pastes it too, and two helpers in one script never declare the same function).
+ * The site an address belongs to: the host without "www." and, for a domain name, its last two labels (three under co.uk-style
+ * suffixes and under shared hosts such as vercel.app, where each app owns its own first label), so the app's api. subdomain and a move to
+ * www. or https stay the same site. An IP address or localhost is one site on every port (an app on :5174 with its API on :4000).
+ * "" for an address that is not http(s).
+ */
+export const siteSource = (name: string) => String.raw`function ${name}(u) {
+    try {
+        const x = new URL(u);
+        if (!/^https?:$/.test(x.protocol)) return "";
+        const h = x.hostname.replace(/^www\./, "");
+        if (!h.includes(".") || /^[\d.]+$|^\[/.test(h)) return h;
+        const l = h.split(".");
+        const shared = /\.(?:vercel\.app|netlify\.app|herokuapp\.com|onrender\.com|github\.io|gitlab\.io|pages\.dev|workers\.dev|web\.app|firebaseapp\.com|appspot\.com|azurewebsites\.net|azurestaticapps\.net|fly\.dev|railway\.app|glitch\.me|replit\.app|surge\.sh|ngrok-free\.app|trycloudflare\.com)$/i;
+        const cc = l.length > 2 && ((l[l.length - 1].length === 2 && /^(?:co|com|net|org|gov|edu|ac)$/.test(l[l.length - 2])) || shared.test(h));
+        return l.slice(cc ? -3 : -2).join(".");
+    } catch (e) { return ""; }
+}`;
+
+/**
  * Self-contained, dependency-free helper. Uses only the Playwright `page` it is given.
  * Keep it free of backticks and "${": it lives in a template literal and is evaluated with `new Function`.
  */
@@ -55,28 +75,12 @@ const HEALTH_NOISE_URL = new RegExp(HEALTH_TAG_URL.source + "|" + HEALTH_WRAPPER
 // Widgets embedded with a <script src> in the HTML (payments, captchas, maps, video, chat): another company's script, not the app's bundle.
 const HEALTH_WIDGET_URL = /js\.stripe\.com|stripe\.network|google\.com\/recaptcha|gstatic\.com|maps\.googleapis\.com|apis\.google\.com|youtube\.com|ytimg\.com|vimeo\.com|paypal\.com|paypalobjects\.com|calendly\.com|intercom|hs-scripts|zdassets|crisp\.chat|tawk\.to|hcaptcha\.com|challenges\.cloudflare\.com/i;
 const HEALTH_NOISE_TEXT = /^Failed to load resource|(?:chrome|moz|safari)-extension:|ResizeObserver loop|^Script error\.?$/i;
-// Links that look like they change state when fetched are never requested.
-const HEALTH_RISKY_PATH = /(?:^|[\/_-])(?:log-?out|sign-?out|delete|remove|destroy|unsubscribe|cancel|reset)(?:$|[\/._?-])/i;
+// Links that look like they change state when fetched are never requested: judged on the path and the query (OpenCart signs out at
+// index.php?route=account/logout, Devise at /users/sign_out), since the request carries the page's own sign-in.
+const HEALTH_RISKY_PATH = /(?:^|[\/_?&=.-])(?:log[-_]?out|sign[-_]?out|log[-_]?off|sign[-_]?off|delete|remove|destroy|unsubscribe|cancel|reset)(?:$|[\/._?&=;-])/i;
+function healthRisky(u) { return HEALTH_RISKY_PATH.test(u.pathname + u.search); }
 
-// Hosts that give every app its own first label: the site is that label and the host.
-const HEALTH_SHARED_HOSTS = /\.(?:vercel\.app|netlify\.app|herokuapp\.com|onrender\.com|github\.io|gitlab\.io|pages\.dev|workers\.dev|web\.app|firebaseapp\.com|appspot\.com|azurewebsites\.net|azurestaticapps\.net|fly\.dev|railway\.app|glitch\.me|replit\.app|surge\.sh|ngrok-free\.app|trycloudflare\.com)$/i;
-
-/**
- * The site an address belongs to: the host without "www." and, for a domain name, its last two labels (three under co.uk-style
- * suffixes and under the shared hosts above, where each app owns its own first label), so the app's api. subdomain and a move to www. or
- * https stay the same site. An IP address or localhost keeps its port.
- */
-function healthSite(u) {
-    try {
-        const x = new URL(u);
-        if (!/^https?:$/.test(x.protocol)) return "";
-        const h = x.hostname.replace(/^www\./, "");
-        if (!h.includes(".") || /^[\d.]+$|^\[/.test(h)) return x.host;
-        const l = h.split(".");
-        const cc = l.length > 2 && ((l[l.length - 1].length === 2 && /^(?:co|com|net|org|gov|edu|ac)$/.test(l[l.length - 2])) || HEALTH_SHARED_HOSTS.test(h));
-        return l.slice(cc ? -3 : -2).join(".");
-    } catch (e) { return ""; }
-}
+${siteSource("healthSite")}
 
 /** Start collecting. Call once, before the first navigation of the page. */
 function installHealthCollector(page, origin) {
@@ -142,13 +146,15 @@ function installHealthCollector(page, origin) {
 
 /**
  * A check through a journey (a11y/specs.ts throughJourney), or after a sign-in, judges the page it ends on, not the way there: what was reported while
- * the browser was on another page, and the journey's own submissions on this one (a 422 for the invalid coupon it means to try), are dropped.
+ * the browser was on another page, and the journey's own submissions on this one that were refused (a 422 for the invalid coupon it means to
+ * try), are dropped.
  * So is a 4xx the page itself answered: the journey that passed meant to open it (a "not found" page answers 404). A 5xx stays.
  */
 function healthOnlyPage(health, path) {
     const own = (f) => f.doc && f.status < 500 && (f.where.split(/[?#]/)[0].replace(/\/+$/, "") || "/") === path;
     health.errors = health.errors.filter((e) => e.at === path);
-    health.failed = health.failed.filter((f) => f.at === path && (f.method === "GET" || f.method === "HEAD") && !own(f));
+    // A submission's refusal is the journey's own; its server error is not (a coupon the journey means to refuse answered 500).
+    health.failed = health.failed.filter((f) => f.at === path && (f.method === "GET" || f.method === "HEAD" || f.status >= 500) && !own(f));
 }
 
 function healthClip(s, n) {
@@ -182,7 +188,7 @@ async function healthLinkStatus(page, url) {
             const to = status >= 300 && status < 400 && hop < 5 ? res.headers()["location"] : undefined;
             if (!to) return status;
             const next = new URL(to, url);
-            if (healthSite(next.href) !== healthSite(url) || HEALTH_RISKY_PATH.test(next.pathname)) return status;
+            if (healthSite(next.href) !== healthSite(url) || healthRisky(next)) return status;
             url = next.href;
         }
     } catch (e) {
@@ -191,18 +197,19 @@ async function healthLinkStatus(page, url) {
 }
 
 async function healthLinks(page, origin) {
-    const anchors = await page.$$eval("a[href]", (els) => els.map((a) => ({ raw: (a.getAttribute("href") || "").trim(), href: a.href })));
+    // A Rails link with data-method="delete" (or Turbo's data-turbo-method) is a form sent with that method: its address is no page.
+    const anchors = await page.$$eval("a[href]", (els) => els.map((a) => ({ raw: (a.getAttribute("href") || "").trim(), href: a.href, method: (a.getAttribute("data-method") || a.getAttribute("data-turbo-method") || "get").trim().toLowerCase() })));
     const seen = new Set();
     const out = [];
-    for (const { raw, href } of anchors) {
+    for (const { raw, href, method } of anchors) {
         // In-page anchors (#top) and non-http schemes (mailto:, tel:, javascript:) are not links to check.
-        if (!raw || raw.startsWith("#")) continue;
+        if (!raw || raw.startsWith("#") || (method && method !== "get")) continue;
         let u;
         try { u = new URL(href); } catch (e) { continue; }
         if (!/^https?:$/.test(u.protocol) || healthSite(u.href) !== healthSite(origin)) continue;
         u.hash = "";
         const key = u.toString();
-        if (seen.has(key) || HEALTH_RISKY_PATH.test(u.pathname)) continue;
+        if (seen.has(key) || healthRisky(u)) continue;
         seen.add(key);
         out.push(key);
     }
@@ -331,7 +338,8 @@ async function healthAssert(page, health, check) {
             title: document.title.trim(),
             lang: (document.documentElement.getAttribute("lang") || "").trim(),
             viewport: !!document.querySelector('meta[name="viewport" i]'),
-            h1: document.querySelectorAll("h1").length,
+            // Headings the page renders: a display:none copy (the other layout's header, a kept-alive route) is no heading anyone meets.
+            h1: Array.from(document.querySelectorAll("h1")).filter((h) => (h.checkVisibility ? h.checkVisibility({ visibilityProperty: true }) : h.getClientRects().length > 0)).length,
         }));
         const lines = [];
         if (!info.title) lines.push("- [low] The page has no title (the <title> tag is missing or empty)");

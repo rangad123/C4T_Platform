@@ -65,7 +65,7 @@ function findingsSection(o: LocalizationOutcome, ev: EvidenceIndex): ReportSecti
         id: "l10n-findings",
         kind: "findings",
         title: "Findings to review",
-        claims: cited("fact", `${counted(o.findings.length, "finding")} to review on ${counted(new Set(o.findings.flatMap((f) => f.where.map((w) => w.route))).size, "page")}, in ${listed([...new Set(o.findings.map((f) => f.locale))])}. They are for a person to judge; none of them fails the run.`, all),
+        claims: cited("fact", `${counted(o.findings.length, "finding")} to review on ${counted(new Set(o.findings.flatMap((f) => f.where.map((w) => w.route))).size, "page")}, in ${listed([...new Set(o.findings.flatMap((f) => f.locales))])}. They are for a person to judge; none of them fails the run.`, all),
         findings: o.findings.map((f) => f.id),
         table: {
             columns: [
@@ -78,7 +78,7 @@ function findingsSection(o: LocalizationOutcome, ev: EvidenceIndex): ReportSecti
                 { key: "pictures", label: "Pictures", align: "right" },
             ],
             rows: o.findings.map((f) => ({
-                cells: { title: f.title, page: listed(pagesOf(f), 3) || "—", locale: f.locale, element: f.element ?? "—", severity: WORDS[f.severity], confidence: f.confidenceLabel, pictures: f.shots.length },
+                cells: { title: f.title, page: listed(pagesOf(f), 3) || "—", locale: f.locales.join(", "), element: f.element ?? "—", severity: WORDS[f.severity], confidence: f.confidenceLabel, pictures: f.shots.length },
                 evidence: refsOf(f, ev),
                 tone: "warn" as const,
             })),
@@ -101,9 +101,12 @@ function findingOf(f: L10nFindingRow, ev: EvidenceIndex): ReportFinding {
         ruleBased: true,
         stateLabel: "To review",
         ...(isProblem(f) ? {} : { toConsider: true }),
-        affected: [...pagesOf(f), f.locale, f.element].filter((x): x is string => Boolean(x)),
+        affected: [...pagesOf(f), ...f.locales, f.element].filter((x): x is string => Boolean(x)),
         claims: [
             ...(f.where.length > 1 ? cited("fact", `Seen on ${counted(f.where.length, "page")}: ${listed(pagesOf(f), 10)}.`, refs) : []),
+            ...(f.locales.length > 1 ? cited("fact", `Seen in ${counted(f.locales.length, "language")}: ${listed(f.locales)}.`, refs) : []),
+            // The source language has it too: the translation did not cause it (the outcome lists such a row after the others).
+            ...(f.sourceToo ? cited("fact", "The source language shows it too, so the translation did not cause it.", refs) : []),
             ...cited("fact", `Expected: ${f.expected.replace(/\.*$/, "")}.`, refs),
             ...cited("observation", `Actual: ${f.actual.replace(/\.*$/, "")}.`, refs),
             ...f.evidence.slice(0, 5).flatMap((e) => cited("observation", `${e.summary.replace(/\.*$/, "")}.`, refs)),

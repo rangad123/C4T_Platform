@@ -94,6 +94,8 @@ export const outcome: AgentOutcomeModule<PerformanceOutcome> = {
     headline: (o) => {
         if (!o.runs) return null;
         const over = o.pages.filter((p) => p.verdict === "over").length;
-        return [counted(o.pages.length, "page") + " timed", over ? `${over} over budget` : null].filter(Boolean).join(", ");
+        // A page that could not be measured was not timed: counted apart, so "2 pages timed" never stands for pages with no timing.
+        const unmeasured = o.pages.filter((p) => p.verdict === "not-measured").length;
+        return [counted(o.pages.length - unmeasured, "page") + " timed", over ? `${over} over budget` : null, unmeasured ? `${unmeasured} not measured` : null].filter(Boolean).join(", ");
     },
 };

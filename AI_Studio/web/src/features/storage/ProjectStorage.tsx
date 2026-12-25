@@ -56,6 +56,8 @@ export function ProjectStorage({ projectId }: { projectId: string }) {
     const [withoutSecurity, setWithoutSecurity] = useState(false);
     const [file, setFile] = useState<File | null>(null);
     const [restored, setRestored] = useState<RestoreResult | null>(null);
+    // "I have entered them": its own busy state and error, said in its callout (the card's error line is far below it).
+    const [needs, setNeeds] = useState({ busy: false, error: "" });
     // What the server asks: the clean-up settings, removing now and the backup are platform settings (in this project); the preview
     // and "I have entered them" are project settings; restoring makes a new project, so it is the platform-wide permission.
     const here = useHere(projectId);
@@ -177,8 +179,14 @@ export function ProjectStorage({ projectId }: { projectId: string }) {
     }
 
     async function clearNeeds() {
-        await api(`/projects/${projectId}/restore-needs`, { method: "DELETE" });
-        await storage.reload();
+        setNeeds({ busy: true, error: "" });
+        try {
+            await api(`/projects/${projectId}/restore-needs`, { method: "DELETE" });
+            await storage.reload();
+            setNeeds({ busy: false, error: "" });
+        } catch (e) {
+            setNeeds({ busy: false, error: describeApiError(e) });
+        }
     }
 
     const canRemove = saved.enabled && !dirty && r.policy.enabled && !r.busy;
@@ -201,8 +209,9 @@ export function ProjectStorage({ projectId }: { projectId: string }) {
             <UsageBar usage={s.usage} label={`This project’s files by kind, ${s.usage.text} in total`} />
 
             {s.needsSecrets.length > 0 && (
-                <Callout tone="warning" title="Enter these again, they are not in a backup" actions={<Button size="sm" disabled={Boolean(noSettings)} tip={noSettings} onClick={() => void clearNeeds()}>I have entered them</Button>}>
+                <Callout tone="warning" title="Enter these again, they are not in a backup" actions={<Button size="sm" disabled={Boolean(noSettings)} loading={needs.busy} tip={noSettings} onClick={() => void clearNeeds()}>I have entered them</Button>}>
                     {s.needsSecrets.map((n) => n.label).join("; ")}.
+                    {needs.error && <span className="error-text" role="alert"> {needs.error}</span>}
                 </Callout>
             )}
 

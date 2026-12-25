@@ -1,4 +1,5 @@
-import type { NotificationType, Prisma } from '@prisma/client'
+import { type NotificationType, type Prisma, Role } from '@prisma/client'
+import { PERMISSIONS, type PermissionCode } from '../../config/permissions.js'
 import { prisma } from '../../lib/prisma.js'
 import { logger } from '../../lib/logger.js'
 import { buildMeta, toSkipTake } from '../../lib/pagination.js'
@@ -33,6 +34,55 @@ function onceInBatch(userIds: string[], emailed: Set<string> | undefined): strin
   return fresh
 }
 
+/** The notice's metadata, with its project added when it names one. */
+function storedMetadata(input: {
+  metadata?: Prisma.InputJsonValue
+  projectId?: string
+}): Prisma.InputJsonValue | undefined {
+  if (!input.projectId) return input.metadata ?? undefined
+  const own =
+    input.metadata && typeof input.metadata === 'object' && !Array.isArray(input.metadata)
+      ? input.metadata
+      : {}
+  return { ...own, projectId: input.projectId }
+}
+
+/**
+ * Who on the delivery side hears about a project: its managers, or, when it
+ * has none, the staff who can act on it from anywhere. That is every admin,
+ * and every sub-admin holding `permission` and `project.read` who is not held
+ * to their assigned projects (they could not open a project they do not
+ * manage). A notice with nobody to read it was the bug (owner decisions,
+ * round 8 questions 21 and 22).
+ */
+export async function deliverySide(
+  projectId: string,
+  permission: PermissionCode,
+): Promise<string[]> {
+  const managers = await prisma.managerAssignment.findMany({
+    where: { projectId },
+    select: { managerId: true },
+  })
+  if (managers.length > 0) return managers.map((m) => m.managerId)
+
+  const holds = (code: PermissionCode) => ({ permissions: { some: { permission: { code } } } })
+  const staff = await prisma.user.findMany({
+    where: {
+      deletedAt: null,
+      OR: [
+        { role: Role.ADMIN },
+        {
+          role: Role.SUB_ADMIN,
+          AND: [holds(permission), holds(PERMISSIONS.PROJECT_READ)],
+          NOT: holds(PERMISSIONS.PROJECT_SCOPE_TO_ASSIGNED),
+        },
+      ],
+    },
+    select: { id: true },
+  })
+  return staff.map((u) => u.id)
+}
+
 /**
  * Notifications. Deliberately fire-and-forget: a notification failing to write
  * must never roll back the business action that triggered it.
@@ -62,6 +112,11 @@ export async function createNotification(input: {
   alwaysInApp?: boolean
   metadata?: Prisma.InputJsonValue
   /**
+   * The project the notice is about. Stored as `metadata.projectId`, which the
+   * per-project email throttle matches on (`EmailPolicy.throttle`).
+   */
+  projectId?: string
+  /**
    * One action raising many notices (a bulk bug move): who has already been
    * emailed during it. They still get every in-app row, but one email.
    */
@@ -82,7 +137,7 @@ export async function createNotification(input: {
           title: input.title,
           body: input.body ?? null,
           link: input.link ?? null,
-          metadata: input.metadata ?? undefined,
+          metadata: storedMetadata(input),
         },
       })
   } catch (error) {
@@ -103,6 +158,7 @@ export async function createNotification(input: {
     body: input.body,
     link: input.link,
     action: input.action,
+    projectId: input.projectId,
     cutoff,
   })
 }
@@ -128,7 +184,7 @@ export async function createNotifications(
           title: input.title,
           body: input.body ?? null,
           link: input.link ?? null,
-          metadata: input.metadata ?? undefined,
+          metadata: storedMetadata(input),
         })),
     })
   } catch (error) {
@@ -148,6 +204,7 @@ export async function createNotifications(
     body: input.body,
     link: input.link,
     action: input.action,
+    projectId: input.projectId,
     cutoff,
   })
 }

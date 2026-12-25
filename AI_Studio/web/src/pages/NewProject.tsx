@@ -7,6 +7,7 @@ import { usePage } from "../components/Shell";
 import { normalizeUrl } from "../lib/url";
 import { useConfig, useDocumentTitle, useFetch } from "../lib/hooks";
 import { go, routes } from "../lib/router";
+import { describeApiError } from "../lib/labels";
 import type { AgentInputs } from "../features/requirements/AgentInputs";
 import { MissingInputsDialog } from "../features/requirements/AgentInputsDialog";
 import { EXPLORING_OFF_HERE } from "../features/runs/runs-here";
@@ -74,7 +75,10 @@ export function NewProject({ projectId, agentId }: { projectId: string; /** A ru
     // A Localization run: the languages it compares and how the site picks its language (the job's `localizationSettings`).
     const [locales, setLocales] = useState<LocalizationSettings>(LOCALIZATION_DEFAULT);
     // A run of one agent starts from that agent's saved settings (its Settings tab); what the person changes here is for this run only.
-    const mine = useFetch<AgentSettingsAnswer>(agentId ? agentSettingsPath(projectId, agentId) : null).data?.settings;
+    const mineRead = useFetch<AgentSettingsAnswer>(agentId ? agentSettingsPath(projectId, agentId) : null);
+    const mine = mineRead.data?.settings;
+    // Start waits for them: the run sends its level, sizes and languages, and the server takes those over the saved ones.
+    const settingsPending = Boolean(agentId) && !mineRead.data;
     const prefilled = useRef(false);
     useEffect(() => {
         if (!mine || prefilled.current) return;
@@ -126,6 +130,7 @@ export function NewProject({ projectId, agentId }: { projectId: string; /** A ru
     async function begin() {
         setError(null);
         if (runnersOnly && blocked) return;
+        if (settingsPending) return;
         // The picker says why (two languages, the source among them).
         if (agentId === "localization" && localizationProblem(locales)) return;
         if (missing.length) return setAskOpen(true);
@@ -223,6 +228,11 @@ export function NewProject({ projectId, agentId }: { projectId: string; /** A ru
                     <span data-testid="exploring-off">{EXPLORING_OFF_HERE} Explore where tests run, or once tests are switched on here.</span>
                 </Callout>
             )}
+            {agentId && mineRead.error && !mineRead.data && (
+                <Callout tone="danger" title="The agent’s settings could not be read" actions={<Button size="sm" onClick={() => void mineRead.reload()}>Try again</Button>}>
+                    {describeApiError(mineRead.error)} Start waits for them, so the run does not go ahead with the default settings instead of the saved ones.
+                </Callout>
+            )}
             {error !== null && <ExploreStartError error={error} />}
         </>
     );
@@ -249,7 +259,7 @@ export function NewProject({ projectId, agentId }: { projectId: string; /** A ru
                     {agentSettingsNote}
                     {blockers}
                     <div className="row">
-                        <Button type="submit" variant="primary" size="lg" icon={Play} loading={busy} disabled={blocked}>
+                        <Button type="submit" variant="primary" size="lg" icon={Play} loading={busy} disabled={blocked || settingsPending}>
                             {busy ? "Starting…" : "Start"}
                         </Button>
                     </div>
@@ -284,7 +294,7 @@ export function NewProject({ projectId, agentId }: { projectId: string; /** A ru
                 {blockers}
 
                 <div className="row">
-                    <Button type="submit" variant="primary" size="lg" icon={Sparkles} loading={busy} disabled={blocked}>
+                    <Button type="submit" variant="primary" size="lg" icon={Sparkles} loading={busy} disabled={blocked || settingsPending}>
                         {busy ? "Starting…" : title}
                     </Button>
                     {agents && (

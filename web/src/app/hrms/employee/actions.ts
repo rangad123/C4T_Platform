@@ -117,9 +117,20 @@ export async function applyForLeave(formData: FormData): Promise<void> {
 
 export async function cancelLeaveRequest(id: string, formData: FormData): Promise<void> {
   await requireHrRole([...ANY_EMPLOYEE])
-  await hrActionFetch(`hrms/leaves/requests/${id}/cancel`, { method: 'POST' })
+  const financialYear = formString(formData, 'financialYear')
+  try {
+    await hrActionFetch(`hrms/leaves/requests/${id}/cancel`, { method: 'POST' })
+  } catch (error) {
+    // "This request can no longer be cancelled" (it was rejected, or cancelled
+    // in another tab) is an answer to show, not a crash screen.
+    if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+      revalidateHrms('/employee/leaves')
+      redirect(`${leavesPath(financialYear)}&error=${encodeURIComponent(error.message)}`)
+    }
+    throw error
+  }
   revalidateHrms('/employee/leaves')
-  redirect(leavesPath(formString(formData, 'financialYear')))
+  redirect(leavesPath(financialYear))
 }
 
 function timesheetPath(financialYear: string, month: string): string {

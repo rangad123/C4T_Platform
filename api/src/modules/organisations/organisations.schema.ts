@@ -42,6 +42,11 @@ export const createOrganisationSchema = z.object({
   ...orgProfileFields,
 })
 
+/** A customer with no organisation naming their own. */
+export const createOwnOrganisationSchema = z.object({
+  name: z.string().trim().min(2).max(160),
+})
+
 /** Fields an organisation OWNER may edit on their own record (§2.4). */
 export const updateOwnOrganisationSchema = z.object({
   name: z.string().trim().min(2).max(160).optional(),

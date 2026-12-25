@@ -152,7 +152,8 @@ export async function composeAgentReport<I extends EvidenceSource>(ctx: AgentOut
     const builderSections = builder?.sections(outcome, ev) ?? [];
     const folded = foldTopLevel(builderSections);
     const checked = checkedItems(ctx.agentId, outcome);
-    const limitations = [...runLimitations(covered, runRefs, scope.single, ctx.runs.length, checked), ...reducedCoverage(covered, runRefs), ...signInFailures(covered, runRefs), ...(builder?.limitations(outcome, ev) ?? []), ...folded.limitations];
+    const agentLimits = builder?.limitations(outcome, ev) ?? [];
+    const limitations = [...runLimitations(covered, runRefs, scope.single, ctx.runs.length, checked, agentLimits), ...reducedCoverage(covered, runRefs), ...signInFailures(covered, runRefs), ...agentLimits, ...folded.limitations];
 
     const draft: AgentReport = {
         version: AGENT_REPORT_VERSION,
@@ -244,7 +245,7 @@ function scopeSection(scope: AgentReport["scope"], first: JobRow | undefined, ru
     const runs = scope.runs;
     if (runs.length) {
         const who = scope.single || runs.length === 1
-            ? `Run ${runs[0]!.number} (${statusWord(first!)}, started ${runs[0]!.startedAt.slice(0, 10)})`
+            ? `Run ${runs[0]!.number} (${runWord(first!)}, started ${runs[0]!.startedAt.slice(0, 10)})`
             : `Runs ${runs.at(-1)!.number} to ${runs[0]!.number} (${runs.at(-1)!.startedAt.slice(0, 10)} to ${runs[0]!.startedAt.slice(0, 10)}; each item shows its newest result)`;
         const on = scope.application ? ` on ${scope.application}` : "";
         const what = checked.items.length ? ` checked ${counted(checked.items.length, checked.noun, checked.plural)}${checked.extra ? ` ${checked.extra}` : ""}${on}: ${listWords(checked.items, 8)}` : `${on ? ` tested${on}` : ""}`;
@@ -314,14 +315,17 @@ function resultsFallback(headline: string | null, runIds: string[]): ReportSecti
  * What the runs themselves limit: a run that stopped, failed or is still going, one run of several, no run at all. Runs that ended the
  * same way with the same message are said in one sentence ("Runs 1 and 2 failed before they finished; they reported: …").
  */
-function runLimitations(covered: Array<{ job: JobRow; number: number }>, runRefs: EvidenceRef[], single: boolean, allRuns: number, checked: Checked): Claim[] {
+function runLimitations(covered: Array<{ job: JobRow; number: number }>, runRefs: EvidenceRef[], single: boolean, allRuns: number, checked: Checked, agentLimits: readonly Claim[] = []): Claim[] {
     if (!covered.length) return [claim("recommendation", "Nothing has been checked yet: run this agent to get results.", [], "rules")];
     const groups = new Map<string, { how: string; error: string | null; numbers: number[]; refs: string[] }>();
     covered.forEach(({ job, number }, i) => {
         // A run that completed and found problems is no limitation: its problems are the findings.
         if (FINISHED_WELL.has(job.status) || completedWithProblems(job)) return;
         const how = job.cancelRequested ? "stopped" : isPreflightBlocked(job.error) ? "not-started" : job.status === "PARTIALLY_COMPLETED" ? "partial" : job.status === "FAILED" ? "failed" : "running";
-        const error = job.error ? oneLine(how === "not-started" ? notStartedWhy(job.error) : job.error) : null;
+        // "Cancelled" is the stop's own marker (repo.ts), not something the run reported.
+        // What the agent's own limitations already say in full (a Localization run's note is its Outcome's note) is not said twice.
+        const toldThere = !!job.error && agentLimits.some((c) => c.text.startsWith(job.error!));
+        const error = job.error && !toldThere && !(how === "stopped" && job.error === "Cancelled") ? oneLine(how === "not-started" ? notStartedWhy(job.error) : job.error) : null;
         const k = `${how}|${error ?? ""}`;
         const g = groups.get(k) ?? { how, error, numbers: [], refs: [] };
         g.numbers.push(number);
@@ -468,7 +472,8 @@ export function rulesSummary(r: AgentReport, headline: string | null, runIds: st
             open ? `${open} not verified yet` : "",
         ].filter(Boolean);
         const ev = [...new Set(f.flatMap((x) => x.evidence))].slice(0, 12);
-        if (ev.length) claims.push(claim("fact", `Of the ${counted(f.length, p.length ? "problem" : "issue")}: ${listWords(parts)}.`, ev, "rules"));
+        // Problems and issues to consider together are findings: the headline counts the problems alone.
+        if (ev.length) claims.push(claim("fact", `Of the ${counted(f.length, p.length === f.length ? "problem" : p.length ? "finding" : "issue")}: ${listWords(parts)}.`, ev, "rules"));
     }
     for (const x of top) {
         if (!x.evidence.length) continue;
@@ -603,7 +608,11 @@ function tidy(r: AgentReport): void {
     r.sections.forEach((s, i) => (s.claims = groups[1 + i]!));
     for (const f of r.findings) f.claims = dedupeClaims(f.claims);
     r.limitations = groups.at(-2)!;
-    r.recommendations = groups.at(-1)!.slice(0, 10);
+    const recs = groups.at(-1)!;
+    r.recommendations = recs.slice(0, 10);
+    // A next step cut from the list goes back onto the findings it was for, so no finding is left without one.
+    for (const { findingIds, ...rec } of recs.slice(10))
+        for (const f of r.findings) if (findingIds?.includes(f.id) && !f.recommendation && !r.recommendations.some((c) => c.findingIds?.includes(f.id))) f.recommendation = rec;
     // A finding is listed in one section: the first that names it.
     const listed = new Set<string>();
     for (const s of r.sections) if (s.findings) s.findings = s.findings.filter((id) => !listed.has(id) && (listed.add(id), true));

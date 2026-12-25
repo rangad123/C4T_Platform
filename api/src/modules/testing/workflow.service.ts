@@ -2,6 +2,7 @@ import {
   type Prisma,
   AssignmentStatus,
   ExecutionReviewStatus,
+  OrgMemberRole,
   ProjectApplicationStatus,
   ProjectStatus,
   Role,
@@ -13,9 +14,14 @@ import { buildMeta, toSkipTake } from '../../lib/pagination.js'
 import { projectRelations } from '../../lib/access/relations.js'
 import { authorize, can, type Action } from '../../lib/access/policy.js'
 import { PERMISSIONS } from '../../config/permissions.js'
-import { createNotification, createNotifications } from '../notifications/notifications.service.js'
+import {
+  createNotification,
+  createNotifications,
+  deliverySide,
+} from '../notifications/notifications.service.js'
 import { assertAssignable } from '../testers/testers.service.js'
 import { assignTesters, isProjectOpenForWork } from '../projects/projects.service.js'
+import { assertTesterOnBuild, testReportLink } from './testing.service.js'
 import type {
   ListApplicationsQuery,
   ListExecutionsQuery,
@@ -42,6 +48,16 @@ const person = { select: { id: true, firstName: true, lastName: true, email: tru
 const OPEN_FOR_WORK: ProjectStatus[] = [ProjectStatus.APPROVED, ProjectStatus.IN_PROGRESS]
 
 const LIVE_ASSIGNMENT: AssignmentStatus[] = [AssignmentStatus.ACCEPTED, AssignmentStatus.ACTIVE]
+
+/**
+ * Projects that take no new time entries. COMPLETED and CANCELLED are not
+ * here: they take the days up to their close (`projectClosedOn`).
+ */
+const NO_NEW_TIME: ProjectStatus[] = [
+  ProjectStatus.DRAFT,
+  ProjectStatus.SUBMITTED,
+  ProjectStatus.PAUSED,
+]
 
 async function buildWithProject(buildId: string) {
   const build = await prisma.build.findFirst({
@@ -123,15 +139,12 @@ async function queueScope(
   throw new ForbiddenError('You do not have a review queue')
 }
 
+/** The project's managers, or the staff who can staff it when it has none (`deliverySide`). */
 async function notifyManagers(projectId: string, payload: { title: string; link: string }) {
-  const managers = await prisma.managerAssignment.findMany({
-    where: { projectId },
-    select: { managerId: true },
+  await createNotifications(await deliverySide(projectId, PERMISSIONS.PROJECT_ASSIGN), {
+    type: 'PROJECT_ASSIGNED',
+    ...payload,
   })
-  await createNotifications(
-    managers.map((m) => m.managerId),
-    { type: 'PROJECT_ASSIGNED', ...payload },
-  )
 }
 
 // ─── Applications ────────────────────────────────────────────────────────────
@@ -406,8 +419,9 @@ export async function reviewExecution(
       testerId: true,
       buildId: true,
       reviewStatus: true,
+      result: true,
       testCase: { select: { title: true } },
-      build: { select: { projectId: true } },
+      build: { select: { projectId: true, project: { select: { organisationId: true } } } },
     },
   })
   if (!report) throw new NotFoundError('Execution')
@@ -431,6 +445,27 @@ export async function reviewExecution(
     body: input.note,
     link: `/app/tester/projects/${report.build.projectId}?buildId=${report.buildId}&section=testing`,
   })
+
+  // The customer sees approved results only, so this is when they hear of one (owner decision,
+  // round 9 question 9). A rejected result never reaches them.
+  if (input.decision === ExecutionReviewStatus.APPROVED) {
+    const owners = await prisma.organisationMember.findMany({
+      where: {
+        organisationId: report.build.project.organisationId,
+        orgRole: OrgMemberRole.OWNER,
+      },
+      select: { userId: true },
+    })
+    await createNotifications(
+      owners.map((o) => o.userId),
+      {
+        type: 'BUG_REPORTED',
+        title: `A test report (${report.result.toLowerCase()}) was approved`,
+        link: testReportLink(report.build.projectId, report.buildId),
+        projectId: report.build.projectId,
+      },
+    )
+  }
   return { id, reviewStatus: input.decision }
 }
 
@@ -450,6 +485,34 @@ const timesheetSelect = {
   build: { select: { id: true, name: true } },
   project: { select: { id: true, reference: true, title: true } },
 } satisfies Prisma.TimesheetEntrySelect
+
+/**
+ * The day (YYYY-MM-DD, UTC) a completed or cancelled project closed, or null while it is open.
+ * COMPLETED stamps `completedAt`. CANCELLED stamps nothing on the project, so its day comes from the
+ * status-change audit row, and from `updatedAt` for a project cancelled before that was recorded.
+ */
+async function projectClosedOn(projectId: string, status: ProjectStatus): Promise<string | null> {
+  if (status !== ProjectStatus.COMPLETED && status !== ProjectStatus.CANCELLED) return null
+  const project = await prisma.project.findUniqueOrThrow({
+    where: { id: projectId },
+    select: { completedAt: true, updatedAt: true },
+  })
+  let closedAt = status === ProjectStatus.COMPLETED ? project.completedAt : null
+  if (!closedAt) {
+    const audit = await prisma.auditLog.findFirst({
+      where: {
+        action: 'project.status_changed',
+        entityType: 'Project',
+        entityId: projectId,
+        after: { path: ['status'], equals: status },
+      },
+      orderBy: { createdAt: 'desc' },
+      select: { createdAt: true },
+    })
+    closedAt = audit?.createdAt ?? project.updatedAt
+  }
+  return closedAt.toISOString().slice(0, 10)
+}
 
 /** Log (or correct) a day's time on one build. An approved day is final. */
 export async function logTime(
@@ -472,11 +535,29 @@ export async function logTime(
   if (workDate.getTime() > Date.now() + 24 * 60 * 60 * 1000) {
     throw new BadRequestError('Time cannot be logged for a day that has not happened yet')
   }
+  // A closed project still takes the hours worked before it closed, and none after (owner decision,
+  // round 7 question 9).
+  const closedOn = await projectClosedOn(build.projectId, build.project.status)
+  if (closedOn && input.workDate > closedOn) {
+    throw new BadRequestError(
+      `This project closed on ${closedOn}. Time can be logged only for days up to then.`,
+    )
+  }
 
   const key = { buildId_testerId_workDate: { buildId: build.id, testerId: user.id, workDate } }
   const existing = await prisma.timesheetEntry.findUnique({ where: key, select: { status: true } })
   if (existing?.status === TimesheetStatus.APPROVED) {
     throw new ConflictError('That day is already approved and cannot be changed')
+  }
+  // No new hours before a project is approved or while it is paused, the
+  // same gate as filing bugs (owner decision, round 9 question 20). A day
+  // already logged can still be corrected.
+  if (!existing && NO_NEW_TIME.includes(build.project.status)) {
+    throw new ConflictError(
+      build.project.status === ProjectStatus.PAUSED
+        ? 'This project is paused, so new time cannot be logged until it resumes.'
+        : 'This project has not started yet, so time cannot be logged until it is approved.',
+    )
   }
 
   const entry = await prisma.timesheetEntry.upsert({
@@ -569,6 +650,7 @@ export async function listScenarios(user: Express.AuthenticatedUser, buildId: st
   const build = await buildWithProject(buildId)
   const resolved = await projectRelations(user, build.projectId)
   if (!resolved || !can(user, 'testcase.read', resolved.relations)) throw new NotFoundError('Build')
+  await assertTesterOnBuild(user, resolved.relations, buildId)
   return prisma.testScenario.findMany({
     where: { buildId },
     select: {

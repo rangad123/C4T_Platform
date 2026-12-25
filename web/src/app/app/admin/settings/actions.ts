@@ -16,7 +16,7 @@ const SETTINGS_PATH = '/app/admin/settings'
  * the platform-document scope — this action is not what makes that safe.
  */
 export async function setNdaTemplateAction(formData: FormData): Promise<void> {
-  await requireRole(['ADMIN', 'SUB_ADMIN'])
+  await requireRole(['ADMIN'])
 
   const fileId = formTrimmed(formData, 'fileId')
   if (!fileId) return

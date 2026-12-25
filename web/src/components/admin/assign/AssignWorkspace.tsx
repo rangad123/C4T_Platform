@@ -182,6 +182,7 @@ export function AssignWorkspace({
       buildName={buildName}
       projectLabel={projectLabel}
       platformTargets={platformTargets}
+      forAssignment
       idPrefix="assign"
       emptyMessage="No testers are available to assign yet."
       summaryAction={

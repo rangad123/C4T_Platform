@@ -54,7 +54,7 @@ export async function changeStatus(req: Request, res: Response): Promise<void> {
 }
 
 export async function archive(req: Request, res: Response): Promise<void> {
-  const project = await service.archiveProject(param(req, 'id'))
+  const project = await service.archiveProject(req.user!, param(req, 'id'))
   await recordAudit({
     req,
     action: 'project.archived',
@@ -168,7 +168,7 @@ export async function updateAssignment(req: Request, res: Response): Promise<voi
 }
 
 export async function listMyAssignments(req: Request, res: Response): Promise<void> {
-  const query = validatedQuery<{ page: number; limit: number; status?: AssignmentStatus }>(res)
+  const query = validatedQuery<{ page: number; limit: number; status?: AssignmentStatus[] }>(res)
   const { items, meta } = await service.listMyAssignments(req.user!.id, query)
   res.json({ data: items, meta })
 }

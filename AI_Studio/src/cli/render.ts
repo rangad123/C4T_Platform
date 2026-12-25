@@ -78,7 +78,9 @@ export function renderMarkdown(r: CiReport, opts: { comment?: boolean } = {}): s
     if (opts.comment) M.push(COMMENT_MARKER);
     M.push(`## AI Testing Platform: ${r.gate.passed ? "passed" : "gate failed"}`, "");
     M.push(r.gate.passed ? `No blocking problems (fail-on **${r.gate.failOn}**).` : r.gate.reasons.map((x) => `- ${inert(x)}`).join("\n"), "");
-    M.push("| Run | Passed | Findings | Could not validate | Not run |", "| ---: | ---: | ---: | ---: | ---: |", `| ${s.total - s.notRun} | ${s.passed} | ${s.findings} | ${s.failedValidation} | ${s.notRun} |`, "");
+    // Quarantined failures are in "Run" but in no other column: their own column, when there are some, so the row adds up.
+    const q = s.quarantined ? [" Quarantined |", " ---: |", ` ${s.quarantined} |`] : ["", "", ""];
+    M.push(`| Run | Passed | Findings | Could not validate |${q[0]} Not run |`, `| ---: | ---: | ---: | ---: |${q[1]} ---: |`, `| ${s.total - s.notRun} | ${s.passed} | ${s.findings} | ${s.failedValidation} |${q[2]} ${s.notRun} |`, "");
     const f = findings(r);
     if (f.length) {
         M.push("### Findings", "", "| Severity | Test | What was found |", "| --- | --- | --- |");
@@ -190,8 +192,9 @@ export function renderSarif(r: CiReport, opts: { specsFile?: string; specsText?:
                     logicalLocations: [{ name: t.testId, fullyQualifiedName: `${t.suite}/${t.testId}` }],
                 },
             ],
-            // Stable across runs so GitHub tracks one alert instead of opening a new one each time.
-            partialFingerprints: { "aiTesting/v1": opts.fingerprint(`${t.testId}|${cat}|${oneLine(t.reason, 300)}`) },
+            // Stable across runs so GitHub tracks one alert instead of opening a new one each time: measured numbers in the reason
+            // ("Main content appears after 3.2 s") change every run, so they are left out.
+            partialFingerprints: { "aiTesting/v1": opts.fingerprint(`${t.testId}|${cat}|${oneLine(t.reason, 300).replace(/\d+(?:[.,]\d+)*/g, "#")}`) },
             properties: { severity: t.severity, testId: t.testId, target: r.target, ...(t.link ? { link: t.link } : {}), ...(t.quarantine ? { quarantined: true } : {}) },
         };
     });
@@ -256,7 +259,7 @@ table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;p
 <h1>AI Testing Platform report</h1>
 <p class="mute">${esc(r.project.name)} · ${esc(r.target)} · ${esc(r.mode)} · ${esc(secs(r.durationMs))} · ${esc(r.generatedAt)}</p>
 <div class="banner ${r.gate.passed ? "ok" : "bad"}" role="status">${r.gate.passed ? "Passed: no blocking problems." : `Gate failed. ${esc(r.gate.reasons.join(" "))}`}</div>
-<div class="stats"><div class="stat"><b>${s.total - s.notRun}</b>run</div><div class="stat"><b>${s.passed}</b>passed</div><div class="stat"><b>${s.findings}</b>findings</div><div class="stat"><b>${s.failedValidation}</b>could not validate</div><div class="stat"><b>${s.notRun}</b>not run</div></div>
+<div class="stats"><div class="stat"><b>${s.total - s.notRun}</b>run</div><div class="stat"><b>${s.passed}</b>passed</div><div class="stat"><b>${s.findings}</b>findings</div><div class="stat"><b>${s.failedValidation}</b>could not validate</div>${s.quarantined ? `<div class="stat"><b>${s.quarantined}</b>quarantined, not counted</div>` : ""}<div class="stat"><b>${s.notRun}</b>not run</div></div>
 ${section("Findings", findings(r), "finding")}${section("Tests that could not be validated", failedTests(r), "failed")}${section("Quarantined, not counted", quarantinedTests(r), "quarantined")}
 <h2>All tests</h2><table><thead><tr><th>ID</th><th>Test</th><th>Area</th><th>Result</th><th>Time</th></tr></thead><tbody>${rows}</tbody></table>
 <p class="mute">Severity: ${SEVERITIES.map((v) => `${v} ${s.bySeverity[v]}`).join(" · ")}</p>

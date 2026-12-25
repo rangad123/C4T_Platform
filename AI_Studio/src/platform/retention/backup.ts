@@ -593,7 +593,9 @@ export async function restoreBackup(p: Platform, data: Uint8Array, opts: { name?
         // A backup that carries what the project tests and how sets it; an older one keeps the defaults.
         if (projectDoc.platforms || projectDoc.testingModes) repo.updateProject(pid, { ...(projectDoc.platforms ? { platforms: projectDoc.platforms } : {}), ...(projectDoc.testingModes ? { testingModes: projectDoc.testingModes } : {}) });
         if (projectDoc.application) {
-            repo.createApplication(pid, projectDoc.application.url, { ...projectDoc.application.config });
+            // The phone settings name a file on the computer that made the backup and are never exported (scrubConfig): never taken from one either.
+            const { mobile: _mobile, ...config } = projectDoc.application.config;
+            repo.createApplication(pid, projectDoc.application.url, config);
             // What the agents need (agent-inputs-store.ts): the OpenAPI address and the data-changing choice come back with the application;
             // the sign-in and API access are never in a backup and are typed again (the restore says so).
             const c = projectDoc.application.config as { openApiUrl?: unknown; allowMutatingApiTests?: unknown };

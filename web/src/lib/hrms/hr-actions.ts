@@ -78,7 +78,8 @@ export async function hrLoginAction(
 
   if (!response.ok) {
     // The API returns a single UNAUTHORIZED for every wrong-credential case
-    // (unknown email, wrong password, locked account) — see hr-auth.service.ts.
+    // (unknown email, wrong password), and ACCOUNT_LOCKED / ACCOUNT_UNAVAILABLE
+    // for a lockout or a former employee — see hr-auth.service.ts.
     let code = 'invalid'
     try {
       const body = (await response.json()) as { error?: { code?: string } }

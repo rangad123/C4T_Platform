@@ -80,7 +80,8 @@ async function accessWriteAssert(page, base, cfg) {
     const refused = (s) => s === 401 || s === 403 || s === 404;
     const opened = [];
     const as = async (who) => {
-        const ctx = await browser.newContext({ ignoreHTTPSErrors: IGNORE_HTTPS_ERRORS, viewport: { width: 1280, height: 800 }, ...accessSaved(who) });
+        // The run's proxy (a runner's address guard) holds for this browser too, as for the test's page (spec/run-address.ts guardedContext).
+        const ctx = await guardedContext(browser, { ignoreHTTPSErrors: IGNORE_HTTPS_ERRORS, viewport: { width: 1280, height: 800 }, ...accessSaved(who) });
         opened.push(ctx);
         const p = await ctx.newPage();
         await accessSignIn(p, base, who);
@@ -163,6 +164,15 @@ async function accessWriteAssert(page, base, cfg) {
     }
 }
 `;
+
+/**
+ * The helper as generated before round 9 (its as() browser skipped the run's proxy). A test taken over as code with that text keeps passing the
+ * custom-script guard's trusted-statement rule (custom/guard.ts) unchanged; a hand-written script is not held to the proxy either.
+ */
+export const IDENTITY_WRITES_HELPER_SOURCE_BEFORE_R9 = IDENTITY_WRITES_HELPER_SOURCE.replace(
+    /\n {8}\/\/ The run's proxy[^\n]*\n {8}const ctx = await guardedContext\(browser, /,
+    "\n        const ctx = await browser.newContext(",
+);
 
 const OWNER_WORD = /\bowner\b/i;
 /** The roles words name as allowed: "admins only", "only admins", "not an admin" (singular, lower case). Words naming the refused roles name none. */

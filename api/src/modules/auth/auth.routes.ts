@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { z } from 'zod'
 import { validate } from '../../middleware/validate.js'
 import { authenticate } from '../../middleware/authenticate.js'
-import { authLimiter, authIpLimiter } from '../../middleware/rateLimit.js'
+import { authLimiter, authIpLimiter, changePasswordLimiter } from '../../middleware/rateLimit.js'
 import * as controller from './auth.controller.js'
 import {
   registerSchema,
@@ -115,6 +115,7 @@ authRouter.delete(
 authRouter.post(
   '/change-password',
   authenticate,
+  changePasswordLimiter,
   validate({ body: changePasswordSchema }),
   controller.changePassword,
 )

@@ -16,6 +16,8 @@ import { executeStep, locate, runtimeData, type RuntimeData } from "../web/inter
 import { nearbyTargets } from "../web/label-fallback.js";
 import type { Locator, Step, TestSpec } from "../spec/schema.js";
 import type { ScriptRun } from "../validation/runner.js";
+import { runTagOf, withRunTag } from "../cleanup/helper.js";
+import { makeRunTag } from "../testdata/generate.js";
 import { COLLECT_SOURCE, MARKER, type Candidate } from "./candidates.js";
 import { eligibility } from "./failure.js";
 import { confidenceLabel, describeLocator, rank, whyPicked, type Confidence } from "./rank.js";
@@ -44,8 +46,18 @@ export interface HealInput {
     credentials?: { username: string; password: string; totpSecret?: string };
 }
 
-/** Steps that change the page and are therefore replayed to reach the failing step. Checks are not repeated. */
-export const REPLAYED = new Set<Step["action"]>(["navigate", "back", "click", "fill", "select", "check", "press", "hover", "wait", "upload", "drag", "dialog", "remember", "clock", "condition"]);
+/** Steps that change the page or what the app holds (a request that makes a record) and are therefore replayed to reach the failing step. Checks are not repeated. */
+export const REPLAYED = new Set<Step["action"]>(["navigate", "back", "click", "fill", "select", "check", "press", "hover", "wait", "upload", "drag", "dialog", "remember", "clock", "condition", "request"]);
+
+/**
+ * Why the steps before `stepIndex` cannot be repeated here, or undefined: an emailed code and another account's sign-in need what only a
+ * test run has (the mailbox, the account's details). Leaving such a step out would examine another page than the one the run failed on.
+ */
+export function unrepeatable(steps: readonly Step[], stepIndex: number): string | undefined {
+    const i = steps.slice(0, stepIndex).findIndex((s) => s.action === "email" || s.action === "continueAs");
+    if (i < 0) return undefined;
+    return `step ${i + 1} ${steps[i]!.action === "email" ? "reads an email" : "signs in as another test account"}, which only a test run can do, so the page at the failing step could not be reached`;
+}
 export const STEP_TIMEOUT = 6_000;
 const OVERALL_TIMEOUT = 90_000;
 
@@ -77,6 +89,18 @@ export function locatorOptions(old: Locator, c: Candidate): Locator[] {
     }
 }
 
+/**
+ * The spec a repair replays: a test that makes records types a run tag of its own, as its runs do (validator.ts runAgain), or its sign-up
+ * meets "already registered" and the page at the failing step is not the one the run saw. `back` writes a locator found on that page with
+ * the test's own tag again (a locator, a sentence), so the suggestion fits the stored test.
+ */
+export function replayOf(spec: TestSpec): { spec: TestSpec; back: <T>(found: T) => T } {
+    const stored = runTagOf(spec);
+    if (!stored) return { spec, back: (found) => found };
+    const fresh = makeRunTag();
+    return { spec: withRunTag(spec, fresh), back: (found) => JSON.parse(JSON.stringify(found).split(fresh).join(stored)) };
+}
+
 /** The first option that Playwright resolves to exactly the candidate element (the one marked with `key`). */
 export async function verified(page: Page, options: Locator[], key: number, data: RuntimeData): Promise<Locator | undefined> {
     for (const option of options) {
@@ -92,10 +116,13 @@ export async function verified(page: Page, options: Locator[], key: number, data
 }
 
 async function heal(input: HealInput): Promise<HealResult> {
-    const { spec, run } = input;
+    const { run } = input;
+    const { spec, back } = replayOf(input.spec);
     const eligible = eligibility(spec, run);
     if (!eligible.ok) return none(eligible.reason);
     const { stepIndex, step, locator: old } = eligible.target;
+    const cannot = unrepeatable(spec.steps, stepIndex);
+    if (cannot) return none(cannot);
 
     const session = await BrowserSession.launch(input.browser, { startUrl: input.baseUrl });
     try {
@@ -138,17 +165,18 @@ async function heal(input: HealInput): Promise<HealResult> {
                 return none("a similar element exists, but the check still fails on it: that is a result about the application, not a broken locator");
             }
         }
+        const stored = { old: back(old), new: back(newLocator) };
         return {
             status: "proposed",
             proposal: {
                 stepIndex,
-                oldLocator: old,
-                newLocator,
+                oldLocator: stored.old,
+                newLocator: stored.new,
                 confidence: Math.round(best.score * 100) / 100,
                 confidenceLabel: confidenceLabel(best.score),
-                reason: whyPicked(old, best),
-                oldDescription: describeLocator(old),
-                newDescription: describeLocator(newLocator),
+                reason: back(whyPicked(old, best)),
+                oldDescription: describeLocator(stored.old),
+                newDescription: describeLocator(stored.new),
             },
         };
     } finally {

@@ -175,15 +175,9 @@ broadcastsRouter.get(
             threadId: true,
             failedAt: true,
             failureReason: true,
-            user: {
-              select: {
-                id: true,
-                firstName: true,
-                lastName: true,
-                email: true,
-                avatarFileId: true,
-              },
-            },
+            // No email: the recipient picker gives none either (owner
+            // decision, round 9), and a draft must not be the way round it.
+            user: { select: { id: true, firstName: true, lastName: true, avatarFileId: true } },
             thread: { select: { participants: { select: { userId: true, lastReadAt: true } } } },
           },
         },
@@ -329,6 +323,19 @@ broadcastsRouter.post(
       throw new BadRequestError('Add at least one recipient before sending')
     }
 
+    /*
+      Claimed before the fan-out, and only from DRAFT. Two presses of Send (a
+      double click, a second tab) both passed the check above, and each one
+      created a thread, a notification and an email per recipient.
+    */
+    const claimed = await prisma.broadcast.updateMany({
+      where: { id: broadcast.id, status: BroadcastStatus.DRAFT },
+      data: { status: BroadcastStatus.SENT, sentAt: new Date() },
+    })
+    if (claimed.count === 0) {
+      throw new BadRequestError('This communication has already been sent')
+    }
+
     const delivered: string[] = []
     for (const recipient of broadcast.recipients) {
       try {
@@ -359,9 +366,8 @@ broadcastsRouter.post(
       }
     }
 
-    const sent = await prisma.broadcast.update({
+    const sent = await prisma.broadcast.findUniqueOrThrow({
       where: { id: broadcast.id },
-      data: { status: BroadcastStatus.SENT, sentAt: new Date() },
       select: broadcastSelect,
     })
 

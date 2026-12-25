@@ -1,4 +1,5 @@
-import { HrEmployeeStatus, HrFileScope, type Prisma } from '@prisma/client'
+import { HrEmployeeStatus, HrFileScope, HrLeaveRequestStatus, type Prisma } from '@prisma/client'
+import { isUnpaidLeave } from '../../../lib/hrms/hr-leave-accrual.js'
 import { prisma } from '../../../lib/prisma.js'
 import { NotFoundError, BadRequestError } from '../../../lib/errors.js'
 import {
@@ -13,7 +14,11 @@ import {
   maskPan,
   maskAccountNumber,
 } from '../../../lib/hrms/hr-encryption.js'
-import { financialYearMonths, calendarYearForMonth } from '../../../lib/hrms/financial-year.js'
+import {
+  financialYearMonths,
+  calendarYearForMonth,
+  monthDate,
+} from '../../../lib/hrms/financial-year.js'
 import { employedMonths } from '../../../lib/hrms/hr-tds-schedule.js'
 import { payslipRunState } from '../../../lib/hrms/hr-payslip-run.js'
 import { professionalTaxFor } from '../../../lib/hrms/hr-professional-tax.js'
@@ -63,6 +68,21 @@ async function assembleSnapshot(
       financialYearMonths(financialYear).find((m) => m.month === month)?.label ?? `Month ${month}`
     throw new BadRequestError(
       `${employee.firstName} ${employee.lastName} was not on the payroll in ${monthLabel}.`,
+    )
+  }
+
+  /**
+   * Refuse a month that has not begun. Nothing of it has been worked, so the
+   * payslip paid 0 basic while the TDS below was still worked out and stored
+   * for it, printing a negative net pay. It then counted as generated, so the
+   * real run at the month's end skipped that person.
+   */
+  const firstOfMonth = new Date(Date.UTC(calendarYearForMonth(financialYear, month), month - 1, 1))
+  if (firstOfMonth > todayInIndia()) {
+    const monthLabel =
+      financialYearMonths(financialYear).find((m) => m.month === month)?.label ?? `Month ${month}`
+    throw new BadRequestError(
+      `${monthLabel} has not started yet. Generate its payslip once the month is under way.`,
     )
   }
 
@@ -158,8 +178,36 @@ async function assembleSnapshot(
       : paidThrough
 
   const workingDaysInMonth = countWorkingDays(monthStart, monthEnd, holidayDates)
-  const workingDaysPaid =
+  const workingDaysWorked =
     paidFrom <= cappedPaidThrough ? countWorkingDays(paidFrom, cappedPaidThrough, holidayDates) : 0
+
+  // Approved unpaid leave inside the paid span is not paid. The timesheet
+  // already showed those days as unpaid; the payslip used to pay them in full.
+  const unpaidLeave =
+    paidFrom <= cappedPaidThrough
+      ? await prisma.hrLeaveRequest.findMany({
+          where: {
+            employeeId,
+            status: HrLeaveRequestStatus.APPROVED,
+            startDate: { lte: cappedPaidThrough },
+            endDate: { gte: paidFrom },
+          },
+          select: { startDate: true, endDate: true, leaveType: { select: { name: true } } },
+        })
+      : []
+  const unpaidLeaveDays = unpaidLeave
+    .filter((leave) => isUnpaidLeave(leave.leaveType.name))
+    .reduce(
+      (sum, leave) =>
+        sum +
+        countWorkingDays(
+          leave.startDate > paidFrom ? leave.startDate : paidFrom,
+          leave.endDate < cappedPaidThrough ? leave.endDate : cappedPaidThrough,
+          holidayDates,
+        ),
+      0,
+    )
+  const workingDaysPaid = Math.max(0, workingDaysWorked - unpaidLeaveDays)
   const prorationRatio =
     workingDaysInMonth > 0 ? Math.min(1, workingDaysPaid / workingDaysInMonth) : 1
 
@@ -207,6 +255,7 @@ async function assembleSnapshot(
       grossMonthly,
       workingDaysPaid,
       workingDaysInMonth,
+      unpaidLeaveDays,
     },
     deductions: {
       tdsMonthly,
@@ -248,8 +297,15 @@ async function resolveDownloadUrl(fileId: string): Promise<string | null> {
 }
 
 export async function previewPayslipRun(financialYear: string, month: number) {
+  const monthStart = monthDate(financialYear, month)
   const rows = await prisma.hrEmployee.findMany({
-    where: { deletedAt: null, status: HrEmployeeStatus.ACTIVE },
+    // Someone who left during the month (or after it) is still owed that
+    // month's pay: their last payslip belongs in the run even though they are
+    // no longer active. `employedMonths` below settles the rest.
+    where: {
+      deletedAt: null,
+      OR: [{ status: HrEmployeeStatus.ACTIVE }, { relievingDate: { gte: monthStart } }],
+    },
     select: {
       id: true,
       employeeCode: true,

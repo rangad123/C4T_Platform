@@ -15,7 +15,7 @@ import { EmptyState } from '@/components/ds/admin/EmptyState'
 import { SubmitButton } from '@/components/ds/core/SubmitButton'
 import { Notice, type NoticeCopy } from '@/components/admin/Notice'
 import { formatDate, formatMoney, formatRating, titleCase } from '@/lib/admin/format'
-import { payoutBlocker } from '@/lib/domain/payout-gate'
+import { otherWalletsLine, payoutBlocker, type OtherWallet } from '@/lib/domain/payout-gate'
 import { Panel } from '@/components/admin/Panel'
 import { requestPayoutAction, cancelPayoutRequestAction } from './actions'
 import { resendVerificationEmail } from './profile/actions'
@@ -44,6 +44,8 @@ interface PayoutState {
   /** A request is not a ledger row: it has no reference and no status, only an amount and a date. */
   openRequest: { id: string; amountMinor: string; currency: string; createdAt: string } | null
   canRequest: boolean
+  /** Money held in another currency than the payment details, never added into the figures above. */
+  otherWallets?: readonly OtherWallet[]
 }
 
 const NOTICES: Record<string, NoticeCopy> = {
@@ -405,9 +407,11 @@ export default async function TesterHomePage({
             <StatTile
               label="Rating"
               value={
-                standing?.ratingAverage != null
-                  ? formatRating(standing.ratingAverage, { suffix: false })
-                  : 'Not rated yet'
+                standing === null
+                  ? '—'
+                  : standing.ratingAverage != null
+                    ? formatRating(standing.ratingAverage, { suffix: false })
+                    : 'Not rated yet'
               }
               hint={
                 standing?.ratingCount
@@ -417,17 +421,17 @@ export default async function TesterHomePage({
             />
             <StatTile
               label="Badges earned"
-              value={String(badges?.length ?? 0)}
+              value={badges === null ? '—' : String(badges.length)}
               hint="Recognition for specific work"
             />
             <StatTile
               label="Bugs accepted"
-              value={String(standing?.bugsAcceptedCount ?? 0)}
+              value={standing === null ? '—' : String(standing.bugsAcceptedCount)}
               hint="Reports the team acted on"
             />
             <StatTile
               label="Projects completed"
-              value={String(standing?.projectsCompletedCount ?? 0)}
+              value={standing === null ? '—' : String(standing.projectsCompletedCount)}
               hint="Finished engagements"
             />
           </div>
@@ -664,6 +668,17 @@ export default async function TesterHomePage({
                   hint="Tax paid to the government on your behalf. Not part of your balance."
                 />
               </div>
+              {otherWalletsLine(payout?.otherWallets, formatMoney) ? (
+                <p
+                  style={{
+                    margin: 0,
+                    fontSize: 'var(--type-body-sm-size)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  {otherWalletsLine(payout?.otherWallets, formatMoney)}
+                </p>
+              ) : null}
 
               {/* ── Requesting a payout ──────────────────────────────────────
                 Every branch below is driven by `payout`, which the API

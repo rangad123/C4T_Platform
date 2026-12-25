@@ -61,3 +61,13 @@ export function creditsEarned(financialYear: string, asOf: Date, span: Employmen
 export function daysEarned(annualDays: number, credits: number): number {
   return Math.round(((annualDays * credits) / 12) * 100) / 100
 }
+
+/**
+ * The leave type whose days are not paid. By name, like `accruesMonthly`: the
+ * seeded catalogue and the legacy import both call it "Unpaid leave". The
+ * timesheet's paid days and the payslip's pay both read it from here, so the
+ * two cannot disagree about which days were paid.
+ */
+export function isUnpaidLeave(leaveTypeName: string): boolean {
+  return /^unpaid leave$/i.test(leaveTypeName.trim())
+}

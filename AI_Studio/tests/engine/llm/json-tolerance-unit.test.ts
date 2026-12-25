@@ -150,3 +150,17 @@ describe("property: anything accepted passes the original schema", () => {
         expect(accepted).toBeGreaterThan(300);
     });
 });
+
+describe("an answer cut off while the model was still thinking", () => {
+    const Verdict = z.object({ ok: z.boolean(), confidence: z.enum(["low", "medium", "high"]) });
+
+    it("has no answer, even when the thinking drafted one", () => {
+        const cut = '<think>The page shows an error. If it had passed I would answer {"ok": true, "confidence": "high"} but the total is wrong, so';
+        expect(stripWrapping(cut)).toBe("");
+        expect(tolerate(cut, Verdict)).toBeUndefined();
+    });
+
+    it("still reads the answer after a closed thinking block", () => {
+        expect(tolerate('<think>draft {"ok": true, "confidence": "high"}</think>{"ok": false, "confidence": "medium"}', Verdict)?.value).toEqual({ ok: false, confidence: "medium" });
+    });
+});

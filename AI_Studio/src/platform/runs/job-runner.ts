@@ -101,6 +101,7 @@ import { verifyAfterJob } from "../findings/verify-service.js";
 import { checkFix } from "../findings/regression-service.js";
 import type { ArtifactStore } from "../storage/storage.js";
 import { foundProblemsNote, ruleBasedRun, runsWithoutAi } from "../testing-agents/rule-based.js";
+import { localizationRunEnd } from "../agent-outcomes/localization.js";
 import type { AppModel } from "../../engine/understanding/app-model.js";
 
 const LEASE_MS = 60_000;
@@ -127,14 +128,27 @@ export interface RunnerDeps {
 /** The heartbeat failing this many times in a row counts as a lost lease: about half a lease, so the job stops before another worker takes it. */
 const MAX_BEAT_FAILURES = 6;
 
-/** How long the job's runner tasks waited before the runner took the first one (it was busy with other work); 0 for a job run here. */
+/**
+ * How long the job only waited for a runner: some task of it was queued (the runner was busy with other work) while none of its tasks was
+ * running. Any task counts, the first or a later chunk or batch; 0 for a job run here.
+ */
 export function runnerWaitMs(db: Repo["db"], jobId: string, nowMs: number = Date.now()): number {
-    const r = db.get<{ sent: number | null; taken: number | null }>("SELECT MIN(created_ms) AS sent, MIN(claimed_ms) AS taken FROM agent_tasks WHERE job_id = ?", jobId);
-    return r?.sent == null ? 0 : Math.max(0, Number(r.taken ?? nowMs) - Number(r.sent));
+    const rows = db.all<{ created_ms: number; claimed_ms: number | null; finished_ms: number | null }>("SELECT created_ms, claimed_ms, finished_ms FROM agent_tasks WHERE job_id = ?", jobId);
+    const num = (v: number | null) => (v == null ? undefined : Number(v));
+    const waits = rows.map((r) => [Number(r.created_ms), num(r.claimed_ms) ?? num(r.finished_ms) ?? nowMs] as const);
+    const runs = rows.filter((r) => r.claimed_ms != null).map((r) => [Number(r.claimed_ms), num(r.finished_ms) ?? nowMs] as const);
+    const points = [...new Set([...waits, ...runs].flat())].sort((a, b) => a - b);
+    const covers = (spans: readonly (readonly [number, number])[], a: number, b: number) => spans.some(([s, e]) => s <= a && b <= e);
+    let waited = 0;
+    for (let i = 1; i < points.length; i++) {
+        const [a, b] = [points[i - 1]!, points[i]!];
+        if (covers(waits, a, b) && !covers(runs, a, b)) waited += b - a;
+    }
+    return waited;
 }
 
 /**
- * The job's time limit: `onOver` after `limitMs` of running. Time spent waiting for a runner to take the job's first task (`waitedMs`) is not
+ * The job's time limit: `onOver` after `limitMs` of running. Time spent only waiting for a runner to take the job's tasks (`waitedMs`) is not
  * running, so each time the limit is reached it moves on by the wait not yet counted. Returns the stop of the timer.
  */
 export function jobDeadline(limitMs: number, waitedMs: () => number, onOver: () => void): () => void {
@@ -913,7 +927,11 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
         await sink.writes.flush();
         const journeys = journeyOutcomes(repo, job.id, (t) => sink.mask(t));
         if (journeys) storeJourneyOutcomes(repo, job.id, journeys);
-        if (total === 0) {
+        if (total === 0 && o.localizationChecks === true && (o.mode ?? "generate") === "generate") {
+            // A Localization run makes no test: it ends by what its saved report says (agent-outcomes/localization.ts).
+            const end = await localizationRunEnd({ sql: repo.db.sql, store, repo }, job, summary.errors);
+            await finish(end.status, end.error);
+        } else if (total === 0) {
             await finish("FAILED", allJourneysFailed(journeys) ?? summary.errors[0] ?? (o.mode === "variants" ? "None of the selected tests can be checked on other browsers" : validateOnly ? "No executable tests to validate" : "No tests could be generated for this application"));
         } else if (summary.testsValidated + leftToRun() === total && summary.errors.length === 0) {
             // A stage that errored (e.g. no LLM for web planning) means part of the job did not run:

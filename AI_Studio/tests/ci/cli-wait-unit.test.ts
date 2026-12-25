@@ -18,8 +18,9 @@ async function platform(polls: Answer[], starts: Answer[] = [[202, { jobId: "j1"
     let n = 0;
     let starting = 0;
     const routes: Record<string, () => Answer> = {
-        "GET /api/projects": () => [200, [{ id: "p1", name: "Shop" }]],
+        "GET /api/projects?archived=include": () => [200, [{ id: "p1", name: "Shop" }]],
         "POST /api/projects/p1/validation": () => starts[Math.min(starting++, starts.length - 1)]!,
+        "POST /api/projects/p1/test-generation": () => starts[Math.min(starting++, starts.length - 1)]!,
         "GET /api/test-generation/j1": () => polls[Math.min(n++, polls.length - 1)]!,
         "DELETE /api/test-generation/j1": () => [200, { cancelled: true }],
         "GET /api/projects/p1/tests": () => [200, [{ id: "t1", testId: "API-001", title: "Health", suite: "API", kind: "api", type: "functional", priority: "high", validationStatus: "VALIDATED", validationReason: null, severity: null, attempts: 1 }]],
@@ -39,8 +40,8 @@ async function platform(polls: Answer[], starts: Answer[] = [[202, { jobId: "j1"
     return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, seen };
 }
 
-const run = (url: string) => {
-    const parsed = parseCli(["run", "--server", url, "--project", "Shop"]);
+const run = (url: string, extra: string[] = []) => {
+    const parsed = parseCli(["run", "--server", url, "--project", "Shop", ...extra]);
     if (parsed.command !== "run") throw new Error("not a run");
     const lines: string[] = [];
     return { lines, done: runCommand(parsed.args, { env: {}, out: (l) => lines.push(l), err: (l) => lines.push(l) }) };
@@ -55,6 +56,18 @@ describe("starting while the project is busy", () => {
         const { done, lines } = run(p.url);
         expect(await done).toBe(0);
         expect(p.seen.filter((s) => s === "POST /api/projects/p1/validation")).toHaveLength(2);
+        expect(lines.join("\n")).toContain("The project is busy with another run");
+    }, 30_000);
+
+    it("an analysis (--analyze) waits for the run that holds the project too", async () => {
+        const p = await platform([[200, { status: "COMPLETED", error: null }]], [
+            [409, { error: "Job j0 is still DISCOVERING; wait for it to finish or cancel it" }],
+            [202, { jobId: "j1" }],
+        ]);
+        const { done, lines } = run(p.url, ["--analyze", "--url", "https://shop.example.com"]);
+        await done.catch(() => undefined);
+        expect(p.seen.filter((s) => s === "POST /api/projects/p1/test-generation")).toHaveLength(2);
+        expect(p.seen).toContain("GET /api/test-generation/j1");
         expect(lines.join("\n")).toContain("The project is busy with another run");
     }, 30_000);
 

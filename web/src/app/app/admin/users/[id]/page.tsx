@@ -21,10 +21,11 @@ import { PhoneNumberField } from '@/components/ds/forms/PhoneNumberField'
 import { Select } from '@/components/ds/forms/Select'
 import { Textarea } from '@/components/ds/forms/Textarea'
 import { TrackedForm } from '@/components/ds/forms/TrackedForm'
-import { serverFetch } from '@/lib/api/server'
+import { serverFetch, serverFetchOrNull } from '@/lib/api/server'
 import { ApiError } from '@/lib/api/types'
 import { hasPermission, requirePermission } from '@/lib/auth/session'
-import { formatDate, personName, stars, titleCase } from '@/lib/admin/format'
+import { formatDate, formatMoney, personName, stars, titleCase } from '@/lib/admin/format'
+import { owedAmounts, type OtherWallet } from '@/lib/domain/payout-gate'
 import {
   archiveUserAccount,
   changeUserRole,
@@ -71,7 +72,8 @@ const NOTICES: Record<string, NoticeCopy> = {
   'archive-forbidden': { tone: 'error', message: 'This account is not yours to archive.' },
   'archive-blocked': {
     tone: 'error',
-    message: 'This account cannot be archived — it may be the last administrator.',
+    message:
+      'This account cannot be archived. It may be the last administrator, or the only owner of a team that has other members: make one of them an owner first.',
   },
   'archive-failed': { tone: 'error', message: 'The account could not be archived. Try again.' },
   'role-saved': { tone: 'success', message: 'Role updated.' },
@@ -80,7 +82,7 @@ const NOTICES: Record<string, NoticeCopy> = {
   forbidden: {
     tone: 'error',
     message:
-      'That is not yours to change. Only an administrator can change an administrator, and you can only grant permissions you hold.',
+      'That is not yours to change. Only an administrator can change an administrator, changing a sub-admin needs the subadmin.manage permission, and you can only grant permissions you hold.',
   },
   invalid: {
     tone: 'error',
@@ -89,11 +91,36 @@ const NOTICES: Record<string, NoticeCopy> = {
   conflict: { tone: 'error', message: 'That could not be changed in its current state.' },
   'last-admin': {
     tone: 'error',
-    message: 'This is the last active administrator — the account must keep this status.',
+    message:
+      'This is the last active administrator, so the account must stay an active administrator.',
+  },
+  'last-owner': {
+    tone: 'error',
+    message:
+      'This person is the only owner of a team that has other members. Make one of them an owner first.',
   },
   'verification-resent': { tone: 'success', message: 'A new verification email has been sent.' },
   'already-verified': { tone: 'success', message: 'This account has already verified its email.' },
   failed: { tone: 'error', message: 'That did not save. Try again in a moment.' },
+}
+
+/**
+ * A role change away from tester is refused while the tester is still owed
+ * money. The notice names the amount, read from the wallet; a viewer who may
+ * not read transactions gets the same sentence without it.
+ */
+async function testerOwedNotice(userId: string): Promise<NoticeCopy> {
+  const next = 'Pay it out before changing their role.'
+  const wallet = await serverFetchOrNull<OtherWallet & { otherWallets?: OtherWallet[] }>(
+    `transactions/payouts/${userId}`,
+  )
+  const amounts = wallet ? owedAmounts([wallet, ...(wallet.otherWallets ?? [])], formatMoney) : null
+  return {
+    tone: 'error',
+    message: amounts
+      ? `This tester is still owed ${amounts}. ${next}`
+      : `This tester is still owed money. ${next}`,
+  }
 }
 
 const STATUSES = USER_STATUSES
@@ -397,7 +424,17 @@ export default async function UserDetailPage({
                   htmlFor="role"
                   hint="Moving into sub-admin seeds a default read-only grant set. Moving out of it revokes every grant. Between customer and tester, AI Studio features the new role cannot hold are withdrawn."
                 >
-                  <Select id="role" name="role" defaultValue={user.role} options={ROLE_OPTIONS} />
+                  <Select
+                    id="role"
+                    name="role"
+                    defaultValue={user.role}
+                    options={
+                      // Moving someone into sub-admin needs subadmin.manage, as the API checks.
+                      canManageSubAdmins || isSubAdmin
+                        ? ROLE_OPTIONS
+                        : ROLE_OPTIONS.filter((option) => option.value !== 'SUB_ADMIN')
+                    }
+                  />
                 </Field>
                 <div style={{ display: 'flex', gap: 'var(--space-4)' }}>
                   <SubmitButton variant="primary" pendingLabel="Changing role…">
@@ -540,7 +577,14 @@ export default async function UserDetailPage({
         </>
       }
     >
-      <Notice code={resolvedParams.notice} notices={NOTICES} />
+      <Notice
+        code={resolvedParams.notice}
+        notices={
+          resolvedParams.notice === 'tester-owed'
+            ? { ...NOTICES, 'tester-owed': await testerOwedNotice(id) }
+            : NOTICES
+        }
+      />
 
       {section === 'identity' ? (
         <>

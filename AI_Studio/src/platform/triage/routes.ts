@@ -24,7 +24,7 @@ import { detailExtras } from "./detail.js";
 import { commitImport, IMPORT_FIELDS, IMPORT_MAX_BYTES, previewImport, type Mapping } from "./import.js";
 import { allowedActions, approveMissing, needsApprove, nextStatus, type Can, type MachineBug } from "./machine.js";
 import { notifyTriage, type TriageNotice } from "./notify.js";
-import { MAX_TITLE, parseJson, RUN_FIELDS, SORTS, TABS, TriageStore, VIEWS, writtenByRun, type BugDetail } from "./store.js";
+import { FIELD_MAX, MAX_TITLE, parseJson, RUN_FIELDS, SORTS, TABS, TriageStore, VIEWS, writtenByRun, type BugDetail, type TextField } from "./store.js";
 import { BUG_STATUSES, bugRef, CATEGORIES, DECISION_ACTIONS, PRIORITIES, SEVERITIES, type TriageSettings } from "./types.js";
 import { parsePlain } from "../projects/routes.js";
 import type { RouteCtx } from "../routes/types.js";
@@ -68,17 +68,17 @@ export async function bugDetailFor(ctx: RouteCtx, req: FastifyRequest, projectId
 }
 
 const text = (max: number) => z.string({ error: "Text fields are text." }).max(max, `A text field is at most ${max.toLocaleString("en-US")} characters.`);
-const TEXT_MAX = 8000;
 const Title = z.string({ error: "A bug needs a title." }).trim().min(1, "A bug needs a title.").max(MAX_TITLE, `A title is at most ${MAX_TITLE} characters.`);
 // An empty text clears the field (the store keeps it as null); the title is always required.
+const field = (f: TextField) => text(FIELD_MAX[f]).nullable().optional();
 const TextFields = {
-    description: text(TEXT_MAX).nullable().optional(),
-    steps: text(TEXT_MAX).nullable().optional(),
-    expected: text(TEXT_MAX).nullable().optional(),
-    actual: text(TEXT_MAX).nullable().optional(),
-    environment: text(1000).nullable().optional(),
-    area: text(200).nullable().optional(),
-    reporter: text(200).nullable().optional(),
+    description: field("description"),
+    steps: field("steps"),
+    expected: field("expected"),
+    actual: field("actual"),
+    environment: field("environment"),
+    area: field("area"),
+    reporter: field("reporter"),
 };
 const Severity = z.enum(SEVERITIES, { error: "A severity is critical, high, medium or low." });
 const Priority = z.enum(PRIORITIES, { error: "A priority is P0, P1, P2 or P3." });
@@ -174,10 +174,12 @@ export function registerTriageRoutes(ctx: RouteCtx): void {
         await sql.tx(async (t) => {
             const bug = await store.bug(pid, bugId, t);
             if (!bug) throw new HttpError(404, NO_BUG);
-            if (!(await store.updateText(pid, bugId, body, t))) return;
+            // The edit form sends every field: the history names only those that changed.
+            const changed = await store.updateText(pid, bugId, body, t);
+            if (!changed.length) return;
             const to = nextStatus("EDIT", bug as unknown as MachineBug, settings);
             if (to !== bug.status) await t.run("UPDATE triage_bugs SET status = ? WHERE id = ?", to, bugId);
-            await store.addDecision({ projectId: pid, bugId, action: "EDIT", fromValue: bug.status as string, toValue: to, note: `Changed ${Object.keys(body).join(", ")}.`, actorId: userIdOf(req) }, t);
+            await store.addDecision({ projectId: pid, bugId, action: "EDIT", fromValue: bug.status as string, toValue: to, note: `Changed ${changed.join(", ")}.`, actorId: userIdOf(req) }, t);
         });
         return bugDetailFor(ctx, req, pid, bugId);
     });

@@ -105,6 +105,18 @@ export async function listMine(req: Request, res: Response): Promise<void> {
   res.json({ data: items })
 }
 
+export async function createMine(req: Request, res: Response): Promise<void> {
+  const org = await service.createOwnOrganisation(req.user!.id, req.body.name)
+  await recordAudit({
+    req,
+    action: 'organisation.created',
+    entityType: 'Organisation',
+    entityId: org.id,
+    after: org,
+  })
+  res.status(201).json({ data: org })
+}
+
 export async function getOne(req: Request, res: Response): Promise<void> {
   const org = await service.getOrganisation(req.user!, param(req, 'id'))
   res.json({ data: org })
@@ -135,7 +147,7 @@ export async function update(req: Request, res: Response): Promise<void> {
 }
 
 export async function archive(req: Request, res: Response): Promise<void> {
-  const org = await service.archiveOrganisation(param(req, 'id'))
+  const org = await service.archiveOrganisation(req.user!, param(req, 'id'))
   await recordAudit({
     req,
     action: 'organisation.archived',

@@ -1,10 +1,8 @@
 import { Router } from 'express'
-import { z } from 'zod'
-import { Role, AssignmentStatus } from '@prisma/client'
+import { Role } from '@prisma/client'
 import { authenticate } from '../../middleware/authenticate.js'
 import { requirePermission, requireRole } from '../../middleware/authorize.js'
 import { validate } from '../../middleware/validate.js'
-import { paginationQuery } from '../../lib/pagination.js'
 import { PERMISSIONS } from '../../config/permissions.js'
 import * as controller from './projects.controller.js'
 import {
@@ -27,6 +25,7 @@ import {
   updateBuildSchema,
   addBugCustomFieldSchema,
   bugCustomFieldParam,
+  myAssignmentsQuery,
 } from './projects.schema.js'
 
 export const projectsRouter = Router()
@@ -38,9 +37,7 @@ projectsRouter.use(authenticate)
 projectsRouter.get(
   '/my-assignments',
   requireRole(Role.TESTER),
-  validate({
-    query: paginationQuery.extend({ status: z.nativeEnum(AssignmentStatus).optional() }),
-  }),
+  validate({ query: myAssignmentsQuery }),
   controller.listMyAssignments,
 )
 

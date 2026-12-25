@@ -164,8 +164,16 @@ communicationRouter.post('/threads', validate({ body: createThreadSchema }), asy
     throw new BadRequestError('projectId is required for a project thread')
   }
 
-  // A non-admin may only start a thread on a project they can already see.
-  if (input.projectId && !isAdminSide(req.user!)) {
+  // Starting a conversation is writing one: a Sub-Admin needs
+  // `communication.write`, the same as for posting into someone else's.
+  if (!hasPermission(req.user!, PERMISSIONS.COMMUNICATION_WRITE) && isAdminSide(req.user!)) {
+    throw new ForbiddenError('Missing required permission: communication.write')
+  }
+
+  // Anyone may only start a thread on a project they can already see: for a
+  // Sub-Admin that is `project.read`, or only the projects they manage when
+  // they are held to those. An Admin's scope is every project.
+  if (input.projectId) {
     const allowed = await prisma.project.findFirst({
       where: { id: input.projectId, deletedAt: null, ...projectScope(req.user!) },
       select: { id: true },
@@ -486,6 +494,83 @@ function announcementLink(announcement: {
   return `/app/projects/${announcement.projectId}?${params.toString()}`
 }
 
+/**
+ * The announcements a user may read: the list's rule, and the single read's.
+ * They are one function so the detail route cannot show what the list hides.
+ */
+function announcementVisibility(
+  user: Express.AuthenticatedUser,
+  now: Date,
+): Prisma.AnnouncementWhereInput {
+  // Project-scoped announcements are only visible to users with a seat
+  // on that project. The admin side sees the platform-wide ones and those on
+  // the projects it can see (`projectScope`): every project for an Admin, only
+  // the managed ones for a Sub-Admin held to them, as for conversations.
+  const projectScopeOr: Prisma.AnnouncementWhereInput[] = isAdminSide(user)
+    ? [{ projectId: null }, { project: { is: projectScope(user) } }]
+    : [{ projectId: null }]
+  if (user.role === Role.TESTER) {
+    /**
+     * A live roster row for this tester. `ProjectAssignment` is unique on
+     * `[projectId, testerId]` and carries the ONE build they were invited
+     * under, so the same filter answers both "are they on this project"
+     * and "are they on this build" depending on where it is anchored.
+     */
+    const assignedToTester = {
+      testerId: user.id,
+      status: { in: [AssignmentStatus.ACCEPTED, AssignmentStatus.ACTIVE] },
+      // A row on an archived build grants nothing (`projectRelations`).
+      build: { deletedAt: null },
+    }
+
+    projectScopeOr.push(
+      // Project-wide: every tester with a live seat on the project.
+      { buildId: null, project: { assignments: { some: assignedToTester } } },
+      /**
+       * Build-narrowed: only the testers actually on that build.
+       *
+       * Anchoring on `build.assignments` rather than `project.assignments`
+       * is the whole point. The composer offers a build as an optional
+       * narrowing of a project announcement, and until now the read path
+       * ignored `buildId` entirely — so "iOS build 3 is paused" reached
+       * every tester on the project, including those on the Android build
+       * who then had nothing to act on. It also leaked build names to
+       * testers who were never given that build.
+       */
+      { build: { assignments: { some: assignedToTester } } },
+    )
+  } else if (user.role === Role.CUSTOMER) {
+    projectScopeOr.push({
+      project: {
+        organisation: { members: { some: { userId: user.id } } },
+      },
+    })
+  }
+
+  /**
+   * Publication and expiry gate READERS, not the people managing the list.
+   *
+   * Applying them to the admin side made drafts unreachable: `publishedAt`
+   * was null, so a draft vanished from the only list that could open it —
+   * it could not be published, edited or even deleted, which is how "Save
+   * as draft" came to write a row nobody would ever see again. Expired
+   * announcements disappeared the same way, taking their history with them.
+   *
+   * The admin list therefore returns every row and shows each one's state;
+   * customers and testers still see only what is live for them.
+   */
+  const adminSide = isAdminSide(user)
+
+  return {
+    audience: { in: announcementAudienceFor(user.role) },
+    ...(adminSide ? {} : { publishedAt: { not: null, lte: now } }),
+    AND: [
+      adminSide ? {} : { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+      { OR: projectScopeOr },
+    ],
+  }
+}
+
 communicationRouter.get(
   '/announcements',
   validate({ query: listAnnouncementsQuery }),
@@ -493,69 +578,9 @@ communicationRouter.get(
     const query = validatedQuery<z.infer<typeof listAnnouncementsQuery>>(res)
     const now = new Date()
 
-    // Project-scoped announcements are only visible to users with a seat
-    // on that project. Admins / sub-admins always see everything — for them
-    // the project filter is a no-op, so the OR clause collapses to a single
-    // empty filter (`{}`) that matches every row.
-    const projectScopeOr: Prisma.AnnouncementWhereInput[] = isAdminSide(req.user!)
-      ? [{}]
-      : [{ projectId: null }]
-    if (req.user!.role === Role.TESTER) {
-      /**
-       * A live roster row for this tester. `ProjectAssignment` is unique on
-       * `[projectId, testerId]` and carries the ONE build they were invited
-       * under, so the same filter answers both "are they on this project"
-       * and "are they on this build" depending on where it is anchored.
-       */
-      const assignedToTester = {
-        testerId: req.user!.id,
-        status: { in: [AssignmentStatus.ACCEPTED, AssignmentStatus.ACTIVE] },
-      }
-
-      projectScopeOr.push(
-        // Project-wide: every tester with a live seat on the project.
-        { buildId: null, project: { assignments: { some: assignedToTester } } },
-        /**
-         * Build-narrowed: only the testers actually on that build.
-         *
-         * Anchoring on `build.assignments` rather than `project.assignments`
-         * is the whole point. The composer offers a build as an optional
-         * narrowing of a project announcement, and until now the read path
-         * ignored `buildId` entirely — so "iOS build 3 is paused" reached
-         * every tester on the project, including those on the Android build
-         * who then had nothing to act on. It also leaked build names to
-         * testers who were never given that build.
-         */
-        { build: { assignments: { some: assignedToTester } } },
-      )
-    } else if (req.user!.role === Role.CUSTOMER) {
-      projectScopeOr.push({
-        project: {
-          organisation: { members: { some: { userId: req.user!.id } } },
-        },
-      })
-    }
-
-    /**
-     * Publication and expiry gate READERS, not the people managing the list.
-     *
-     * Applying them to the admin side made drafts unreachable: `publishedAt`
-     * was null, so a draft vanished from the only list that could open it —
-     * it could not be published, edited or even deleted, which is how "Save
-     * as draft" came to write a row nobody would ever see again. Expired
-     * announcements disappeared the same way, taking their history with them.
-     *
-     * The admin list therefore returns every row and shows each one's state;
-     * customers and testers still see only what is live for them.
-     */
-    const adminSide = isAdminSide(req.user!)
-
     const where: Prisma.AnnouncementWhereInput = {
-      audience: { in: announcementAudienceFor(req.user!.role) },
-      ...(adminSide ? {} : { publishedAt: { not: null, lte: now } }),
       AND: [
-        adminSide ? {} : { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
-        { OR: projectScopeOr },
+        announcementVisibility(req.user!, now),
         /**
          * `projectId` and `buildId` are CONTEXT filters, not equality filters:
          * each keeps the broader-scope rows that also apply here. Asking for
@@ -625,12 +650,11 @@ communicationRouter.post(
   async (req, res) => {
     const input = req.body as z.infer<typeof announcementSchema>
 
-    // Validate the project exists if one was supplied. No membership check
-    // here — admin-side roles can post to any project; non-admin authors
-    // would need a follow-up check in the service.
+    // The project must be one the author can see: a Sub-Admin held to their
+    // assigned projects announces only on those, as they start threads.
     if (input.projectId) {
-      const exists = await prisma.project.findUnique({
-        where: { id: input.projectId },
+      const exists = await prisma.project.findFirst({
+        where: { id: input.projectId, deletedAt: null, ...projectScope(req.user!) },
         select: { id: true },
       })
       if (!exists) throw new NotFoundError('Project')
@@ -701,8 +725,10 @@ communicationRouter.get(
   '/announcements/:id',
   validate({ params: threadIdParam }),
   async (req, res) => {
-    const a = await prisma.announcement.findUnique({
-      where: { id: param(req, 'id') },
+    // Scoped like the list: this used to return any id to any signed-in
+    // user, drafts and staff-only announcements included.
+    const a = await prisma.announcement.findFirst({
+      where: { id: param(req, 'id'), ...announcementVisibility(req.user!, new Date()) },
       select: {
         id: true,
         title: true,
@@ -777,8 +803,10 @@ communicationRouter.patch(
     const input = req.body as z.infer<typeof announcementPatchSchema>
     const id = param(req, 'id')
 
-    const existing = await prisma.announcement.findUnique({
-      where: { id },
+    // Only one the editor can see, so a scoped Sub-Admin cannot edit or
+    // publish an announcement on someone else's project.
+    const existing = await prisma.announcement.findFirst({
+      where: { id, ...announcementVisibility(req.user!, new Date()) },
       select: {
         id: true,
         title: true,
@@ -798,7 +826,20 @@ communicationRouter.patch(
       it is the state the caller wanted — but it must NOT re-notify, or a
       typo fix on a live announcement would ring every reader a second time.
     */
-    const publishingNow = input.publishNow === true && existing.publishedAt === null
+    let publishingNow = input.publishNow === true && existing.publishedAt === null
+
+    /*
+      The publish itself is claimed with `publishedAt: null` in the WHERE, so
+      two presses of Publish at once cannot both find a draft and both notify
+      every reader.
+    */
+    if (publishingNow) {
+      const claimed = await prisma.announcement.updateMany({
+        where: { id, publishedAt: null },
+        data: { publishedAt: new Date() },
+      })
+      publishingNow = claimed.count === 1
+    }
 
     const announcement = await prisma.announcement.update({
       where: { id },
@@ -806,7 +847,6 @@ communicationRouter.patch(
         ...(input.title !== undefined ? { title: input.title } : {}),
         ...(input.body !== undefined ? { body: input.body } : {}),
         ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {}),
-        ...(publishingNow ? { publishedAt: new Date() } : {}),
       },
     })
 
@@ -853,7 +893,12 @@ communicationRouter.delete(
   requirePermission(PERMISSIONS.ANNOUNCEMENT_WRITE),
   validate({ params: threadIdParam }),
   async (req, res) => {
-    await prisma.announcement.delete({ where: { id: param(req, 'id') } })
+    const existing = await prisma.announcement.findFirst({
+      where: { id: param(req, 'id'), ...announcementVisibility(req.user!, new Date()) },
+      select: { id: true },
+    })
+    if (!existing) throw new NotFoundError('Announcement')
+    await prisma.announcement.delete({ where: { id: existing.id } })
     await recordAudit({
       req,
       action: 'announcement.deleted',

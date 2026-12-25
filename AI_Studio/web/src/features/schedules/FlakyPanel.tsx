@@ -85,6 +85,12 @@ export function FlakyPanel({ projectId, reloadKey }: { projectId: string; reload
                     ))}
                 </ul>
             )}
+            {/* Without it, a quarantined test would look counted and no Quarantine button would show, with nothing said. */}
+            {quarantine.error && !quarantine.data && (flaky.data?.tests.length ?? 0) > 0 && (
+                <p className="card-pad t-secondary" role="alert">
+                    Which of these tests are in quarantine could not be read. <Button size="sm" variant="ghost" onClick={() => void quarantine.reload()}>Try again</Button>
+                </p>
+            )}
             {picked && (
                 <QuarantineDialog
                     projectId={projectId}

@@ -8,6 +8,7 @@ import { isPreflightBlocked } from "../../../../src/engine/preflight/types.js";
 import type { Tone } from "../../lib/labels";
 import { friendlyError, isActive, runningLabel } from "../../lib/labels";
 import { relativeTime } from "../../lib/format";
+import { pagesNotChecked } from "../../../../src/platform/testing-agents/rule-based.js";
 import { useFetch } from "../../lib/hooks";
 import type { AgentId } from "../testing-agents/testing-agents";
 
@@ -55,6 +56,13 @@ export const RUN_STATUS_HELP: Partial<Record<AgentStatus, string>> = {
     "not-started": NOT_STARTED_HELP,
 };
 
+/** A run that finished but could not check some of its pages, explained (its badge: "Done, 2 pages not checked"). */
+export const PARTLY_CHECKED_HELP = "The run finished, but some pages could not be checked in some languages; which ones and why is on its page. What it found is part of the agent's outcome.";
+
+/** The help for one run's badge: its status's, or the partly checked one. */
+export const runHelp = (job: Pick<Job, "status" | "error">, s: AgentStatus): string | undefined =>
+    job.status === "QUEUED" ? QUEUED_HELP : s === "done" && pagesNotChecked(job.error) ? PARTLY_CHECKED_HELP : RUN_STATUS_HELP[s];
+
 /** A queued run, explained: what it waits for. */
 export const QUEUED_HELP = "Nothing has started this run yet: it waits for the AI Studio worker, or for your runner when runs go to runners. It starts as soon as one is free.";
 
@@ -70,8 +78,11 @@ export function statusWords(a: Pick<WorkspaceAgent, "status" | "lastRun">): { la
     switch (a.status) {
         case "running":
             return run ? { label: runningLabel(run), tone: run.status === "QUEUED" ? "neutral" : "info" } : { label: "Running 0%", tone: "info" };
-        case "done":
-            return { label: `Done ${relativeTime(run?.finishedAt ?? run?.createdAt)}`, tone: "success" };
+        case "done": {
+            // A run that finished without checking every page says how many it did not (the run's own note, rule-based.ts pagesNotCheckedNote).
+            const missed = pagesNotChecked(run?.error);
+            return missed ? { label: `Done, ${missed === 1 ? "1 page" : `${missed} pages`} not checked`, tone: "warning" } : { label: `Done ${relativeTime(run?.finishedAt ?? run?.createdAt)}`, tone: "success" };
+        }
         case "stopped":
             return { label: "Stopped, what it found is kept", tone: "warning" };
         case "failed":

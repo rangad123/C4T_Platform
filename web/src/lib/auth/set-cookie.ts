@@ -22,9 +22,12 @@ export interface ParsedCookie {
  * Tolerant of the subset the API sends:
  *   name=value; Path=/; Max-Age=...; Expires=...; HttpOnly; Secure; SameSite=Lax
  *
- * It does NOT decode `Expires=` timestamps in the locale-dependent format the
- * spec allows — the API always emits `Max-Age` for the access cookie, so that
- * is read and `Expires` ignored.
+ * `Expires` is read too: the API writes the refresh cookie with `Expires` and
+ * no `Max-Age` (Express emits `toUTCString()`, which `Date.parse` reads).
+ * Ignoring it stored the refresh cookie with no lifetime at all, a browser
+ * session cookie, so closing the browser signed the person out once the
+ * 15-minute access cookie ran out, instead of keeping them in for the
+ * session's 30 days.
  *
  * `Domain` is parsed but deliberately never applied by callers — see
  * `authCookieOptions` below.
@@ -72,8 +75,12 @@ export function parseSetCookie(input: string): ParsedCookie | null {
       case 'httponly':
         out.httpOnly = true
         break
-      // Expires / Domain are read past deliberately — see the note above and
-      // `authCookieOptions` below.
+      case 'expires': {
+        const at = Date.parse(val)
+        if (Number.isFinite(at)) out.expires = new Date(at)
+        break
+      }
+      // Domain is read past deliberately — see `authCookieOptions` below.
     }
   }
   return out
@@ -105,7 +112,23 @@ export function parseSetCookie(input: string): ParsedCookie | null {
  * (`shared-session.ts`; the refresh cookie stays host-only). It comes from this site's own configuration, never
  * from the API's header.
  */
-export function authCookieOptions(parsed: ParsedCookie, isProduction: boolean, domain?: string) {
+export interface AuthCookieOptions {
+  name: string
+  value: string
+  httpOnly: boolean
+  secure: boolean
+  sameSite: 'lax' | 'strict' | 'none'
+  path: '/'
+  domain?: string
+  maxAge?: number
+  expires?: Date
+}
+
+export function authCookieOptions(
+  parsed: ParsedCookie,
+  isProduction: boolean,
+  domain?: string,
+): AuthCookieOptions {
   return {
     name: parsed.name,
     value: parsed.value,
@@ -114,6 +137,11 @@ export function authCookieOptions(parsed: ParsedCookie, isProduction: boolean, d
     sameSite: parsed.sameSite ?? ('lax' as const),
     path: '/',
     ...(domain ? { domain } : {}),
-    ...(typeof parsed.maxAge === 'number' ? { maxAge: parsed.maxAge } : {}),
+    // Max-Age wins over Expires, as it does in a browser.
+    ...(typeof parsed.maxAge === 'number'
+      ? { maxAge: parsed.maxAge }
+      : parsed.expires
+        ? { expires: parsed.expires }
+        : {}),
   }
 }

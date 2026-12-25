@@ -8,6 +8,7 @@ import { ListFilters } from '@/components/admin/ListFilters'
 import { StatusBadge } from '@/components/admin/StatusBadge'
 import { Button } from '@/components/ds/core/Button'
 import type { TableColumn } from '@/components/ds/admin/Table'
+import { requireHrRole } from '@/lib/hrms/hr-session'
 import { decideLeaveFromList } from './actions'
 
 export const metadata: Metadata = { title: 'Leaves' }
@@ -80,6 +81,7 @@ export default async function HrAdminLeavesPage({
     reason?: string
   }>
 }) {
+  const viewer = await requireHrRole(['ADMIN'])
   const params = await searchParams
   const page = parsePage(params.page)
   const section = resolveSection(TABS, params.section)
@@ -129,8 +131,9 @@ export default async function HrAdminLeavesPage({
       // Its own controls, so the row's link to the employee must not swallow
       // the click — see `interactive` on `TableColumn`.
       interactive: true,
+      // Nobody decides their own leave: another HR administrator does.
       render: (row) =>
-        row.status === 'PENDING' ? (
+        row.status === 'PENDING' && row.employee.id !== viewer.id ? (
           <span style={{ display: 'inline-flex', gap: 'var(--space-3)' }}>
             {(['APPROVED', 'REJECTED'] as const).map((decision) => (
               <form key={decision} action={decideLeaveFromList}>

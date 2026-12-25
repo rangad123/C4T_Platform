@@ -20,8 +20,6 @@ interface AdminDashboardStats {
   pendingLeaveApprovals: number
 }
 
-const MONTH_LABEL = new Date().toLocaleDateString('en-US', { month: 'long' })
-
 /**
  * A lightweight "your modules" landing page, added as its own sidebar entry
  * rather than replacing `/admin` (the Employees list) — the plan called this
@@ -33,6 +31,12 @@ const MONTH_LABEL = new Date().toLocaleDateString('en-US', { month: 'long' })
 export default async function HrAdminDashboardPage() {
   const employee = await requireHrRole(['ADMIN'])
   const stats = await serverFetchOrNull<AdminDashboardStats>('hrms/dashboard/admin/stats')
+  // Per render, in India: a module-level label was fixed when the server
+  // started and kept naming that month until the next deploy.
+  const monthLabel = new Date().toLocaleDateString('en-US', {
+    month: 'long',
+    timeZone: 'Asia/Kolkata',
+  })
 
   return (
     <HrPageShell
@@ -69,19 +73,19 @@ export default async function HrAdminDashboardPage() {
             />
             <KpiCard
               icon="log-out"
-              label={`Resigned in ${MONTH_LABEL}`}
+              label={`Resigned in ${monthLabel}`}
               value={stats.resignedThisMonth}
               href="/admin/old-employees"
             />
             <KpiCard
               icon="calendar"
-              label={`Holidays left in ${MONTH_LABEL}`}
+              label={`Holidays left in ${monthLabel}`}
               value={stats.upcomingHolidaysThisMonth.length}
               href="/admin/holidays"
             />
             <KpiCard
               icon="clipboard-check"
-              label={`Leaves applied in ${MONTH_LABEL}`}
+              label={`Leaves applied in ${monthLabel}`}
               value={stats.leavesAppliedThisMonth}
               href="/admin/leaves"
             />

@@ -76,11 +76,15 @@ function contractWalk(value, schema, path, out, depth) {
         out.push(["medium", path + ": " + contractShow(value) + " is not one of the documented values (" + schema.enum.map(String).join(", ") + ")"]);
     }
     if (t === "string") {
-        if (typeof schema.minLength === "number" && value.length < schema.minLength) out.push(["medium", path + ": is shorter than the documented minimum of " + schema.minLength + " characters"]);
-        if (typeof schema.maxLength === "number" && value.length > schema.maxLength) out.push(["medium", path + ": is longer than the documented maximum of " + schema.maxLength + " characters"]);
+        // Lengths count characters (code points), as the schema defines them: an emoji is one, not two.
+        const chars = Array.from(value).length;
+        if (typeof schema.minLength === "number" && chars < schema.minLength) out.push(["medium", path + ": is shorter than the documented minimum of " + schema.minLength + " characters"]);
+        if (typeof schema.maxLength === "number" && chars > schema.maxLength) out.push(["medium", path + ": is longer than the documented maximum of " + schema.maxLength + " characters"]);
         if (typeof schema.pattern === "string") {
             let re = null;
-            try { re = new RegExp(schema.pattern); } catch (e) { /* an invalid documented pattern says nothing about the response */ }
+            // Read with Unicode semantics, as schema validators read it ("\p{L}" is any letter, not the text "p{L}"); a pattern valid only
+            // without them is read as written, and an invalid documented pattern says nothing about the response.
+            try { re = new RegExp(schema.pattern, "u"); } catch (e) { try { re = new RegExp(schema.pattern); } catch (e2) { /* invalid */ } }
             if (re && !re.test(value)) out.push(["medium", path + ": " + contractShow(value) + " does not match the documented pattern"]);
         }
         const fmt = CONTRACT_FORMATS[schema.format];

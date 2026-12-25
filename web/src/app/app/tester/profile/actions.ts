@@ -630,7 +630,8 @@ export async function savePaymentAccountAction(formData: FormData): Promise<void
     })
     revalidatePath(PROFILE_PATH)
   } catch (error) {
-    notice = failureNotice(error)
+    // Refused while a payout request is open: the request keeps the details it was made with.
+    notice = failureNotice(error, { 409: 'payment-request-open' })
   }
 
   // On failure this deliberately does NOT echo the typed fields back —

@@ -274,11 +274,11 @@ describe("a11y audit execution", () => {
         expect(runs.trapPlain.status, runs.trapPlain.error).toBe("passed");
         const rule = (r: ScriptRun) => r.steps[1]?.error?.split("\n").find((l) => l.startsWith("- keyboard-trap"));
         expect(runs.trapKeys.status).toBe("failed");
-        expect(rule(runs.trapKeys)).toBe("- keyboard-trap [serious]: Keyboard focus cannot leave this part of the page with Tab or Shift+Tab (WCAG 2.1.2) (1 node: #code)");
+        expect(rule(runs.trapKeys)).toBe("- keyboard-trap [critical]: Keyboard focus cannot leave this part of the page with Tab or Shift+Tab (WCAG 2.1.2) (1 node: #code)");
         expect(runs.loopKeys.status).toBe("failed");
         expect(rule(runs.loopKeys)).toMatch(/\(2 nodes: #w1, #w2\)$/);
         // A trap is a finding like any rule axe reports.
-        expect(a11yFinding(cases.trapKeys, runs.trapKeys)).toContain("- keyboard-trap [serious]");
+        expect(a11yFinding(cases.trapKeys, runs.trapKeys)).toContain("- keyboard-trap [critical]");
     });
 
     it("audits the whole page at a phone's width too: a menu button shown only on phones is named, marked as seen there", () => {

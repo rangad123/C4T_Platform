@@ -85,7 +85,12 @@ export function verifyScore(trial: BenchAppResult, v: Verification | undefined, 
     }
     const bench = new Map(trial.findings.map((f) => [f.id, f]));
     const benchOf = (f: VerifiedFinding) => (f.testId ? bench.get(f.testId) : undefined);
-    const byTest = new Map(v.findings.filter((f) => f.testId).map((f) => [f.testId!, f]));
+    // A test can hold several findings (one per failing check, an authoring one and a run's): the one verification got furthest with stands for it.
+    const byTest = new Map<string, VerifiedFinding>();
+    for (const f of v.findings) {
+        const had = f.testId ? byTest.get(f.testId) : undefined;
+        if (f.testId && (!had || CONFIRMED.includes(f.state) || !CONFIRMED.includes(had.state))) byTest.set(f.testId, f);
+    }
     const groups = new Map<string, VerifiedFinding[]>();
     for (const f of v.findings) groups.set(f.groupId ?? `solo:${f.id}`, [...(groups.get(f.groupId ?? `solo:${f.id}`) ?? []), f]);
     const confirmedGroups = [...groups.values()].filter((g) => g.some((f) => CONFIRMED.includes(f.state)));

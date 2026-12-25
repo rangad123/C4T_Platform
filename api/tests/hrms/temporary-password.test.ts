@@ -44,9 +44,13 @@ describe('setTemporaryPasswordSchema', () => {
     expect(setTemporaryPasswordSchema.parse({})).toEqual({})
   })
 
-  it('holds a typed password to the same twelve-character floor as every other', () => {
+  it('holds a typed password to the same rule as every other new password', () => {
     expect(setTemporaryPasswordSchema.safeParse({ password: 'short' }).success).toBe(false)
+    // Long enough, but no uppercase letter: the policy needs every class.
     expect(setTemporaryPasswordSchema.safeParse({ password: 'long-enough-1234' }).success).toBe(
+      false,
+    )
+    expect(setTemporaryPasswordSchema.safeParse({ password: 'Long-enough-1234' }).success).toBe(
       true,
     )
   })

@@ -1,5 +1,5 @@
 import { Copy, KeyRound, ShieldCheck, UserPlus, Users } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api, setKey } from "../../api";
 import { Badge, Button, Callout, Disclosure, EmptyState, ErrorState, ListSkeleton } from "../../components/ui";
 import { describeActivity, ROLE_HELP, ROLE_WORDS, useAuth, type ActivityRow, type AuthState, type Person, type Role, type TokenInfo } from "./auth";
@@ -149,6 +149,7 @@ function PeopleList({ myId }: { myId?: string }) {
     const [rowError, setRowError] = useState<string | null>(null);
     // Every project, for the "Only these projects" picker (an owner who sees all projects gets all of them).
     const [projects, setProjects] = useState<ProjectRow[] | null>(null);
+    const [projectsProblem, setProjectsProblem] = useState<string | null>(null);
 
     const load = useCallback(() => {
         setError(null);
@@ -157,9 +158,12 @@ function PeopleList({ myId }: { myId?: string }) {
             .catch((e) => setError(msg(e)));
     }, []);
     useEffect(load, [load]);
-    useEffect(() => {
-        api<ProjectRow[]>("/projects").then(setProjects, () => setProjects([]));
+    // A failed read is said in the picker, never shown as "No projects yet".
+    const loadProjects = useCallback(() => {
+        setProjectsProblem(null);
+        api<ProjectRow[]>("/projects").then(setProjects, (e) => setProjectsProblem(msg(e)));
     }, []);
+    useEffect(loadProjects, [loadProjects]);
 
     const act = async (fn: () => Promise<unknown>) => {
         setRowError(null);
@@ -303,7 +307,7 @@ function PeopleList({ myId }: { myId?: string }) {
                             </Disclosure>
                             {u.id !== myId && (
                                 <div style={{ flexBasis: "100%" }}>
-                                    <ProjectAccessEditor person={u} projects={projects} onSaved={load} />
+                                    <ProjectAccessEditor person={u} projects={projects} projectsProblem={projectsProblem} onRetryProjects={loadProjects} onSaved={load} />
                                 </div>
                             )}
                         </li>
@@ -490,20 +494,24 @@ function ActivityList() {
     const [error, setError] = useState<string | null>(null);
     const [q, setQ] = useState("");
     const [kind, setKind] = useState("");
+    // Each letter typed asks again: only the newest question's answer is shown, or a slower answer for "ab" would list under "abc".
+    const asked = useRef(0);
 
     const load = useCallback(
         (before?: number) => {
             setError(null);
+            const mine = ++asked.current;
             const p = new URLSearchParams({ limit: "25" });
             if (q.trim()) p.set("q", q.trim());
             if (kind) p.set("kind", kind);
             if (before) p.set("before", String(before));
             api<{ activity: ActivityRow[]; next: number | null }>(`/activity?${p}`)
                 .then((r) => {
+                    if (mine !== asked.current) return;
                     setRows((cur) => (before ? [...(cur ?? []), ...r.activity] : r.activity));
                     setNext(r.next);
                 })
-                .catch((e) => setError(msg(e)));
+                .catch((e) => mine === asked.current && setError(msg(e)));
         },
         [q, kind],
     );
@@ -539,8 +547,8 @@ function ActivityList() {
             ) : !rows ? (
                 <ListSkeleton rows={3} />
             ) : rows.length === 0 ? (
-                <EmptyState icon={Users} title="Nothing recorded yet">
-                    Changes made from now on appear here.
+                <EmptyState icon={Users} title={q.trim() || kind ? "Nothing matches" : "Nothing recorded yet"}>
+                    {q.trim() || kind ? "No entry kept matches these filters." : "Changes made from now on appear here."}
                 </EmptyState>
             ) : (
                 <>
@@ -590,14 +598,33 @@ function SsoSettings() {
     const [f, setF] = useState({ issuer: "", clientId: "", clientSecret: "", allowedDomain: "", defaultRole: "viewer" as "viewer" | "editor", label: "" });
     const [note, setNote] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
     const [busy, setBusy] = useState(false);
+    // A failed read is said above the form, which waits for it: an empty form would read as "not set up", and saving it replaces the real one.
+    const [readError, setReadError] = useState<string | null>(null);
 
     const fill = (v: SsoView) => {
         setView(v);
         setF({ issuer: v.issuer ?? "", clientId: v.clientId ?? "", clientSecret: "", allowedDomain: v.allowedDomain ?? "", defaultRole: v.defaultRole ?? "viewer", label: v.label ?? "" });
     };
-    useEffect(() => {
-        api<SsoView>("/sso-settings").then(fill, (e) => setNote({ tone: "danger", text: msg(e) }));
-    }, []);
+    const read = () => {
+        setReadError(null);
+        api<SsoView>("/sso-settings").then(fill, (e) => setReadError(msg(e)));
+    };
+    useEffect(read, []);
+
+    const turnOff = async () => {
+        if (!confirm("Turn off single sign-on? People who only used it need a reset link to sign in with a password.")) return;
+        setBusy(true);
+        setNote(null);
+        try {
+            await api<unknown>("/sso-settings", { method: "DELETE" });
+            setNote({ tone: "success", text: "Single sign-on is off." });
+            await api<SsoView>("/sso-settings").then(fill, () => setView((v) => v && { ...v, configured: false }));
+        } catch (e) {
+            setNote({ tone: "danger", text: msg(e) });
+        } finally {
+            setBusy(false);
+        }
+    };
 
     const save = async () => {
         setBusy(true);
@@ -623,7 +650,13 @@ function SsoSettings() {
                 {view && <Badge tone={view.configured ? "success" : "neutral"}>{view.configured ? "On" : "Off"}</Badge>}
             </div>
             <p className="t-secondary">Let people sign in with your company’s OpenID Connect provider (Okta, Microsoft Entra ID, Google Workspace, Keycloak and others). New people get the role you choose here; change it in People.</p>
-            <Disclosure label={view?.configured ? "Change single sign-on" : "Set up single sign-on"}>
+            {readError && (
+                <Callout tone="danger" title="Single sign-on settings could not be read" actions={<Button size="sm" onClick={read}>Try again</Button>}>
+                    {readError}
+                </Callout>
+            )}
+            {view && (
+            <Disclosure label={view.configured ? "Change single sign-on" : "Set up single sign-on"}>
                 <form
                     className="stack-sm"
                     onSubmit={(e) => {
@@ -638,7 +671,10 @@ function SsoSettings() {
                     )}
                     <div className="field">
                         <label htmlFor="sso-issuer">Issuer address</label>
-                        <input id="sso-issuer" className="input" value={f.issuer} placeholder="https://login.example.com" onChange={(e) => setF({ ...f, issuer: e.target.value })} />
+                        <input id="sso-issuer" className="input" value={f.issuer} placeholder="https://login.example.com" onChange={(e) => setF({ ...f, issuer: e.target.value })} aria-describedby="sso-issuer-hint" />
+                        <span className="hint" id="sso-issuer-hint">
+                            Must be https. It may be on your company’s internal network: blocking private addresses (BLOCK_PRIVATE_TARGETS) does not cover the single sign-on provider.
+                        </span>
                     </div>
                     <div className="field">
                         <label htmlFor="sso-client">Client ID</label>
@@ -669,18 +705,14 @@ function SsoSettings() {
                             Check and save
                         </Button>
                         {view?.configured && (
-                            <Button
-                                variant="ghost"
-                                onClick={() => {
-                                    if (confirm("Turn off single sign-on? People who only used it need a reset link to sign in with a password.")) void api<unknown>("/sso-settings", { method: "DELETE" }).then(() => api<SsoView>("/sso-settings").then(fill));
-                                }}
-                            >
+                            <Button variant="ghost" disabled={busy} onClick={() => void turnOff()}>
                                 Turn off
                             </Button>
                         )}
                     </div>
                 </form>
             </Disclosure>
+            )}
         </section>
     );
 }

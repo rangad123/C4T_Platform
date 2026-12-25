@@ -31,31 +31,46 @@ function reasonFor(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.status === 400) return 'duplicate'
     if (error.status === 404) return 'missing'
-    if (error.status === 401 || error.status === 403) return 'denied'
+    // 403 is a missing `communication.write`, not an ended session.
+    if (error.status === 403) return 'forbidden'
+    if (error.status === 401) return 'denied'
   }
   return 'failed'
 }
 
-export async function createTemplateAction(formData: FormData): Promise<void> {
+/** What a refused new template says; the form keeps what was typed (`keepInputOnRefusal`). */
+const CREATE_REFUSALS: Record<string, string> = {
+  duplicate: 'A template with that name already exists — pick a different name.',
+  forbidden: 'You do not have permission to change templates.',
+  denied: 'Your session is no longer valid. Sign in again.',
+  missing: 'Could not save the template. Try again.',
+  failed: 'Could not save the template. Try again.',
+}
+
+/**
+ * A refusal is RETURNED (the form shows it and keeps the name, subject and
+ * body); it used to redirect, which reloaded an empty form and lost up to
+ * 10,000 characters of body over a taken name.
+ */
+export async function createTemplateAction(formData: FormData): Promise<string | undefined> {
   await requireRole(['ADMIN', 'SUB_ADMIN'])
 
   const name = formTrimmed(formData, 'name')
   const subject = formTrimmed(formData, 'subject')
   const body = formTrimmed(formData, 'body')
-  if (!name || !body) return
+  if (!name || !body) return 'Give the template a name and a body.'
 
-  let reason: string | null = null
   try {
     await actionFetch('communication/templates', {
       method: 'POST',
       body: { name, ...(subject ? { subject } : {}), body },
     })
   } catch (error) {
-    reason = reasonFor(error)
+    return CREATE_REFUSALS[reasonFor(error)]
   }
 
   revalidateAll()
-  redirect(reason ? `${LIST_PATH}?error=${reason}` : LIST_PATH, 'replace')
+  redirect(LIST_PATH, 'replace')
 }
 
 /**

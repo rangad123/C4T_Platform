@@ -34,7 +34,10 @@ export async function updateCategoryAction(formData: FormData): Promise<void> {
   const id = formTrimmed(formData, 'id')
   const body = {
     name: formTrimmed(formData, 'name') || undefined,
-    description: formTrimmed(formData, 'description') || undefined,
+    // Sent even when blank: a cleared box clears the description. With
+    // `|| undefined` it was dropped and the old text stayed (as the post
+    // excerpt and SEO fields once did).
+    description: formTrimmed(formData, 'description'),
   }
 
   try {
