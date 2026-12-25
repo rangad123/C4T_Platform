@@ -162,6 +162,8 @@ export function RunButton({ projectId, summary, onFinished }: { projectId: strin
                     {run.failed > 0 ? `, ${run.failed} failed` : ""}
                 </p>
             )}
+            {/* A run that took only RUN_CAP of the bugs says how many are left. */}
+            {(going || run?.status === "done") && run && run.total > 0 && run.message && <p className="t-meta">{run.message}</p>}
             {!going && run?.status === "stopped" && <p className="t-meta">{run.message}</p>}
             {!going && run && run.status !== "blocked" && run.finishedAt && (
                 <p className="t-meta" data-testid="run-facts">

@@ -11,7 +11,7 @@ import {
 import { buildMeta, buildOrderBy, toSkipTake } from '../../lib/pagination.js'
 import { hasPermission, isAdminSide } from '../../middleware/authorize.js'
 import { PERMISSIONS } from '../../config/permissions.js'
-import { organisationScope } from '../../lib/access/scopes.js'
+import { organisationScope, scopedOrganisationFilter } from '../../lib/access/scopes.js'
 import { assertEmailVerified } from '../../lib/access/verification.js'
 import { ORG_SORT_FIELDS, type ListOrganisationsQuery } from './organisations.schema.js'
 import { createNotification } from '../notifications/notifications.service.js'
@@ -30,6 +30,9 @@ function maskEmail(email: string): string {
   const visible = local.slice(0, 2)
   return `${visible}${'•'.repeat(3)}@${domain}`
 }
+
+/** Testers and platform staff stay out of customer teams, as `addMember` rules. */
+const CUSTOMER_SIDE_ROLES: readonly Role[] = [Role.CUSTOMER, Role.USER]
 
 const orgSelect = {
   id: true,
@@ -61,6 +64,12 @@ const orgSelect = {
  * `manage` is a change to the organisation or its members: a customer must be
  * an OWNER, and a Sub-Admin must hold `organisation.write`, the same rule as
  * `organisation.manage_members` in lib/access/policy.ts.
+ *
+ * An archived organisation is gone for everyone, as `getOrganisation` and the
+ * lists have it: nobody invites to it or changes its members.
+ *
+ * A Sub-Admin held to their assigned projects reaches only those projects'
+ * organisations, as the list (organisationScope) has it.
  */
 export async function assertOrgAccess(
   user: Express.AuthenticatedUser,
@@ -71,13 +80,26 @@ export async function assertOrgAccess(
     if (options.manage && !hasPermission(user, PERMISSIONS.ORGANISATION_WRITE)) {
       throw new ForbiddenError('Missing required permission: organisation.write')
     }
-    return { orgRole: null }
+    // `organisation.read` in policy.ts: without it a Sub-Admin sees only the
+    // organisations they belong to, as the list (organisationScope) does.
+    if (options.manage || hasPermission(user, PERMISSIONS.ORGANISATION_READ)) {
+      const live = await prisma.organisation.findFirst({
+        where: { id: organisationId, deletedAt: null, ...scopedOrganisationFilter(user) },
+        select: { id: true },
+      })
+      if (!live) throw new NotFoundError('Organisation')
+      return { orgRole: null }
+    }
   }
 
-  const membership = await prisma.organisationMember.findUnique({
-    where: { organisationId_userId: { organisationId, userId: user.id } },
-    select: { orgRole: true },
-  })
+  // Teams are customer-side (see CUSTOMER_SIDE_ROLES): a row left on a tester
+  // or a member of staff by a role change opens nothing.
+  const membership = CUSTOMER_SIDE_ROLES.includes(user.role)
+    ? await prisma.organisationMember.findFirst({
+        where: { organisationId, userId: user.id, organisation: { deletedAt: null } },
+        select: { orgRole: true },
+      })
+    : null
 
   if (!membership) throw new NotFoundError('Organisation')
   if (options.manage && membership.orgRole !== OrgMemberRole.OWNER) {
@@ -230,6 +252,50 @@ export async function createOrganisation(input: {
   })
 }
 
+/**
+ * A customer with no organisation names one and becomes its owner. Google
+ * sign-up creates a customer without one (Google gives no company name), and
+ * without one they cannot create a project.
+ *
+ * Status follows `register`: PENDING until the email is verified, which
+ * `verifyOrganisationOnEmailConfirmed` then promotes; a verified address
+ * starts ACTIVE, as register plus verification would leave it. The user row
+ * is locked first so a double submit cannot create two.
+ */
+export async function createOwnOrganisation(userId: string, name: string) {
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT 1 FROM users WHERE id = ${userId} FOR UPDATE`
+    const user = await tx.user.findUnique({
+      where: { id: userId },
+      select: {
+        email: true,
+        emailVerifiedAt: true,
+        // Archived ones count too: an organisation an admin closed is not
+        // reopened as a new one from here.
+        orgMemberships: { select: { organisationId: true }, take: 1 },
+      },
+    })
+    if (!user) throw new NotFoundError('User')
+    if (user.orgMemberships.length > 0) {
+      throw new ConflictError('You already belong to an organisation')
+    }
+    const status = user.emailVerifiedAt ? OrganisationStatus.ACTIVE : OrganisationStatus.PENDING
+    return tx.organisation.create({
+      data: {
+        name,
+        slug: await uniqueSlug(name, tx),
+        status,
+        contactEmail: user.email,
+        ...(status === OrganisationStatus.ACTIVE ? { onboardedAt: new Date() } : {}),
+        members: {
+          create: { userId, orgRole: OrgMemberRole.OWNER, joinedAt: new Date() },
+        },
+      },
+      select: orgSelect,
+    })
+  })
+}
+
 export async function updateOrganisation(
   user: Express.AuthenticatedUser,
   id: string,
@@ -284,13 +350,16 @@ export async function verifyOrganisationOnEmailConfirmed(userId: string): Promis
   const org = membership?.organisation
   if (org?.status !== OrganisationStatus.PENDING) return
 
-  await prisma.organisation.update({
-    where: { id: org.id },
+  // Conditional for the same reason as `verifyTesterOnEmailConfirmed`: two
+  // confirmations at once promote and notify once.
+  const moved = await prisma.organisation.updateMany({
+    where: { id: org.id, status: OrganisationStatus.PENDING },
     data: {
       status: OrganisationStatus.ACTIVE,
       ...(org.onboardedAt ? {} : { onboardedAt: new Date() }),
     },
   })
+  if (moved.count === 0) return
 
   await createNotification({
     userId,
@@ -301,7 +370,12 @@ export async function verifyOrganisationOnEmailConfirmed(userId: string): Promis
 }
 
 /** Soft delete. Refuses while active projects still reference the org. */
-export async function archiveOrganisation(id: string) {
+export async function archiveOrganisation(user: Express.AuthenticatedUser, id: string) {
+  const live = await prisma.organisation.findFirst({
+    where: { id, deletedAt: null, ...scopedOrganisationFilter(user) },
+    select: { id: true },
+  })
+  if (!live) throw new NotFoundError('Organisation')
   const activeProjects = await prisma.project.count({
     where: {
       organisationId: id,
@@ -330,6 +404,11 @@ export async function addMember(
   input: { userId: string; orgRole: OrgMemberRole },
 ) {
   await assertOrgAccess(user, organisationId, { manage: true })
+  // Owners bring people in by invitation, which the person accepts. Adding
+  // an existing account directly, with no say from them, is the admin side's.
+  if (!isAdminSide(user)) {
+    throw new ForbiddenError('Invite people to your organisation; they join when they accept')
+  }
 
   const target = await prisma.user.findUnique({
     where: { id: input.userId },
@@ -338,6 +417,9 @@ export async function addMember(
   if (!target || target.deletedAt) throw new BadRequestError('User does not exist')
   if (target.role === Role.TESTER) {
     throw new BadRequestError('A tester account cannot be added to a customer organisation')
+  }
+  if (target.role === Role.ADMIN || target.role === Role.SUB_ADMIN) {
+    throw new BadRequestError('A staff account cannot be added to a customer organisation')
   }
 
   const existing = await prisma.organisationMember.findUnique({
@@ -494,9 +576,6 @@ export async function findInvitee(email: string) {
     usable: user.passwordHash !== null || user.oauthAccounts.length > 0,
   }
 }
-
-/** Testers and platform staff stay out of customer teams, as `addMember` rules. */
-const CUSTOMER_SIDE_ROLES: readonly Role[] = [Role.CUSTOMER, Role.USER]
 
 /**
  * §42 — invite someone to the team by email address, from Organisation →
@@ -750,10 +829,12 @@ export async function acceptInvitation(user: Express.AuthenticatedUser, rawToken
       acceptedAt: true,
       revokedAt: true,
       expiresAt: true,
-      organisation: { select: { id: true, name: true } },
+      organisation: { select: { id: true, name: true, deletedAt: true } },
     },
   })
-  if (!row) throw new NotFoundError('Invitation')
+  // An archived organisation's invitations are dead, as the invitation page
+  // (`openInvitation` in auth.service.ts) already treats them.
+  if (!row || row.organisation.deletedAt) throw new NotFoundError('Invitation')
 
   const state = invitationState(row)
   if (state === 'ACCEPTED') throw new ConflictError('That invitation has already been used')
@@ -788,6 +869,12 @@ export async function acceptInvitation(user: Express.AuthenticatedUser, rawToken
   }
 
   await prisma.$transaction([
+    // Joining a team makes a customer, as the other two ways in do (the
+    // immediate add in `inviteMemberOnce`, and `completeInvitation`): a USER
+    // left as one sees none of the team's projects.
+    ...(account?.role === Role.USER
+      ? [prisma.user.update({ where: { id: user.id }, data: { role: Role.CUSTOMER } })]
+      : []),
     prisma.organisationMember.upsert({
       where: { organisationId_userId: { organisationId: row.organisationId, userId: user.id } },
       create: {
@@ -805,5 +892,8 @@ export async function acceptInvitation(user: Express.AuthenticatedUser, rawToken
     }),
   ])
 
-  return { organisation: row.organisation, orgRole: row.orgRole }
+  return {
+    organisation: { id: row.organisation.id, name: row.organisation.name },
+    orgRole: row.orgRole,
+  }
 }

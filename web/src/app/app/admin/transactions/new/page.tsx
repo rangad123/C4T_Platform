@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
 import { DetailShell } from '@/components/admin/DetailShell'
@@ -82,6 +83,9 @@ const ECHO_KEYS = [
   'occurredAt',
   'paymentMethod',
   'buildOrContestRef',
+  // The form key. Echoed on a refusal, so a retry after a failure that the
+  // API did in fact record is recognised as the same payout.
+  'key',
 ] as const
 
 type EchoKey = (typeof ECHO_KEYS)[number]
@@ -144,12 +148,14 @@ async function recordTransaction(formData: FormData): Promise<void> {
   const currency = (echo.currency ?? 'INR').toUpperCase()
   const occurredAt = echo.occurredAt ?? ''
   const amountMinor = toMinorUnits(echo.amount ?? '')
-  const tdsAmountMinor = echo.tdsAmount ? toMinorUnits(echo.tdsAmount) : null
+  // A TDS of zero is no TDS: "0" and "0.00" were refused as invalid.
+  const noTds = !echo.tdsAmount || /^0*(\.0{1,2})?$/.test(echo.tdsAmount.replace(/[\s,]/g, ''))
+  const tdsAmountMinor = noTds ? null : toMinorUnits(echo.tdsAmount ?? '')
 
   if (!(TYPES as readonly string[]).includes(type)) {
     redirect(backToForm('Choose a transaction type.', echo))
   }
-  if (echo.tdsAmount && !tdsAmountMinor) {
+  if (!noTds && !tdsAmountMinor) {
     redirect(
       backToForm(
         'Enter TDS in major units with at most two decimal places, or leave it blank.',
@@ -188,6 +194,8 @@ async function recordTransaction(formData: FormData): Promise<void> {
         currency,
         ...(tdsAmountMinor ? { tdsAmountMinor } : {}),
         ...(echo.payoutRequestId ? { payoutRequestId: echo.payoutRequestId } : {}),
+        // A resubmitted payout form returns the payout it already recorded.
+        ...(type === 'TESTER_PAYOUT' && echo.key ? { key: echo.key } : {}),
         ...(echo.projectId ? { projectId: echo.projectId } : {}),
         ...(echo.buildId ? { buildId: echo.buildId } : {}),
         ...(echo.counterpartyId ? { counterpartyId: echo.counterpartyId } : {}),
@@ -346,7 +354,8 @@ export default async function NewTransactionPage({
     label: `${personName(tester)} — ${tester.email}`,
   }))
 
-  const today = new Date().toISOString().slice(0, 10)
+  // Today in India: the UTC date was still yesterday until 05:30 IST.
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
   const error = params.error?.slice(0, 240)
 
   return (
@@ -436,6 +445,15 @@ export default async function NewTransactionPage({
             </p>
           ) : null}
 
+          {/* One per rendered form, echoed back on a refusal, so a resubmit
+              finds the payout it already recorded. Inside the form: placed in
+              the side panel it was never submitted. */}
+          <input
+            type="hidden"
+            name="key"
+            value={/^[A-Za-z0-9_-]{8,100}$/.test(params.key ?? '') ? params.key : randomUUID()}
+          />
+
           {/* Set when this form was opened from a tester's payout request:
               recording the payout closes that request in the same step. */}
           {params.payoutRequestId ? (
@@ -497,7 +515,7 @@ export default async function NewTransactionPage({
             <Field
               label="Currency"
               htmlFor="currency"
-              hint="Match the tester's actual payout instrument — Indian bank account or Paytm is INR, everything else (a non-Indian bank account or PayPal) is USD. This stays INR by default regardless of who you pick below; it is not derived from their payment details."
+              hint="A credit must match the tester's payment details: INR for an Indian bank account or Paytm, USD for a non-Indian bank account or PayPal. A payout in another currency is accepted up to what the tester holds in it. Filled in when this form is opened from the tester's record."
             >
               <Select
                 id="currency"

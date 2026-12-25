@@ -3,7 +3,7 @@
  * The backend keeps its precise states (VALIDATED, NEEDS_REVIEW, DISCOVERING ...); the UI never shows them.
  */
 import { isPreflightBlocked, preflightWhy } from "../../../src/engine/preflight/types.js";
-import { completedWithProblems, isFoundProblemsNote } from "../../../src/platform/testing-agents/rule-based.js";
+import { completedWithProblems, isFoundProblemsNote, pagesNotChecked } from "../../../src/platform/testing-agents/rule-based.js";
 import type { Counters, Job, JobStatus, PhaseKey, PhaseState, Severity, ValidationStatus } from "../api.js";
 
 export type Tone = "success" | "warning" | "danger" | "info" | "neutral";
@@ -64,12 +64,21 @@ export const isActive = (s: JobStatus | undefined | null) => !!s && !["COMPLETED
 /** A run of only drafts: no test was allowed to run. Nothing went wrong, so it is not shown as a failure (review-store.ts). */
 export const nothingRan = (job: { status: JobStatus; error?: string | null }) => job.status === "FAILED" && /^Nothing ran: /.test(job.error ?? "");
 
-export function jobLabel(job: Pick<Job, "status" | "error" | "mode"> & { planOnly?: boolean; targets?: Job["targets"]; caseAgent?: boolean }): { label: string; tone: Tone } {
+export function jobLabel(job: Pick<Job, "status" | "error" | "mode"> & { planOnly?: boolean; targets?: Job["targets"]; caseAgent?: boolean; agentId?: string }): { label: string; tone: Tone } {
     if (nothingRan(job)) return { label: "Nothing ran", tone: "neutral" };
     // The checks before the run found something missing (preflight): it never started, so it is not a failed run.
     if (job.status === "FAILED" && isPreflightBlocked(job.error)) return { label: "Did not start", tone: "warning" };
     // A rule-based run whose every test gave a result: never "partly", never "some tests need a look".
     if (completedWithProblems(job)) return { label: "Completed, found problems", tone: "warning" };
+    // A Localization run makes no test (job-runner.ts localizationRunEnd): no "Test suite ready", no "some tests need a look".
+    if (job.agentId === "localization" && (job.mode ?? "generate") === "generate") {
+        if (job.status === "VALIDATING") return { label: "Checking each page in each language", tone: "info" };
+        if (job.status === "COMPLETED") return { label: "Completed, nothing to review", tone: "success" };
+        if (job.status === "PARTIALLY_COMPLETED") {
+            const missed = pagesNotChecked(job.error);
+            return { label: missed ? `Finished, ${missed === 1 ? "1 page" : `${missed} pages`} not checked` : "Finished with a problem", tone: "warning" };
+        }
+    }
     // A run of a Test Case Generation project explores, adds to the tree and writes test cases; nothing is run (founder 2026-11-19, FX8).
     if (job.caseAgent) return caseJobLabel(job);
     // An exploration of an Android app and nothing else says so.
@@ -160,9 +169,12 @@ export function caseJobLabel(job: Pick<Job, "status" | "error">): { label: strin
 
 export const PHASES: PhaseKey[] = ["discovery", "understanding", "planning", "generation", "validation"];
 
-/** One line per phase: what it is while pending, running, and what it achieved when done. */
-export function phaseText(phase: PhaseKey, state: PhaseState, c: Counters): { title: string; detail?: string } {
+/** One line per phase: what it is while pending, running, and what it achieved when done. `agentId`: whose run (a Localization run writes no test). */
+export function phaseText(phase: PhaseKey, state: PhaseState, c: Counters, agentId?: string): { title: string; detail?: string } {
     const n = (x: number, one: string, many = `${one}s`) => `${x} ${x === 1 ? one : many}`;
+    // Its validation step is the checks themselves: each page opened in each chosen language and compared (orchestrator.ts).
+    if (agentId === "localization" && phase === "validation")
+        return state === "done" ? { title: "Each page checked in each language" } : { title: state === "running" ? "Checking each page in each language…" : "Check each page in each language" };
     switch (phase) {
         case "discovery": {
             if (state === "done") {
@@ -191,9 +203,9 @@ export function phaseText(phase: PhaseKey, state: PhaseState, c: Counters): { ti
 }
 
 /** The stage a failed run stopped at, by its plain name ("Create test scripts"), or null when no stage says it failed. */
-export function failedStage(job: Pick<Job, "progress" | "counters">): string | null {
+export function failedStage(job: Pick<Job, "progress" | "counters"> & { agentId?: string }): string | null {
     const p = PHASES.find((x) => job.progress[x] === "failed");
-    return p ? phaseText(p, "pending", job.counters).title : null;
+    return p ? phaseText(p, "pending", job.counters, job.agentId).title : null;
 }
 
 /**
@@ -271,6 +283,9 @@ export interface FriendlyError {
 export function friendlyError(message: string | null | undefined): FriendlyError {
     const m = (message ?? "").trim();
     if (!m) return { title: "Something went wrong", body: "No further details are available. Try again." };
+    // A Localization run that could not open some pages (rule-based.ts pagesNotCheckedNote): its own sentence, never cut short. First,
+    // as the pages' own errors in it (an HTTP 429, a net::ERR) are not the run's.
+    if (pagesNotChecked(m) !== undefined) return { title: "Some pages could not be checked", body: m };
     // The checks before the run found something missing (preflight): nothing ran. A runner's error may carry its own words first.
     if (isPreflightBlocked(m)) return { title: "This run did not start", body: `${preflightWhy(m)} Nothing was tested and no AI was used.` };
     if (/No credentials for LLM provider|LLM_BASE_URL/i.test(m)) {

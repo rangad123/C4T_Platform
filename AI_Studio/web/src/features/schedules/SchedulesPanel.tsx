@@ -272,6 +272,13 @@ function NewScheduleForm({ projectId, zone, onCancel, onCreated, agentId: preset
                     ))}
                 </select>
                 {suite && <p className="hint">The suite runs its own tests, in its order, with the settings saved on the suite.</p>}
+                {/* A failed read is said: without it, the suites and agents are simply missing from the list. */}
+                {((suites.error && !suites.data) || (workspace.error && !workspace.data)) && (
+                    <p className="hint" role="alert">
+                        {suites.error && !suites.data ? "The suites" : "The testing agents"} could not be read, so they are not listed.{" "}
+                        <Button size="sm" variant="ghost" onClick={() => void Promise.all([suites.reload(), workspace.reload()])}>Try again</Button>
+                    </p>
+                )}
             </div>
             <div className="field">
                 <label htmlFor="sched-freq">How often</label>

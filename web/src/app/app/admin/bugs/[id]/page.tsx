@@ -61,6 +61,8 @@ const REASON_COPY: Record<string, string> = {
   'note-required':
     'Rejecting a bug, or marking it won’t fix, needs a note explaining the decision.',
   'duplicate-required': 'Marking a bug as a duplicate needs the id of the bug it duplicates.',
+  'duplicate-target':
+    'That id is not another bug on this project. Copy the id from the earlier bug’s page.',
   empty: 'Write the comment before posting it.',
   mismatch: 'That reference did not match, so the report was left alone.',
   conflict: 'That move is not legal from the current status. Reload the page and pick again.',

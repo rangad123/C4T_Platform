@@ -133,7 +133,7 @@ export function registerHealingRoutes(ctx: RouteCtx): void {
             });
         }
 
-        // The only change: the locator of that one step. What the step does or checks stays exactly as it was.
+        // The only change: the locator of that one element (healing/apply.ts). What the steps do or check stays exactly as it was.
         const changed = applyLocator(t.spec, prop.stepIndex, prop.oldLocator, prop.newLocator);
         if (!changed.ok) throw new HttpError(409, changed.reason);
         const application = await ctx.applicationFor(t.projectId);

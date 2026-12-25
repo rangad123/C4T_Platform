@@ -107,7 +107,7 @@ describe("Outcome: the page × language grid", () => {
     });
 
     it("counts the languages really checked, as the card and the report do, and lists every page of one problem", () => {
-        const finding = { id: "f1", jobId: "j1", title: "The <html> element has no lang attribute.", detector: "checks/page-language@1", category: "language", severity: "major", confidence: 1, confidenceLabel: "high", page: "/de/about", route: "/about", where: [{ page: "/de/about", route: "/about" }, { page: "/de/", route: "/" }], locale: "de", element: "html", expected: 'lang="de"', actual: "no lang attribute", evidence: [], steps: [], shots: [], missingShots: 0 };
+        const finding = { id: "f1", jobId: "j1", title: "The <html> element has no lang attribute.", detector: "checks/page-language@1", category: "language", severity: "major", confidence: 1, confidenceLabel: "high", page: "/de/about", route: "/about", where: [{ page: "/de/about", route: "/about" }, { page: "/de/", route: "/" }], locale: "de", locales: ["de"], sourceToo: false, element: "html", expected: 'lang="de"', actual: "no lang attribute", evidence: [], steps: [], shots: [], missingShots: 0 };
         answers.set("/projects/p1/workspace/localization/runs", { data: [] });
         answers.set("/projects/p1/workspace/localization/outcome", {
             // fr was chosen, but none of its pages opened: no cell.
@@ -122,7 +122,7 @@ describe("Outcome: the page × language grid", () => {
 
     it("a problem on many pages lists the first 10 and how many more, and its pictures say one of its pages, as the report does", () => {
         const where = Array.from({ length: 12 }, (_, n) => ({ page: `/de/p${n + 1}`, route: `/p${n + 1}` }));
-        const finding = { id: "f2", jobId: "j1", title: "Text overflows its box.", detector: "checks/overflow@1", category: "layout", severity: "minor", confidence: 1, confidenceLabel: "high", page: "/de/p1", route: "/p1", where, locale: "de", element: "h1", expected: "fits", actual: "cut off", evidence: [], steps: [], shots: ["a1"], missingShots: 0 };
+        const finding = { id: "f2", jobId: "j1", title: "Text overflows its box.", detector: "checks/overflow@1", category: "layout", severity: "minor", confidence: 1, confidenceLabel: "high", page: "/de/p1", route: "/p1", where, locale: "de", locales: ["de"], sourceToo: false, element: "h1", expected: "fits", actual: "cut off", evidence: [], steps: [], shots: ["a1"], missingShots: 0 };
         answers.set("/projects/p1/workspace/localization/runs", { data: [] });
         answers.set("/projects/p1/workspace/localization/outcome", { data: { runs: 1, locales: ["en", "de"], baselineLocale: "en", pages: [], findings: [finding], notes: [] } });
         const out = renderToStaticMarkup(createElement(view.Outcome, { projectId: "p1" })).replaceAll("<!-- -->", "");

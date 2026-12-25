@@ -1,5 +1,5 @@
 import { MoreHorizontal, Pencil, ShieldOff, Smartphone, ThumbsUp, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Badge, Button, Menu, MenuItem, PageHeader, SeverityBadge, StatusBadge } from "../../components/ui";
 import { relativeTime } from "../../lib/format";
 import { useFetch } from "../../lib/hooks";
@@ -33,6 +33,7 @@ export function TestHeader({
     onStarted,
     onError,
     onQuarantineChanged,
+    quarantineKey,
     onRenamed,
 }: {
     test: Detail;
@@ -45,11 +46,17 @@ export function TestHeader({
     onStarted: (jobId: string) => void;
     onError: (message: string) => void;
     onQuarantineChanged: () => void;
+    /** Goes up when the quarantine changed elsewhere on the page (the callout's Release): the menu reads it again. */
+    quarantineKey?: number;
     onRenamed?: () => void;
 }) {
     const last = t.executions[0];
     const isMobile = t.framework === "taqwright" || t.framework === "taqwright-ios";
     const quarantine = useFetch<TestQuarantine>(`/tests/${t.id}/quarantine`);
+    useEffect(() => {
+        if (quarantineKey) void quarantine.reload();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [quarantineKey]);
     const [dialog, setDialog] = useState<"quarantine" | "release" | "delete" | null>(null);
     const [renaming, setRenaming] = useState(false);
     const here = useHere(t.projectId);
@@ -112,7 +119,7 @@ export function TestHeader({
                                         <MenuItem
                                             icon={ShieldOff}
                                             disabled={!q?.eligible}
-                                            description={q?.eligible ? "It keeps running but stops counting against pass rates, alerts and sign-off." : "Only a test that passes and fails on identical runs can be quarantined."}
+                                            description={q?.eligible ? "It keeps running but stops counting against pass rates, alerts and sign-off." : !q && quarantine.error ? "Could not check whether this test is in quarantine. Reload the page to try again." : "Only a test that passes and fails on identical runs can be quarantined."}
                                             onClick={() => (close(), setDialog("quarantine"))}
                                         >
                                             Quarantine

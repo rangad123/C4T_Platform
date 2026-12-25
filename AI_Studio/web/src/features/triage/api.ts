@@ -51,6 +51,8 @@ export interface AdoItem {
     workItemId: number;
     status: AdoItemStatus;
     attempts: number;
+    /** When a Pending row is tried next. */
+    nextAttemptAt: string;
     lastError: string | null;
     updatedAt: string;
     webUrl: string;

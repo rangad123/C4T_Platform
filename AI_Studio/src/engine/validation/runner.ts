@@ -25,6 +25,7 @@ import { prepareRunExtras } from "../auth/run-session.js";
 import type { MailSource } from "../auth/mail.js";
 import type { BrowserLaunch } from "../browsers/choice.js";
 import { withTestProxy } from "../net/test-proxy.js";
+import { GuardProxy, privateTargetsBlocked } from "../discovery/guard-proxy.js";
 import { maskSecrets } from "../frameworks/plugin.js";
 import { baselinesFor, machineName, machineType } from "../visual/baseline.js";
 
@@ -550,12 +551,25 @@ async function freshAccountFor(baseUrl: string, fresh: FreshAccount, browser: Br
     })();
 }
 
-export async function runScripts(
-    scratchDir: string,
-    scripts: ScriptInput[],
-    env: RunEnv,
-    opts: { workers: number; timeoutMs?: number; signal?: AbortSignal; /** Run every script once per project (cross-browser / responsive). */ projects?: RunnerProject[]; /** Per-test time limit in ms (project setting); unset = 60 s. */ testTimeoutMs?: number; /** Called as each test finishes. Leaves the run itself untouched. */ onProgress?: (p: RunProgress) => void; /** Called as each test and top-level step starts and ends, and when a failure screenshot is written (a runner agent's live view). Leaves the run itself untouched. */ onLive?: (e: LiveRunEvent) => void; /** This machine agreed to run code tests. Without it they are refused here, whoever asked. */ allowCustom?: boolean; /** Shared helper modules for code tests, written to ./helpers/<name>.ts in the run folder. */ helpers?: Array<{ name: string; content: string }>; /** Where email steps read their email (the project's test mailbox). Unset: email steps fail with a plain message. */ mail?: MailSource; /** A runner's installed Chrome or Edge for Chromium tests (in the config only). Unset: Playwright's own Chromium. */ browser?: BrowserLaunch; /** false: no recording (verification attempts, ExecutionOptions.video). */ video?: false; /** false: no trace, even on failure (deliberate-fault runs, ExecutionOptions.trace). */ trace?: false; /** Verification (H1): run the whole batch this many times, each in a fresh browser. */ attempts?: number; /** With `attempts`: each attempt signs in as an account newly registered through this sign-up page. */ freshAccount?: FreshAccount } = { workers: 2 },
-): Promise<ScriptRun[]> {
+/** What a run may be told: the options of `runScripts`. */
+export type RunScriptsOptions = { workers: number; timeoutMs?: number; signal?: AbortSignal; /** Run every script once per project (cross-browser / responsive). */ projects?: RunnerProject[]; /** Per-test time limit in ms (project setting); unset = 60 s. */ testTimeoutMs?: number; /** Called as each test finishes. Leaves the run itself untouched. */ onProgress?: (p: RunProgress) => void; /** Called as each test and top-level step starts and ends, and when a failure screenshot is written (a runner agent's live view). Leaves the run itself untouched. */ onLive?: (e: LiveRunEvent) => void; /** This machine agreed to run code tests. Without it they are refused here, whoever asked. */ allowCustom?: boolean; /** Shared helper modules for code tests, written to ./helpers/<name>.ts in the run folder. */ helpers?: Array<{ name: string; content: string }>; /** Where email steps read their email (the project's test mailbox). Unset: email steps fail with a plain message. */ mail?: MailSource; /** A runner's installed Chrome or Edge for Chromium tests (in the config only). Unset: Playwright's own Chromium. */ browser?: BrowserLaunch; /** false: no recording (verification attempts, ExecutionOptions.video). */ video?: false; /** false: no trace, even on failure (deliberate-fault runs, ExecutionOptions.trace). */ trace?: false; /** Verification (H1): run the whole batch this many times, each in a fresh browser. */ attempts?: number; /** With `attempts`: each attempt signs in as an account newly registered through this sign-up page. */ freshAccount?: FreshAccount };
+
+/**
+ * Runs the scripts with Playwright. With private targets blocked on this machine and no guard of a runner around the run
+ * (AITP_ADDRESS_GUARD), the run's browser and API calls go through the address guard the platform's own browsers use
+ * (discovery/guard-proxy.ts): the step check in a script sees only the address a step names, not a redirect hop or a page's own request.
+ */
+export async function runScripts(scratchDir: string, scripts: ScriptInput[], env: RunEnv, opts: RunScriptsOptions = { workers: 2 }): Promise<ScriptRun[]> {
+    if (scripts.length === 0 || !privateTargetsBlocked() || process.env.AITP_ADDRESS_GUARD !== undefined) return runScriptsWith(scratchDir, scripts, env, opts, process.env);
+    const guard = await GuardProxy.start();
+    try {
+        return await runScriptsWith(scratchDir, scripts, env, opts, { ...process.env, AITP_ADDRESS_GUARD: guard.address });
+    } finally {
+        await guard.close().catch(() => undefined);
+    }
+}
+
+async function runScriptsWith(scratchDir: string, scripts: ScriptInput[], env: RunEnv, opts: RunScriptsOptions, proxyEnv: NodeJS.ProcessEnv): Promise<ScriptRun[]> {
     if (scripts.length === 0) return [];
     if (opts.signal?.aborted) throw new Error("Job cancelled");
     if (opts.attempts !== undefined) return runAttempts(scratchDir, scripts, env, opts);
@@ -565,7 +579,7 @@ export async function runScripts(
         const refusal = customRefusals(scripts, opts.helpers ?? [], opts.allowCustom === true);
         if (refusal.size > 0) {
             const rest = scripts.filter((_, i) => !refusal.has(i));
-            const ran = rest.length ? await runScripts(scratchDir, rest, env, opts) : [];
+            const ran = rest.length ? await runScriptsWith(scratchDir, rest, env, opts, proxyEnv) : [];
             let k = 0;
             return scripts.map((s, i) => (refusal.has(i) ? { testId: s.testId, status: "error" as const, durationMs: 0, error: refusal.get(i)!, failedStepIndex: -1, steps: [], artifacts: [], responses: [] } : ran[k++]!));
         }
@@ -577,7 +591,7 @@ export async function runScripts(
     // --proxy-tests on a runner (AITP_PROXY_TESTS=1): the browser gets the proxy; otherwise the config is unchanged (engine/net/test-proxy.ts).
     const limit = opts.timeoutMs ?? Math.max(120_000, scripts.length * Math.max(1, projects.length) * (opts.testTimeoutMs ?? 60_000));
     // Just under the kill timer below: Playwright stops the run itself first and still writes report.json for every test.
-    const config = withGlobalTimeout(withTestProxy(runConfigOf(projects, opts, browserLocaleOf(env.browserLocale)), process.env), limit);
+    const config = withGlobalTimeout(withTestProxy(runConfigOf(projects, opts, browserLocaleOf(env.browserLocale)), proxyEnv), limit);
     await fs.writeFile(path.join(runDir, "playwright.config.ts"), withReporters(config, [...(opts.onProgress ? ['["list"]'] : []), ...(opts.signal ? ['["./partial-reporter.mjs"]'] : []), ...(opts.onLive ? [`["./${LIVE_REPORTER_FILE}"]`] : [])]));
     if (opts.signal) await fs.writeFile(path.join(runDir, "partial-reporter.mjs"), PARTIAL_REPORTER);
     if (opts.onLive) await fs.writeFile(path.join(runDir, LIVE_REPORTER_FILE), LIVE_REPORTER);

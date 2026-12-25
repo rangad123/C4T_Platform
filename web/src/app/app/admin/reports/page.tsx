@@ -464,6 +464,17 @@ async function ByBuild({ buildId }: { buildId: string }) {
 }
 
 async function ByDate({ startDate, endDate }: { startDate: string; endDate: string }) {
+  // Both are `YYYY-MM-DD`, so a string compare is a date compare. The API
+  // refuses this too, and that refusal used to read as a permission problem.
+  if (startDate > endDate) {
+    return (
+      <EmptyState
+        icon="alert-triangle"
+        title="The start date is after the end date"
+        description="Choose an end date on or after the start date."
+      />
+    )
+  }
   const report = await serverFetchOrNull<{
     bugs: BugBreakdown
     byProject: { project: ProjectOption | null; bugCount: number }[]
@@ -473,7 +484,7 @@ async function ByDate({ startDate, endDate }: { startDate: string; endDate: stri
       <EmptyState
         icon="alert-triangle"
         title="Could not load this report"
-        description="Only the platform side can report across every project."
+        description="That period could not be reported on. Refresh in a moment."
       />
     )
   }

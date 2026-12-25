@@ -24,6 +24,8 @@ const meansSame = (a: string | undefined, b: string | undefined) => {
     return k === "same" || k === "synonym";
 };
 const textOf = (e: ScreenElement) => (e.password ? "" : e.text);
+/** Something a person uses (taps, ticks, types into), not a plain label. */
+export const isControl = (e: ScreenElement): boolean => e.clickable || e.checkable || e.editable || CONTROL_ROLES.has(roleOf(e.cls) ?? "");
 
 export function phoneMatchesRule(kind: Exclude<FixKind, "shared-element">, old: Locator, e: ScreenElement): boolean {
     const v = old.value ?? "";
@@ -34,7 +36,7 @@ export function phoneMatchesRule(kind: Exclude<FixKind, "shared-element">, old: 
             return false;
         case "same-text":
             // A missing control is not replaced by a plain label that reads the same (a step list's "Checkout"): that hides the bug (web: authoring-1).
-            if (old.by === "role" && CONTROL_ROLES.has(old.role ?? "") && !(e.clickable || e.checkable || e.editable || CONTROL_ROLES.has(roleOf(e.cls) ?? ""))) return false;
+            if (old.by === "role" && CONTROL_ROLES.has(old.role ?? "") && !isControl(e)) return false;
             if (old.by === "text" || old.by === "role" || old.by === "label") return readsSame(v, textOf(e));
             if (old.by === "placeholder") return e.editable && readsSame(v, e.desc);
             return false;

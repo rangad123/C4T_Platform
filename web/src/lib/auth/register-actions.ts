@@ -69,8 +69,9 @@ export async function registerAction(formData: FormData): Promise<void> {
   // complete every field trip it, and get the same redirect a real sign-up
   // would, without ever reaching the API or creating anything: telling them
   // apart from a genuine failure would only teach the bot to leave it blank.
+  // Same target as a real sign-up below (not `/`), so the two cannot be told apart.
   if (honeypot) {
-    redirect(safeNext(next) ?? '/', RedirectType.replace)
+    redirect(safeNext(next) ?? (ALLOWED_ROLES.has(role) ? ROLE_HOME[role as Role] : '/app'))
   }
 
   // Re-echoed on every failure path so a rejected form comes back filled in —

@@ -30,7 +30,8 @@ export interface CoverageModel {
         elements?: ReadonlyArray<{ role?: string; name: string }>;
         interactions?: ReadonlyArray<{ control: string; method: string; path: string }>;
     }>;
-    workflows?: ReadonlyArray<{ id: string; steps: ReadonlyArray<{ order: number; action: string; page?: string; endpoint?: string }> }>;
+    /** A step's `page` is the model's page id; `path` its address (planner.ts objectiveInputsOf), for a page `pages` lists by address only. */
+    workflows?: ReadonlyArray<{ id: string; steps: ReadonlyArray<{ order: number; action: string; page?: string; path?: string; endpoint?: string }> }>;
     transitions?: ReadonlyArray<{ entity: string; from: string; to: string }>;
     endpoints?: ReadonlyArray<{ method: string; path: string }>;
 }
@@ -176,7 +177,7 @@ export function coverageOf(input: CoverageInput): CoverageRecord {
         const rows = obj ? performed.filter((r) => splitKey(r.objectiveId).id === obj.id) : [];
         const completed = obj ? ranAny(obj) : false;
         for (const s of [...w.steps].sort((a, b) => a.order - b.order)) {
-            const pattern = s.page ? pagePattern.get(s.page) : undefined;
+            const pattern = s.page ? (pagePattern.get(s.page) ?? (s.path ? patternOf(s.path) : undefined)) : undefined;
             const hit = s.page ? pattern !== undefined && actionsOn(pattern, rows).length > 0 : completed;
             workflowSteps.push([`${w.id} #${s.order} ${s.action}`, hit]);
             const m = hit && s.endpoint ? /^([A-Za-z]+)\s+(\S+)/.exec(s.endpoint.trim()) : null;

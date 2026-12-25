@@ -3,7 +3,7 @@
  *
  * This is a latency check, NOT load testing. Requests go out strictly one at a time (never concurrently): one warm-up
  * request that is discarded, then `runs` measured ones (default 20). The endpoint is left alone at once if it answers
- * HTTP 429 (rate limited) or 5xx — it is reported, never hammered.
+ * HTTP 429 (rate limited: noted, and the check passes) or 5xx (reported) — never hammered.
  *
  * `LATENCY_HELPER_SOURCE` is plain JavaScript pasted into every script containing a `latency` response check (so a
  * downloaded script runs on its own) and compiled for tests from the same text. The step's `expected` is an optional
@@ -14,7 +14,7 @@
  * is no p95 (the 95th of fewer than 20 answers is the slowest one): the median and the slowest are reported, rated by the median.
  */
 import type { DraftSpec } from "../api/test-specs.js";
-import { fillPath, queryFor } from "../api/test-specs.js";
+import { fillPath, queryFor, withRequiredHeaders } from "../api/test-specs.js";
 import type { Step, TestSpec } from "../spec/schema.js";
 import type { ApiEndpointModel } from "../understanding/app-model.js";
 import type { ScriptRun } from "../validation/runner.js";
@@ -75,9 +75,11 @@ async function latencyAssert(send, spec, attach, probeStatus) {
         const t0 = Date.now();
         const r = await send();
         const ms = Date.now() - t0;
+        // A 429 is the limiter working, not slowness (as in the load check): noted, measuring stops, the check passes.
         if (r.status === 429) {
             await report();
-            throw new Error(LATENCY_PREFIX + " 1 problem: this endpoint limits how often it can be called (HTTP 429), so its speed could not be measured\n- [low] It answered HTTP 429 after " + i + (i === 1 ? " request" : " requests") + "; measuring stopped there");
+            if (attach) await attach("notes", JSON.stringify(["Speed check stopped: the endpoint limits how often it can be called (HTTP 429) and answered 429 after " + i + (i === 1 ? " request" : " requests") + ", so its speed was not measured."]));
+            return;
         }
         if (r.status >= 500) {
             await report();
@@ -160,7 +162,8 @@ export function generateLatencySpecs(endpoints: ApiEndpointModel[], opts: Latenc
             source: { origin: "performance-check" },
         });
     }
-    return out;
+    // A request without a required header (X-Tenant-Id) is refused, and a refusal is never measured: the check would measure nothing.
+    return withRequiredHeaders(out, endpoints);
 }
 
 /** A failed run is a latency finding only when the failing step is the latency check and its error is the check's own message. */

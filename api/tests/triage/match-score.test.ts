@@ -180,9 +180,17 @@ describe('scoreDeterministic', () => {
     ).toBe('RELATED')
   })
 
-  it('component, url or test case alone is related with low confidence', () => {
+  it('a component alone is no match (owner, round 8)', () => {
+    expect(
+      scoreDeterministic(
+        facts({ bugId: 'a', components: ['Checkout'] }),
+        facts({ bugId: 'b', components: ['checkout'] }),
+      ),
+    ).toBeNull()
+  })
+
+  it('url or test case alone is related with low confidence', () => {
     for (const [x, y] of [
-      [{ components: ['Checkout'] }, { components: ['checkout'] }],
       [{ urls: ['https://shop.test/cart/'] }, { urls: ['https://shop.test/cart'] }],
       [{ testCaseId: 'tc1' }, { testCaseId: 'tc1' }],
     ] as [Partial<MatchFacts>, Partial<MatchFacts>][]) {

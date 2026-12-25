@@ -2,13 +2,15 @@
  * C3e writes as a second or lesser identity, browser-free: the gate (not generated without it), which checks the survey evidence makes,
  * the write budget, and the helper's own-host guard. The bench-rbac run is tests/engine/identity/identity-writes.test.ts.
  */
+import { createHmac } from "node:crypto";
+import * as riskyFs from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parseOpenApi } from "../../../src/engine/api/openapi.js";
 import { ACCESS_HELPER_SOURCE, type ApiAccessRow, type ApiListRow } from "../../../src/engine/identity/access.js";
 import { generateIdentityWriteSpecs as generate, MAX_IDENTITY_WRITES } from "../../../src/engine/identity/identity-writes.js";
 import { renderScript } from "../../../src/engine/generators/index.js";
 import { TestSpecSchema } from "../../../src/engine/spec/schema.js";
-import { accessHelper, fakeBrowser, setAccounts } from "../../helpers/identity-fake-browser.js";
+import { accessHelper, fakeBrowser, scriptGuardedContext, setAccounts } from "../../helpers/identity-fake-browser.js";
 
 const err = (d: string) => ({ description: d, content: { "application/json": { schema: { type: "object" } } } });
 const doc = (paths: Record<string, unknown>) => parseOpenApi({ openapi: "3.0.0", info: { title: "t", version: "1" }, paths }, "http://127.0.0.1:1/openapi.json").operations;
@@ -94,6 +96,16 @@ describe("C3e writes as another identity", () => {
         };
         expect(await sent("PUT")).toEqual([RECORD]);
         expect(await sent("PATCH")).toEqual([{ title: "Team lunch", body: "Ramen" }]);
+    });
+
+    it("the browser it opens as another account keeps to the run's proxy, a runner's address guard (r9-22)", async () => {
+        setAccounts(["ana"]);
+        const proxy = { server: "http://127.0.0.1:9999", bypass: "<-loopback>" };
+        const guarded = new Function("totpCode", "createHmac", "IGNORE_HTTPS_ERRORS", "riskyFs", "guardedContext", `${ACCESS_HELPER_SOURCE}\nreturn { accessAssert };`)(() => "000000", createHmac, false, riskyFs, scriptGuardedContext(proxy)) as typeof accessHelper;
+        const b = fakeBrowser({ answer: (c) => (c.method === "GET" || !c.method ? { status: 200, body: JSON.stringify({ id: "n3", title: "Team lunch" }) } : { status: 403, body: "{}" }) });
+        await guarded.accessAssert(b.page, "http://127.0.0.1:9000/", JSON.stringify({ identityWrite: "owner", as: "ana", method: "PATCH", path: "/api/notes/n3", documented: "403", sev: "high" }));
+        expect(b.options.length).toBeGreaterThan(0);
+        for (const o of b.options) expect(o.proxy).toEqual(proxy);
     });
 
     it("when every account reads the privileged list, the roles come from GET /api/me: the role the API names as allowed is the top one", () => {

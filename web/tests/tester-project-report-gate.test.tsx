@@ -4,7 +4,8 @@
  * "Failed — file a bug" on a test case leads to the same report form as
  * "Report a bug", so it follows the same gate (`capabilities.canReportBug`,
  * false while the project is paused or closed). It used to show regardless,
- * and led to a form the API would refuse.
+ * and led to a form the API would refuse. "Report result" follows it too:
+ * `createTestReport` takes the same two checks as `createBug`.
  */
 import { api, renderPage } from './page-harness'
 import { test } from 'node:test'
@@ -90,10 +91,18 @@ test('an open project offers "Failed — file a bug" on a test case', async () =
   const html = await testingTab(true)
   assert.match(html, /Pay with a card/)
   assert.match(html, /Failed — file a bug/)
+  assert.match(html, /Report result/)
 })
 
 test('a paused project does not: the report it leads to would be refused', async () => {
   const html = await testingTab(false)
   assert.match(html, /Pay with a card/)
   assert.doesNotMatch(html, /Failed — file a bug/)
+})
+
+test('a paused project does not offer "Report result" either: the API refuses results there too', async () => {
+  const html = await testingTab(false)
+  assert.match(html, /Pay with a card/)
+  assert.doesNotMatch(html, /Report result/)
+  assert.match(html, /You cannot report results on this build right now/)
 })

@@ -118,6 +118,8 @@ export const TEXT_FIELDS = ["title", "description", "steps", "expected", "actual
 export type TextField = (typeof TEXT_FIELDS)[number];
 export type BugText = { title: string } & Partial<Record<Exclude<TextField, "title">, string | null>>;
 export const MAX_TITLE = 300;
+/** The longest each text field is kept, as the bug API takes it (routes.ts): an imported bug is kept within it, so its edit form can be saved. */
+export const FIELD_MAX: Record<TextField, number> = { title: MAX_TITLE, description: 8000, steps: 8000, expected: 8000, actual: 8000, environment: 1000, area: 200, reporter: 200 };
 
 /** A run with no progress for this long has stopped (a restart ends the loop, which lives in memory); the next run takes it over. */
 export const STALE_MS = 10 * 60_000;
@@ -373,22 +375,23 @@ export class TriageStore {
         return id;
     }
 
-    /** The given text fields replaced (empty clears one); the hash follows, so a changed bug is analysed again. False when nothing changed. */
-    async updateText(projectId: string, bugId: string, patch: Partial<BugText>, t: Sql = this.sql): Promise<boolean> {
+    /** The given text fields replaced (empty clears one); the hash follows, so a changed bug is analysed again. Answers the fields that changed. */
+    async updateText(projectId: string, bugId: string, patch: Partial<BugText>, t: Sql = this.sql): Promise<TextField[]> {
         const row = await this.bug(projectId, bugId, t);
-        if (!row) return false;
+        if (!row) return [];
         const merged = { ...Object.fromEntries(TEXT_FIELDS.map((f) => [f, row[f] as string | null])), ...this.cleanText(patch) } as Record<TextField, string | null>;
-        if (TEXT_FIELDS.every((f) => (merged[f] ?? null) === ((row[f] as string | null) ?? null))) return false;
+        const changed = TEXT_FIELDS.filter((f) => (merged[f] ?? null) !== ((row[f] as string | null) ?? null));
+        if (!changed.length) return [];
         await t.run(
             "UPDATE triage_bugs SET title = ?, description = ?, steps = ?, expected = ?, actual = ?, environment = ?, area = ?, reporter = ?, content_hash = ?, updated_at = ? WHERE id = ?",
             merged.title ?? (row.title as string), merged.description, merged.steps, merged.expected, merged.actual, merged.environment, merged.area, merged.reporter, contentHash(merged), nowIso(), bugId,
         );
-        return true;
+        return changed;
     }
 
     cleanText(input: Partial<BugText>): Partial<Record<TextField, string | null>> {
         const out: Partial<Record<TextField, string | null>> = {};
-        for (const f of TEXT_FIELDS) if (input[f] !== undefined) out[f] = clean(input[f], f === "title" ? MAX_TITLE : undefined);
+        for (const f of TEXT_FIELDS) if (input[f] !== undefined) out[f] = clean(input[f], FIELD_MAX[f]);
         return out;
     }
 
@@ -461,7 +464,7 @@ export class TriageStore {
         const flagged = new Set(
             (await this.sql.all<{ bug_id: string; candidate_id: string }>(`SELECT bug_id, candidate_id FROM triage_matches WHERE project_id = ? AND ${WARNED_PAIR_SQL}`, projectId)).flatMap((m) => [m.bug_id, m.candidate_id]),
         );
-        const tiles = { total: 0, critical: 0, high: 0, medium: 0, low: 0, duplicates: flagged.size, awaitingApproval: 0 };
+        const tiles = { total: 0, critical: 0, high: 0, medium: 0, low: 0, duplicates: 0, awaitingApproval: 0 };
         const tabs = { all: bugs.length, triaged: 0, needsReview: 0, duplicates: 0, critical: 0, defer: 0 };
         let invalid = 0;
         let newOrChanged = 0;
@@ -469,6 +472,8 @@ export class TriageStore {
         for (const b of bugs) {
             const open = !DONE_STATUSES.includes(b.status);
             if (open) openBugs++;
+            // A closed bug's pair is no longer decided on its page: only open bugs count as possible duplicates.
+            if (open && flagged.has(b.id)) tiles.duplicates++;
             if (b.status !== "duplicate") tiles.total++;
             const critical = open && isCritical(b);
             if (critical) tiles.critical++;

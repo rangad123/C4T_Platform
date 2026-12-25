@@ -252,12 +252,19 @@ function NewChannelForm({ projectId, onCancel, onCreated }: { projectId: string;
                         <input id="ch-to" className="input" type="text" required autoComplete="off" placeholder="qa@example.com, lead@example.com" value={recipients} onChange={(e) => setRecipients(e.target.value)} />
                         <p className="hint">Up to 10, separated by commas.</p>
                     </div>
-                    {serverMail && (
+                    {/* Not read: whether the server has mail settings is unknown, so the channel's own stay on offer (else Add channel can be refused with no way out). */}
+                    {options.error && !options.data && (
+                        <p className="hint" role="alert">
+                            The server’s mail settings could not be read. {describeApiError(options.error)}{" "}
+                            <Button size="sm" variant="ghost" onClick={() => void options.reload()}>Try again</Button>
+                        </p>
+                    )}
+                    {(serverMail || (options.error && !options.data)) && (
                         <label className="check">
                             <input type="checkbox" checked={ownMail} onChange={(e) => setOwnMail(e.target.checked)} />
                             <span>
                                 <span className="title">Use a different mail server for this channel</span>
-                                <span className="hint">Otherwise mail is sent through {serverMail.host}, which is set up on the server.</span>
+                                <span className="hint">{serverMail ? `Otherwise mail is sent through ${serverMail.host}, which is set up on the server.` : "Otherwise mail is sent through the server’s own mail settings, if it has them."}</span>
                             </span>
                         </label>
                     )}

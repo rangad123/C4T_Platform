@@ -29,6 +29,8 @@ export interface TesterDetailDrawerProps {
   onClose: () => void
   onToggle?: () => void
   selected: boolean
+  /** Assignment picker only: the tester has not accepted the NDA, so cannot be invited. */
+  ndaMissing?: boolean
 }
 
 export function TesterDetailDrawer({
@@ -38,6 +40,7 @@ export function TesterDetailDrawer({
   onClose,
   onToggle,
   selected,
+  ndaMissing = false,
 }: TesterDetailDrawerProps) {
   useEffect(() => {
     if (!candidate) return
@@ -230,6 +233,16 @@ export function TesterDetailDrawer({
               }}
             >
               Already on {buildName} — {projectLabel}.
+            </p>
+          ) : ndaMissing ? (
+            <p
+              style={{
+                margin: 0,
+                color: 'var(--text-secondary)',
+                fontSize: 'var(--type-body-sm-size)',
+              }}
+            >
+              Has not accepted the NDA yet, so cannot be invited.
             </p>
           ) : (
             <Button type="button" variant={selected ? 'secondary' : 'primary'} onClick={onToggle}>

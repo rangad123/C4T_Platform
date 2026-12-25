@@ -15,6 +15,7 @@ import { TrackedForm } from '@/components/ds/forms/TrackedForm'
 import { SubmitButton } from '@/components/ds/core/SubmitButton'
 import { Icon } from '@/components/ds/core/Icon'
 import { ConfirmSubmit } from '@/components/admin/ConfirmSubmit'
+import { employeeMayCancel } from '@/lib/hrms/leave-cancel'
 import { applyForLeave, cancelLeaveRequest } from '../actions'
 
 export const metadata: Metadata = { title: 'Leaves' }
@@ -77,7 +78,7 @@ export default async function HrEmployeeLeavesPage({
       align: 'right',
       interactive: true,
       render: (row) =>
-        row.status === 'PENDING' || row.status === 'APPROVED' ? (
+        employeeMayCancel(row) ? (
           <form action={cancelLeaveRequest.bind(null, row.id)}>
             <input type="hidden" name="financialYear" value={financialYear} />
             <ConfirmSubmit question="Cancel this leave request?" size="sm" iconLeft="x">
@@ -168,7 +169,10 @@ export default async function HrEmployeeLeavesPage({
         </TrackedForm>
       </Panel>
 
-      <Panel title="Your requests">
+      <Panel
+        title="Your requests"
+        description="Once approved leave has started, only HR can cancel it."
+      >
         {requests && requests.length > 0 ? (
           <Table
             ariaLabel="Leave requests"

@@ -89,8 +89,9 @@ export interface StructuredCounts {
 }
 
 export function countStructured(usage: Usage, kind: keyof StructuredCounts, n = 1): void {
-    const s = (usage.structured ??= { cleaned: 0, salvaged: 0, partial: 0, itemsDropped: 0, failed: 0, split: 0 });
-    s[kind] += n;
+    const s = usage.structured ?? { cleaned: 0, salvaged: 0, partial: 0, itemsDropped: 0, failed: 0, split: 0 };
+    // Written back whole: a routed client's counters (routing.ts combinedUsage) are a sum, and a field changed in place would be lost.
+    usage.structured = { ...s, [kind]: s[kind] + n };
 }
 
 /**
@@ -559,7 +560,10 @@ export function llmClientFromModel(model: LanguageModel, modelName: string): Llm
         const usable = (err: unknown, last: boolean): { value: unknown } | undefined => {
             track((err as { usage?: { inputTokens?: number; outputTokens?: number } }).usage);
             const { text, finish } = badAnswer(err);
-            const t = text ? tolerate(text, schema, items?.key) : undefined;
+            let t = text ? tolerate(text, schema, items?.key) : undefined;
+            // Every item refused (one mistake made in each, a wrong field or value): the re-ask names it, so only the last answer may be kept empty.
+            const kept = t && items ? (t.value as Record<string, unknown>)[items.key] : undefined;
+            if (!last && t?.kind === "partial" && Array.isArray(kept) && kept.length === 0) t = undefined;
             const outcome = t ? t.kind : last ? "failed" : "reasked";
             // What the answer was, so a failure's cause can be told later: how it ended, how long it was, and its start with secrets masked.
             sink?.({

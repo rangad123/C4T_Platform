@@ -189,13 +189,13 @@ export async function runMobileScripts(scratchDir: string, scripts: ScriptInput[
         const phoneChecks = (group: ScriptInput[], serial: string | undefined, run: (batch: ScriptInput[]) => Promise<ScriptRun[]>) =>
             withPhoneChecks({ scripts: group, target: env.target, sourceEnv: source, serial, signal: opts.signal, log: env.log, secrets: env.credentials?.password ? [env.credentials.password] : [] }, run);
         // Several connected phones at once, when the project allows it and more than one is ready (mobile/cloud/local-parallel.ts). Otherwise undefined: as always.
-        const spread = await runOnConnectedPhones(scripts, env, (group, serial, systemPort) =>
-            phoneChecks(group, serial, async (batch) => {
-                const start = await prepareDevice(env, source, opts.signal, { serial, state: "device", emulator: serial.startsWith("emulator-") });
-                if (start.problem) return failAll(batch, `${PHONE_INFRA_PREFIX}${start.problem}`);
-                return keptNote(await withInfraRetry(batch, (b) => execute(scratchDir, b, env, opts, serial, systemPort, start.launch, !serial.startsWith("emulator-")), env, source, serial, opts.signal), start.kept);
-            }),
-        );
+        // Each phone is prepared (the app file installed, pre-flight) before its checks start, as on one device: a start-up time measured
+        // before the install would time the old build, or fail on a phone that does not have the app yet.
+        const spread = await runOnConnectedPhones(scripts, env, async (group, serial, systemPort) => {
+            const start = await prepareDevice(env, source, opts.signal, { serial, state: "device", emulator: serial.startsWith("emulator-") });
+            if (start.problem) return failAll(group, `${PHONE_INFRA_PREFIX}${start.problem}`);
+            return keptNote(await phoneChecks(group, serial, (batch) => withInfraRetry(batch, (b) => execute(scratchDir, b, env, opts, serial, systemPort, start.launch, !serial.startsWith("emulator-")), env, source, serial, opts.signal)), start.kept);
+        });
         if (spread) return spread;
 
         // Which device (mobile/device/choose.ts). Decided here whenever the platform manages the device, or the project named one; a stand-in runner

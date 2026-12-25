@@ -24,10 +24,10 @@ import type { MailSource } from "../auth/mail.js";
 import { login, type Credentials } from "../discovery/auth.js";
 import { BrowserSession } from "../discovery/browser.js";
 import { crawl, DANGEROUS, type CrawlOptions, type CrawlResult } from "../discovery/crawler.js";
-import { isApiRequest } from "../discovery/network.js";
+import { isApiRequest, routePath } from "../discovery/network.js";
 import { ownAppHost } from "../../shared/app-host.js";
 import type { Step, TestSpec } from "../spec/schema.js";
-import type { ApiEndpointModel } from "../understanding/app-model.js";
+import type { ApiEndpointModel, PageModel } from "../understanding/app-model.js";
 import type { ScriptRun } from "../validation/runner.js";
 import { IDENTITY_WRITES_HELPER_SOURCE } from "./identity-writes.js";
 import { GENERIC_HEADING, SESSION_END_HELPER_SOURCE } from "./session-end.js";
@@ -485,7 +485,22 @@ export function rolePageBudget(maxPages: number, roles: number): number {
 
 const CONTROL_ROLES = new Set(["button", "menuitem", "tab", "checkbox", "switch"]);
 
-const pathOf = (p: { path: string }) => (p.path || "/").split(/[?#]/)[0] || "/";
+/**
+ * The pages one viewer's crawl opened, as the survey keeps them: one per page (routePath: each view of a hash-routed app such as
+ * /#/administration, and each page of a query-routed one, is its own; a search term or token in the query is not), with its heading and the
+ * controls it shows. Error and sign-in pages are left out.
+ */
+export function reachedPages(crawled: readonly PageModel[]): Pick<Reach, "pages" | "controls"> {
+    const ok = crawled.filter((p) => p.type !== "error" && p.type !== "login" && (p.status === 0 || (p.status >= 200 && p.status < 400)));
+    const seen = new Set<string>();
+    const pages = ok
+        .map((p) => ({ path: routePath(p.path || "/") || "/", heading: (p.headings.find((h) => h.trim()) ?? p.title ?? "").trim() }))
+        .filter((p) => (seen.has(p.path) ? false : (seen.add(p.path), true)));
+    const controls = ok
+        .map((p) => ({ path: routePath(p.path || "/") || "/", names: [...new Set(p.components.filter((c) => CONTROL_ROLES.has(c.role)).map((c) => c.name))].slice(0, 30) }))
+        .filter((c) => c.names.length);
+    return { pages, ...(controls.length ? { controls } : {}) };
+}
 
 /** Most API records kept per account, the largest answer read, and the most values kept per record. */
 const MAX_API_RECORDS = 40;
@@ -643,7 +658,8 @@ async function noteApiRecord(res: Response, appUrl: string, apiHosts: string[], 
     if (!values.length || known()) return;
     let page = "/";
     try {
-        page = new URL(pageUrl).pathname || "/";
+        // With its hash route (/#/basket): that view, not the start page, is the one that makes the call again.
+        page = routePath(pageUrl) || "/";
     } catch {
         /* keep the start page */
     }
@@ -699,13 +715,7 @@ async function surveyOne(ctx: EngineContext, browser: Browser, startUrl: string,
         // never as evidence of a closed page.
         const lost = session.lostReason() ?? result.signedOut;
         if (lost) ctx.emit({ stage: "discovery", kind: "access_survey_incomplete", level: "warn", message: `The access survey for ${role ? `test account “${role.name}”` : "visitors who are not signed in"} stopped early (${lost}); no “cannot open” checks are made for it.` });
-        const ok = result.pages.filter((p) => p.type !== "error" && p.type !== "login" && (p.status === 0 || (p.status >= 200 && p.status < 400)));
-        const pages = ok.map((p) => ({ path: pathOf(p), heading: (p.headings.find((h) => h.trim()) ?? p.title ?? "").trim() }));
-        const seen = new Set<string>();
-        const controls = ok
-            .map((p) => ({ path: pathOf(p), names: [...new Set(p.components.filter((c) => CONTROL_ROLES.has(c.role)).map((c) => c.name))].slice(0, 30) }))
-            .filter((c) => c.names.length);
-        return { who, pages: pages.filter((p) => (seen.has(p.path) ? false : (seen.add(p.path), true))), ...(needsCode ? { needsCode } : {}), ...(emailCode ? { emailCode } : {}), ...(controls.length ? { controls } : {}), ...(api.length ? { api } : {}), ...(lost ? { incomplete: lost } : {}) };
+        return { who, ...reachedPages(result.pages), ...(needsCode ? { needsCode } : {}), ...(emailCode ? { emailCode } : {}), ...(api.length ? { api } : {}), ...(lost ? { incomplete: lost } : {}) };
     } finally {
         await session.close();
     }

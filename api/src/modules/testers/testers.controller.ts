@@ -4,6 +4,7 @@ import { recordAudit } from '../../lib/audit.js'
 import { validatedQuery } from '../../middleware/validate.js'
 import * as service from './testers.service.js'
 import { isAdminSide } from '../../middleware/authorize.js'
+import { projectScope } from '../../lib/access/scopes.js'
 import type {
   ListTestersQuery,
   ListGlobalDevicesQuery,
@@ -50,6 +51,7 @@ export async function discoverEngagements(req: Request, res: Response): Promise<
     param(req, 'id'),
     organisationIds,
     req.user!.id,
+    organisationIds === null ? projectScope(req.user!) : {},
   )
   res.json({ data: engagements })
 }
@@ -68,9 +70,9 @@ export async function list(_req: Request, res: Response): Promise<void> {
  * "nobody matches your filters", which would be a lie, and would hide a
  * caller pointing at a build that was deleted underneath them.
  */
-export async function assignmentCandidates(_req: Request, res: Response): Promise<void> {
+export async function assignmentCandidates(req: Request, res: Response): Promise<void> {
   const query = validatedQuery<AssignmentCandidatesQuery>(res)
-  const { items, meta } = await service.listAssignmentCandidates(query.buildId, query)
+  const { items, meta } = await service.listAssignmentCandidates(req.user!, query.buildId, query)
   res.json({ data: items, meta })
 }
 
@@ -109,7 +111,7 @@ export async function updateMine(req: Request, res: Response): Promise<void> {
 
 export async function changeStatus(req: Request, res: Response): Promise<void> {
   const profile = await service.changeTesterStatus(
-    req.user!.id,
+    req.user!,
     param(req, 'id'),
     req.body.status,
     req.body.reason,

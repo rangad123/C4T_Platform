@@ -13,8 +13,8 @@ import {
 } from './hr-leaves.schema.js'
 
 /**
- * The ADMIN side of Leaves — viewing a specific employee's balance/history
- * and deciding their pending requests, from that employee's own detail
+ * The ADMIN side of Leaves — viewing a specific employee's balance/history,
+ * deciding their pending requests and cancelling their leave, from that employee's own detail
  * page. Mirrors hr-salary.routes.ts's "mounted alongside hr-employees.routes.ts
  * at /hrms/employees" pattern; the employee's OWN apply/cancel routes live
  * in hr-leaves.routes.ts instead, since those act on the caller, not on a
@@ -54,6 +54,27 @@ hrEmployeeLeavesRouter.post(
     await recordHrAudit({
       req,
       action: 'hr.leave_request.decided',
+      entityType: 'HrLeaveRequest',
+      entityId: request.id,
+      after: { status: request.status },
+    })
+    res.json({ data: request })
+  },
+)
+
+/** HR cancels an employee's leave, including leave already taken (the employee cannot then). */
+hrEmployeeLeavesRouter.post(
+  '/:id/leaves/requests/:reqId/cancel',
+  validate({ params: employeeLeaveRequestParam }),
+  async (req, res) => {
+    const request = await service.cancelLeaveRequestAsHr(
+      param(req, 'id'),
+      param(req, 'reqId'),
+      req.hrEmployee!.id,
+    )
+    await recordHrAudit({
+      req,
+      action: 'hr.leave_request.cancelled',
       entityType: 'HrLeaveRequest',
       entityId: request.id,
       after: { status: request.status },

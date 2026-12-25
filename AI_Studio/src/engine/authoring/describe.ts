@@ -115,7 +115,9 @@ export function titleOf(description: string): string {
     return t.length >= 3 ? t : capital(tidy(description)).slice(0, 100).padEnd(3, ".");
 }
 
-const CHECK_WORDS = /\b(?:check(?:s|ing)?|verif(?:y|ies)|confirm(?:s)?|make sure|ensure|assert|expect(?:ed)?|see(?: that)?|should)\b\s*(?:that\s+)?(.+)$/i;
+// A check word right after "click", "press", "select"... is the name of a control ("Click Confirm order", "Press the Verify button",
+// "Select Expected delivery"), and "check out" is a step: neither says what should be true afterwards.
+const CHECK_WORDS = /(?<!\b(?:click(?:s|ed|ing)?|press(?:es|ed|ing)?|tap(?:s|ped|ping)?|select(?:s|ed|ing)?|choose|chooses|hit|hits|push(?:es)?|open(?:s|ed)?)\s+(?:(?:on|the|a|an)\s+)*["'“‘]?)\b(?:check(?:s|ing)?(?!\s+out\b)|verif(?:y|ies)|confirm(?:s)?|make sure|ensure|assert|expect(?:ed)?|see(?: that)?|should)\b\s*(?:that\s+)?(.+)$/i;
 
 /** What the person said should be true afterwards: the part after "check", "verify", "should"..., or else the last line. */
 export function expectedOf(description: string): string[] {

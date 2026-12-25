@@ -53,7 +53,8 @@ export function PhoneStartDialog({ projectId, onClose }: { projectId: string; on
         if (active !== d && active !== document.body && d.contains(active)) return;
         d.querySelector<HTMLElement>('input:not([disabled]), summary, button:not([disabled]), a[href], select:not([disabled]), textarea:not([disabled])')?.focus();
     }, [loading]);
-    const failed = project.error ?? undefined;
+    // Where it runs comes from the runner read (local mode): a failed one is said, not taken as "this server".
+    const failed = project.error ?? (!runnersOnly && !runner.data ? runner.error : undefined);
     const m = project.data?.mobile ?? null;
     const where = phoneWhere(config, runnersOnly ? "runners" : onRunner ? "agent" : "platform", me.data?.runner);
     const aiMissing = config ? !aiReady : false;
@@ -81,7 +82,7 @@ export function PhoneStartDialog({ projectId, onClose }: { projectId: string; on
             <Skeleton h={44} />
         </div>
     ) : failed || !project.data ? (
-        <ErrorState error={friendlyError(failed?.message ?? "Project not found")} onRetry={() => void project.reload()} />
+        <ErrorState error={friendlyError(failed?.message ?? "Project not found")} onRetry={() => void Promise.all([project.reload(), runner.data ? null : runner.reload()])} />
     ) : appState(m) !== "ready" ? (
         <div className="stack">
             <Callout tone={appState(m) === "ios-only" ? "info" : "warning"} title={appState(m) === "ios-only" ? "This project’s app is for iPhone" : appState(m) === "needs-package" ? "The app’s package name is missing" : NEED_APP}>

@@ -255,6 +255,8 @@ export const outcome: AgentOutcomeModule<SecurityOutcome> = {
         if (!o.checks.length) return null;
         const parts = SEVERITIES.flatMap((s) => (o.counts[s] ? [`${o.counts[s]} ${s}`] : []));
         if (o.counts.notVerified) parts.push(`${counted(o.counts.notVerified, o.checks.some((c) => c.area === "behaviour") ? "problem" : "access problem")} not verified yet`);
-        return [...parts, `${o.checks.filter((c) => c.result === "passed").length} of ${counted(o.checks.length, "check")} passed`].join(", ");
+        // A confirmed finding whose check passes now stays open until someone marks it fixed: said next to the pass count, never hidden by it.
+        const open = o.findings.filter((f) => o.checks.find((c) => c.testId === f.testId)?.result !== "problem").length;
+        return [...parts, `${o.checks.filter((c) => c.result === "passed").length} of ${counted(o.checks.length, "check")} passed`, ...(open ? [`${counted(open, "confirmed finding")} still open`] : [])].join(", ");
     },
 };

@@ -11,6 +11,7 @@ import type { ExploreLevel } from "../../../../src/engine/levels";
 import type { LocalizationSettings } from "../../../../src/engine/localization/settings";
 import { LOCALIZATION_DEFAULT, LocalePicker, localizationProblem } from "./agents/localization";
 import { SIZE_DEFAULT, SizePicker } from "./agents/responsive-ui";
+import { ruleBasedRun } from "../../../../src/platform/testing-agents/rule-based.js";
 
 interface ModelPick {
     provider: string;
@@ -37,7 +38,7 @@ const pickOf = (v: string): ModelPick | undefined => {
  * An agent's own saved defaults (its Settings tab): only the options its run uses. Every run of this agent starts from them (the Run form,
  * its schedules); the Run form can still change them for one run. What is shared by the whole project stays in the project's Settings.
  */
-export function AgentDefaults({ projectId, agentId }: { projectId: string; agentId: string }) {
+export function AgentDefaults({ projectId, agentId, onSaved }: { projectId: string; agentId: string; /** After a save went through. */ onSaved?: () => void }) {
     const answer = useFetch<AgentSettingsAnswer>(agentSettingsPath(projectId, agentId));
     const project = useFetch<ProjectDetail>(`/projects/${projectId}`);
     const keys = answer.data?.keys ?? [];
@@ -61,6 +62,8 @@ export function AgentDefaults({ projectId, agentId }: { projectId: string; agent
 
     if (answer.loading || project.loading) return <ListSkeleton rows={3} />;
     if (answer.error || !saved) return <Callout tone="warning">{answer.error?.message ?? "This agent’s settings could not be loaded."}</Callout>;
+    // Without the project its saved values are never shown (the defaults would be) and who may change them is unknown: said, not "needs a permission".
+    if (!project.data) return <Callout tone="warning" title="Could not load this project" actions={<Button size="sm" onClick={() => void project.reload()}>Try again</Button>}>{project.error?.message ?? "Try again in a moment."}</Callout>;
     if (!keys.length) return null;
     const p = project.data;
     const canEdit = !!p && (!p.access || p.access.permissions.includes("ai_studio.project.settings")) && !p.archived_at;
@@ -80,6 +83,7 @@ export function AgentDefaults({ projectId, agentId }: { projectId: string; agent
                 body: { level, ...(m ? { model: m } : {}), ...(keys.includes("variants") ? { variants: sizes } : {}), ...(keys.includes("visionChecks") && review !== null ? { visionChecks: review } : {}), ...(keys.includes("localizationSettings") ? { localizationSettings: locales } : {}) },
             });
             await answer.reload();
+            onSaved?.();
             setNote({ tone: "success", text: "Saved. This agent’s next runs start from these." });
         } catch (e) {
             setNote({ tone: "danger", text: e instanceof ApiError ? e.message : "The settings were not saved. Try again." });
@@ -95,7 +99,7 @@ export function AgentDefaults({ projectId, agentId }: { projectId: string; agent
                 <p className="t-secondary">Every run of this agent starts from these, its schedules too.</p>
             </div>
             <fieldset className="stack" disabled={!canEdit || busy} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
-                {keys.includes("level") && <LevelChoice value={level} onChange={(l) => (setLevel(l), edited())} name={`agent-level-${agentId}`} caseAgent={agentId === "test-generation"} />}
+                {keys.includes("level") && <LevelChoice value={level} onChange={(l) => (setLevel(l), edited())} name={`agent-level-${agentId}`} caseAgent={agentId === "test-generation"} ruleBased={ruleBasedRun(agentId, true) /* the review on: the UX agent, which can ask the AI, keeps the AI's words */} />}
                 {keys.includes("model") && (
                     <div className="field">
                         <label htmlFor="agent-model" className="t-section">

@@ -14,6 +14,7 @@ import { serverFetch } from '@/lib/api/server'
 import { ApiError } from '@/lib/api/types'
 import { requirePermission } from '@/lib/auth/session'
 import { formatDateTime, personName, titleCase } from '@/lib/admin/format'
+import { expiryToInput } from '@/lib/communication/expiry'
 import { updateAnnouncement, publishAnnouncement, deleteAnnouncement } from '../actions'
 
 interface AnnouncementDetail {
@@ -196,7 +197,9 @@ export default async function AnnouncementDetailPage({
             },
             {
               label: 'Expires',
-              value: announcement.expiresAt ? formatDateTime(announcement.expiresAt) : 'Never',
+              value: announcement.expiresAt
+                ? `${formatDateTime(announcement.expiresAt)} India time`
+                : 'Never',
             },
             { label: 'Audience', value: titleCase(announcement.audience) },
             { label: 'Author', value: personName(announcement.author) },
@@ -239,13 +242,13 @@ export default async function AnnouncementDetailPage({
             <Field
               label="Expires"
               htmlFor="edit-expires"
-              hint="Optional. Clear it to keep the announcement up indefinitely."
+              hint="Optional, India time (IST). Clear it to keep the announcement up indefinitely."
             >
               <Input
                 id="edit-expires"
                 name="expiresAt"
                 type="datetime-local"
-                defaultValue={toLocalInput(announcement.expiresAt)}
+                defaultValue={expiryToInput(announcement.expiresAt)}
               />
             </Field>
             <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
@@ -267,20 +270,6 @@ export default async function AnnouncementDetailPage({
       ) : null}
     </DetailShell>
   )
-}
-
-/**
- * An ISO instant as `datetime-local` wants it: `YYYY-MM-DDTHH:mm`, in the
- * SERVER's local time, which is the same reading `createAnnouncement` applies
- * when parsing one back. Returns '' for no expiry, which leaves the field
- * blank rather than showing the epoch.
- */
-function toLocalInput(iso: string | null): string {
-  if (!iso) return ''
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
 function noticeStyle(tone: 'success' | 'error') {

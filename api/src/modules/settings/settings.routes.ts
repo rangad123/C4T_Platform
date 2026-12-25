@@ -1,13 +1,12 @@
 import { Router } from 'express'
 import { z } from 'zod'
-import { FileScope } from '@prisma/client'
+import { FileScope, Role } from '@prisma/client'
 import { prisma } from '../../lib/prisma.js'
 import { authenticate } from '../../middleware/authenticate.js'
-import { requirePermission } from '../../middleware/authorize.js'
+import { requireRole } from '../../middleware/authorize.js'
 import { validate } from '../../middleware/validate.js'
 import { BadRequestError } from '../../lib/errors.js'
 import { recordAudit } from '../../lib/audit.js'
-import { PERMISSIONS } from '../../config/permissions.js'
 
 /**
  * Platform-wide settings an operator controls.
@@ -60,9 +59,14 @@ settingsRouter.get('/nda-template', async (_req, res) => {
 
 const setNdaTemplateSchema = z.object({ fileId: z.string().cuid() })
 
+/**
+ * Administrators only, as the Settings page is: a platform-wide value every
+ * tester signs, not something `user.write` (a day-to-day Sub-Admin grant)
+ * should reach.
+ */
 settingsRouter.put(
   '/nda-template',
-  requirePermission(PERMISSIONS.USER_WRITE),
+  requireRole(Role.ADMIN),
   validate({ body: setNdaTemplateSchema }),
   async (req, res) => {
     const { fileId } = req.body as z.infer<typeof setNdaTemplateSchema>

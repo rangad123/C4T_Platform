@@ -133,6 +133,8 @@ export function outcomeOfJob(repo: Repo, step: Pick<Step, "type">, job: JobRow):
         return { status: "failed", reason: cancelled ? "The job was cancelled before it finished." : `The job could not finish: ${(job.error ?? "it failed").slice(0, 300)}`, detail };
     }
     if (step.type === "analyze") {
+        // A Localization run makes no test: its note says what it found (job-runner.ts localizationRunEnd), never "0 tests".
+        if (total === 0 && job.options.localizationChecks === true) return job.status === "COMPLETED" ? { status: "passed", reason: "The localization checks finished and found nothing to review.", detail } : { status: "failed", reason: `The localization checks finished: ${(job.error ?? "").slice(0, 300)}`, detail };
         return job.status === "COMPLETED" ? { status: "passed", reason: `The analysis finished and ${plural(total, "test")} ${total === 1 ? "was" : "were"} checked.`, detail } : { status: "failed", reason: `The analysis finished with ${plural(failed, "test")} that failed or need review${job.error ? `: ${job.error.slice(0, 200)}` : ""}.`, detail };
     }
     const allPassed = job.status === "COMPLETED" || (quarantined > 0 && failed <= 0);

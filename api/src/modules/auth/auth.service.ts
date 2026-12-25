@@ -15,7 +15,7 @@ import {
   verifyOrganisationOnEmailConfirmed,
 } from '../organisations/organisations.service.js'
 import { hashPassword, verifyPassword, needsRehash } from '../../lib/password.js'
-import { isLegacyAlgo, verifyLegacyPassword } from '../../lib/legacy-password.js'
+import { isLegacyAlgo, verifyStoredPassword } from '../../lib/legacy-password.js'
 import type { GoogleIdentity } from '../../lib/oauth/google.js'
 import {
   signAccessToken,
@@ -489,7 +489,6 @@ export async function login(
       passwordAlgo: true,
       status: true,
       deletedAt: true,
-      failedLoginCount: true,
       lockedUntil: true,
       // Used only to tell an OAuth-only user WHICH provider to use, rather
       // than reporting a wrong password for one they never set.
@@ -499,7 +498,13 @@ export async function login(
 
   // Uniform failure message and a real hash comparison on the miss path, so
   // response timing does not reveal whether the account exists.
-  if (!record || record.deletedAt) {
+  //
+  // A deactivated account (an admin's "Archive" sets `deletedAt` too) that
+  // has a password goes on to the check below, so the right password is told
+  // "deactivated" rather than "did not match", which sent people to a reset
+  // that mails nothing. A wrong one still reads as a miss. A closed account's
+  // address was rewritten (`deleteUser`), so nobody types it.
+  if (!record || (record.deletedAt && !record.passwordHash)) {
     await verifyPassword(
       '$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHRzb21lc2FsdA$0000000000000000000000000000000000000000000',
       input.password,
@@ -550,25 +555,41 @@ export async function login(
    * rather than guessing from the hash on every login.
    */
   const usingLegacy = isLegacyAlgo(record.passwordAlgo)
-  const valid = usingLegacy
-    ? verifyLegacyPassword(record.passwordAlgo, record.passwordHash, input.password)
-    : await verifyPassword(record.passwordHash, input.password)
+  const valid = await verifyStoredPassword(
+    { passwordHash: record.passwordHash, passwordAlgo: record.passwordAlgo },
+    input.password,
+  )
 
   if (!valid) {
-    const nextCount = record.failedLoginCount + 1
-    await prisma.user.update({
+    // A lock that has run out starts the count again (owner decision, round 8
+    // question 10), so the first typo after waiting does not lock at once.
+    // Conditional on the stale lock, so of a burst only the first one resets.
+    if (record.lockedUntil) {
+      await prisma.user.updateMany({
+        where: { id: record.id, lockedUntil: { lte: new Date() } },
+        data: { failedLoginCount: 0, lockedUntil: null },
+      })
+    }
+    // Counted in the database, not from the value read above: wrong guesses
+    // sent at the same time all read the same count, so writing "read + 1"
+    // let a burst of any size add one and never reach the lock.
+    const { failedLoginCount } = await prisma.user.update({
       where: { id: record.id },
-      data: {
-        failedLoginCount: nextCount,
-        lockedUntil: nextCount >= MAX_FAILED_LOGINS ? new Date(Date.now() + LOCKOUT_MS) : null,
-      },
+      data: { failedLoginCount: { increment: 1 } },
+      select: { failedLoginCount: true },
     })
+    if (failedLoginCount >= MAX_FAILED_LOGINS) {
+      await prisma.user.update({
+        where: { id: record.id },
+        data: { lockedUntil: new Date(Date.now() + LOCKOUT_MS) },
+      })
+    }
     throw new UnauthorizedError('Incorrect email or password')
   }
 
   if (record.status === UserStatus.SUSPENDED)
     throw new AppError(403, 'ACCOUNT_UNAVAILABLE', 'This account is suspended')
-  if (record.status === UserStatus.ARCHIVED)
+  if (record.status === UserStatus.ARCHIVED || record.deletedAt)
     throw new AppError(403, 'ACCOUNT_UNAVAILABLE', 'This account is deactivated')
 
   /**
@@ -716,6 +737,14 @@ export async function logout(rawToken: string | undefined): Promise<void> {
   })
 }
 
+/** Sign-out by the session an access token names (`sub` + `sid`, both signed). */
+export async function endSession(userId: string, sessionId: string): Promise<void> {
+  await prisma.session.updateMany({
+    where: { id: sessionId, userId, revokedAt: null },
+    data: { revokedAt: new Date(), revokedReason: 'logout' },
+  })
+}
+
 /**
  * Ends every session for a user.
  * `exceptSessionId` keeps the caller's current session alive, which is what you
@@ -743,8 +772,16 @@ export async function logoutAll(userId: string, exceptSessionId?: string): Promi
 
 /** The user's own device list, for a "where you're signed in" screen. */
 export async function listSessions(userId: string, currentSessionId?: string) {
+  const now = new Date()
   const sessions = await prisma.session.findMany({
-    where: { userId, revokedAt: null, absoluteExpiresAt: { gt: new Date() } },
+    // Both ceilings: a device left unused past the idle window can no longer
+    // sign anything in, so listing it as "signed in" was wrong.
+    where: {
+      userId,
+      revokedAt: null,
+      absoluteExpiresAt: { gt: now },
+      idleExpiresAt: { gt: now },
+    },
     select: {
       id: true,
       userAgent: true,
@@ -816,29 +853,42 @@ export async function verifyEmail(rawToken: string): Promise<PublicUser> {
     throw new BadRequestError('This verification link is invalid or already used')
   if (stored.expiresAt < new Date()) throw new BadRequestError('This verification link has expired')
 
-  await prisma.$transaction([
-    prisma.emailVerificationToken.update({
-      where: { id: stored.id },
+  const verifiedNow = await prisma.$transaction(async (tx) => {
+    // Claimed only while still unused, so a double press spends the link once
+    // and the second gets the same "already used" as a later click would.
+    const claimed = await tx.emailVerificationToken.updateMany({
+      where: { id: stored.id, usedAt: null },
       data: { usedAt: new Date() },
-    }),
-    prisma.user.update({
-      where: { id: stored.userId },
+    })
+    if (claimed.count === 0) {
+      throw new BadRequestError('This verification link is invalid or already used')
+    }
+    // The first proof keeps its date; a second link changes nothing.
+    const verified = await tx.user.updateMany({
+      where: { id: stored.userId, emailVerifiedAt: null },
       data: { emailVerifiedAt: new Date() },
-    }),
+    })
+    if (verified.count !== 1) return false
     // Promote out of PENDING only. updateMany lets us filter on
     // status, so verifying an old link can never resurrect a suspended or
     // deactivated account.
-    prisma.user.updateMany({
+    await tx.user.updateMany({
       where: { id: stored.userId, status: UserStatus.PENDING },
       data: { status: UserStatus.ACTIVE },
-    }),
-  ])
+    })
+    return true
+  })
 
+  // Only when this link is what verified the address, as in `resetPassword`:
+  // a second link from the same inbox, used after an admin moved the account,
+  // tester or organisation back to pending, leaves it where the admin put it.
   // No-ops for anyone the respective function does not apply to — see each
   // one's own doc comment for why they are separate from the transaction
   // above rather than folded into it.
-  await verifyTesterOnEmailConfirmed(stored.userId)
-  await verifyOrganisationOnEmailConfirmed(stored.userId)
+  if (verifiedNow) {
+    await verifyTesterOnEmailConfirmed(stored.userId)
+    await verifyOrganisationOnEmailConfirmed(stored.userId)
+  }
 
   return loadPublicUser(stored.userId)
 }
@@ -887,10 +937,23 @@ export async function resetPassword(rawToken: string, newPassword: string): Prom
   const passwordHash = await hashPassword(newPassword)
 
   const verifiedNow = await prisma.$transaction(async (tx) => {
-    await tx.passwordResetToken.update({ where: { id: stored.id }, data: { usedAt: new Date() } })
+    // Claimed only while still unused: two submits of one link set one password.
+    const claimed = await tx.passwordResetToken.updateMany({
+      where: { id: stored.id, usedAt: null },
+      data: { usedAt: new Date() },
+    })
+    if (claimed.count === 0) throw new BadRequestError('This reset link is invalid or already used')
     await tx.user.update({
       where: { id: stored.userId },
-      data: { passwordHash, failedLoginCount: 0, lockedUntil: null },
+      // The new hash is Argon2id whatever the row held before: a migrated
+      // account left on its legacy algorithm would check this hash as MD5 or
+      // SHA-1 and refuse the password just set.
+      data: {
+        passwordHash,
+        passwordAlgo: PasswordAlgo.ARGON2ID,
+        failedLoginCount: 0,
+        lockedUntil: null,
+      },
     })
     // A password reset ends every existing session. Because auth is stateful,
     // this takes effect immediately rather than at token expiry — which is the
@@ -934,7 +997,7 @@ export async function changePassword(
 ): Promise<void> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { passwordHash: true },
+    select: { passwordHash: true, passwordAlgo: true },
   })
   if (!user) throw new NotFoundError('User')
 
@@ -953,13 +1016,22 @@ export async function changePassword(
     )
   }
 
-  const valid = await verifyPassword(user.passwordHash, currentPassword)
-  if (!valid) throw new UnauthorizedError('Current password is incorrect')
+  const valid = await verifyStoredPassword(
+    { passwordHash: user.passwordHash, passwordAlgo: user.passwordAlgo },
+    currentPassword,
+  )
+  // Its own code, not UNAUTHORIZED: the web reads that code as an expired
+  // token, refreshes and sends the password again, which spent two of the
+  // ten tries `changePasswordLimiter` allows for every typo.
+  if (!valid) throw new AppError(401, 'WRONG_PASSWORD', 'Current password is incorrect')
 
   const passwordHash = await hashPassword(newPassword)
 
   await prisma.$transaction([
-    prisma.user.update({ where: { id: userId }, data: { passwordHash } }),
+    prisma.user.update({
+      where: { id: userId },
+      data: { passwordHash, passwordAlgo: PasswordAlgo.ARGON2ID },
+    }),
     prisma.session.updateMany({
       where: {
         userId,
@@ -1054,8 +1126,7 @@ export async function signInWithGoogle(
   })
 
   if (link) {
-    if (link.user.deletedAt) throw new UnauthorizedError('This account is no longer active')
-    assertUsableStatus(link.user.status)
+    assertUsableStatus(link.user)
 
     await prisma.user.update({
       where: { id: link.userId },
@@ -1088,8 +1159,7 @@ export async function signInWithGoogle(
   })
 
   if (existing) {
-    if (existing.deletedAt) throw new UnauthorizedError('This account is no longer active')
-    assertUsableStatus(existing.status)
+    assertUsableStatus(existing)
 
     // An account whose address was never verified may not belong to the person
     // who owns that mailbox: anyone can register someone else's address with a
@@ -1128,9 +1198,12 @@ export async function signInWithGoogle(
           ...(unverifiedClaim ? { passwordHash: null, emailVerifiedAt: new Date() } : {}),
           // Google vouching for the address is at least as strong as our own
           // emailed link, so an unverified local account becomes verified and
-          // active here rather than being left in limbo.
-          ...(existing.status === UserStatus.PENDING
-            ? { status: UserStatus.ACTIVE, emailVerifiedAt: new Date() }
+          // active here rather than being left in limbo. Only then, as with the
+          // tester and organisation below: an account that was verified and
+          // then moved back to pending by an admin stays pending, and keeps
+          // the date it was first verified.
+          ...(unverifiedClaim && existing.status === UserStatus.PENDING
+            ? { status: UserStatus.ACTIVE }
             : {}),
         },
       }),
@@ -1201,8 +1274,14 @@ export async function signInWithGoogle(
   return { user, tokens: await openSession(user, context), created: true }
 }
 
-/** Shared status gate for the Google paths. */
-function assertUsableStatus(status: UserStatus): void {
-  if (status === UserStatus.SUSPENDED) throw new ForbiddenError('This account is suspended')
-  if (status === UserStatus.ARCHIVED) throw new ForbiddenError('This account is deactivated')
+/**
+ * Shared status gate for the Google paths. A 403, which the callback shows as
+ * "suspended or deactivated": Google has proven who this is, so there is
+ * nothing to hide, and the 401 a deactivated (`deletedAt`) account used to
+ * get read as "Google sign-in could not be verified. Try again".
+ */
+function assertUsableStatus(user: { status: UserStatus; deletedAt: Date | null }): void {
+  if (user.status === UserStatus.SUSPENDED) throw new ForbiddenError('This account is suspended')
+  if (user.status === UserStatus.ARCHIVED || user.deletedAt)
+    throw new ForbiddenError('This account is deactivated')
 }

@@ -12,6 +12,7 @@ import { parse as parseYaml } from "yaml";
 import type { APIRequestContext } from "playwright";
 import type { ApiEndpointModel, OpenApiOperation, OpenApiParameter } from "../understanding/app-model.js";
 import { SIGN_UP } from "./test-specs.js";
+import { statusNumber } from "./documented-status.js";
 
 type Json = Record<string, any>;
 
@@ -55,6 +56,13 @@ export function deref(spec: Json, schema: any, depth = 0): Json {
     const s = resolveObj(spec, schema);
     const out: Json = { ...s };
     delete out.$ref;
+    // One shape for every reader: Swagger 2's "x-nullable" and OpenAPI 3.1's ["integer", "null"] become a type plus nullable, so a made-up
+    // value is an integer (not text) and a null the document allows is no contract difference.
+    const types = Array.isArray(s.type) ? (s.type as unknown[]).filter((t) => t !== "null") : undefined;
+    if (types?.length === 1) out.type = types[0];
+    if (s["x-nullable"] === true || (types && types.length < s.type.length)) out.nullable = true;
+    // OpenAPI 3.1 schemas give examples as a list ("example" is deprecated there): the first is the example every reader takes.
+    if (out.example === undefined && Array.isArray(s.examples) && s.examples.length) out.example = s.examples[0];
     if (s.allOf) {
         // Every part at once: their fields and required names joined, and their other keywords kept (an allOf around one reference
         // keeps its type, enum or format, rather than becoming an object; a part's "no extra fields" then means none beyond all parts').
@@ -98,8 +106,10 @@ function parseParameters(spec: Json, params: Json[]): OpenApiParameter[] {
                 location: raw.in ?? "query",
                 required: Boolean(raw.required) || raw.in === "path",
                 type: schema.type ?? raw.type ?? "string",
+                ...((schema.format ?? raw.format) ? { format: schema.format ?? raw.format } : {}),
                 enum: schema.enum ?? raw.enum,
-                example: schema.example ?? raw.example ?? schema.default ?? raw.default,
+                // A parameter's named examples ({ examples: { one: { value } } }) count as its example too.
+                example: schema.example ?? raw.example ?? Object.values<Json>(raw.examples ?? {}).map((e) => resolveObj(spec, e).value).find((v) => v !== undefined) ?? schema.default ?? raw.default,
             };
         });
 }
@@ -133,10 +143,20 @@ function parseRequestBody(spec: Json, op: Json, params: Json[], path: string, li
     if (bodyParam) {
         return { required: Boolean(bodyParam.required), contentType: "application/json", schema: deref(spec, bodyParam.schema ?? {}) };
     }
-    return undefined;
+    // Swagger 2 form fields (formData parameters): a form body, file fields make it multipart.
+    const fields = params.filter((p) => p.in === "formData");
+    if (!fields.length) return undefined;
+    // A form field's own keywords (type, enum, format, default, maxLength) are its schema.
+    const properties = Object.fromEntries(fields.map((p) => [p.name, Object.fromEntries(Object.entries(p).filter(([k]) => !["name", "in", "required"].includes(k)))]));
+    const required = fields.filter((p) => p.required).map((p) => p.name as string);
+    const consumes = [op.consumes ?? spec.consumes].flat();
+    const multipart = fields.some((p) => p.type === "file") || (consumes.includes("multipart/form-data") && !consumes.includes("application/x-www-form-urlencoded"));
+    return { required: required.length > 0, contentType: multipart ? "multipart/form-data" : "application/x-www-form-urlencoded", schema: { type: "object", properties, required } };
 }
 
 function parseResponses(spec: Json, op: Json): OpenApiOperation["responses"] {
+    // Swagger 2 names an answer's media type in "produces" (the operation's, else the document's), not per response.
+    const produces = [op.produces ?? spec.produces].flat().find((t): t is string => typeof t === "string");
     return Object.entries<any>(op.responses ?? {}).map(([status, raw]) => {
         const r = resolveObj(spec, raw);
         let schema: Json | undefined;
@@ -147,7 +167,7 @@ function parseResponses(spec: Json, op: Json): OpenApiOperation["responses"] {
             }
         }
         if (!schema && r.schema) schema = deref(spec, r.schema);
-        const contentType = Object.keys(r.content ?? {})[0];
+        const contentType = Object.keys(r.content ?? {})[0] ?? (r.schema && produces ? produces : undefined);
         return { status: String(status), description: r.description ?? "", schema, ...(contentType ? { contentType } : {}) };
     });
 }
@@ -203,7 +223,7 @@ export function parseOpenApi(spec: Json, specUrl: string): ParsedOpenApi {
                 method: method.toUpperCase(),
                 path: basePath + path,
                 origin,
-                statuses: detail.responses.map((r) => Number(r.status)).filter((n) => Number.isFinite(n)),
+                statuses: detail.responses.map((r) => statusNumber(r.status)).filter((n) => Number.isFinite(n)),
                 queryParams: detail.parameters.filter((p) => p.location === "query").map((p) => p.name),
                 // An empty requirement ({}) means anonymous calls are allowed too (as contracts/diff.ts reads it).
                 requiresAuth: detail.security.length > 0 && !(op.security ?? spec.security ?? []).some((r: any) => r && typeof r === "object" && Object.keys(r).length === 0),

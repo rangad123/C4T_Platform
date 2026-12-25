@@ -290,7 +290,10 @@ describe("decisions", () => {
         const a = (await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "Login broken" })).body.id as string;
         const b = (await as("t-wren", "POST", `${T(pid)}/bugs`, { title: "Cannot log in", description: "x" })).body.id as string;
         const edited = await as("t-wren", "PATCH", `${T(pid)}/bugs/${b}`, { title: "Cannot log in at all", description: "" });
-        expect(edited.body).toMatchObject({ status: "in_review", title: "Cannot log in at all", description: null, decisions: [{ action: "EDIT", fromValue: "new", toValue: "in_review" }] });
+        expect(edited.body).toMatchObject({ status: "in_review", title: "Cannot log in at all", description: null, decisions: [{ action: "EDIT", fromValue: "new", toValue: "in_review", note: "Changed title, description." }] });
+        // The edit form sends every field: only the changed ones are named.
+        const stepsOnly = await as("t-wren", "PATCH", `${T(pid)}/bugs/${b}`, { title: "Cannot log in at all", description: "", steps: "1. Open Login" });
+        expect(stepsOnly.body.decisions[0]).toMatchObject({ action: "EDIT", note: "Changed steps." });
         expect((await as("t-wren", "PATCH", `${T(pid)}/bugs/${b}`, { title: "" })).status).toBe(400);
         platform.db.run("INSERT INTO triage_matches (id, project_id, bug_id, candidate_id, kind, method, state, created_at) VALUES ('mx', ?, ?, ?, 'likely', 'system', 'proposed', ?)", pid, b, a, new Date().toISOString());
         expect((await as("t-wren", "POST", `${T(pid)}/bugs/${a}/decisions`, { action: "ACCEPT_MATCH", matchId: "mx" })).status).toBe(403);

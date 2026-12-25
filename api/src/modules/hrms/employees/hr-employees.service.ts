@@ -259,7 +259,13 @@ export async function createEmployee(input: CreateEmployeeInput) {
 export async function updateEmployee(id: string, input: UpdateEmployeeInput) {
   const existing = await prisma.hrEmployee.findFirst({
     where: { id, deletedAt: null },
-    select: { id: true, secureFinancialDetails: true, email: true, joiningDate: true },
+    select: {
+      id: true,
+      secureFinancialDetails: true,
+      email: true,
+      joiningDate: true,
+      relievingDate: true,
+    },
   })
   if (!existing) throw new NotFoundError('Employee')
 
@@ -280,9 +286,10 @@ export async function updateEmployee(id: string, input: UpdateEmployeeInput) {
   // Checked against whichever joining date will be in force after this save,
   // so moving both dates in one edit is judged on the pair rather than on a
   // stale stored value.
-  if (input.relievingDate) {
+  const relieving = input.relievingDate === undefined ? existing.relievingDate : input.relievingDate
+  if (relieving && (input.relievingDate || input.joiningDate)) {
     const joining = input.joiningDate ?? existing.joiningDate
-    if (input.relievingDate < joining) {
+    if (relieving < joining) {
       throw new BadRequestError('The relieving date cannot be before the joining date')
     }
   }
@@ -464,11 +471,17 @@ export async function changeEmployeeStatus(
 ) {
   const existing = await prisma.hrEmployee.findFirst({
     where: { id, deletedAt: null },
-    select: { id: true },
+    select: { id: true, joiningDate: true },
   })
   if (!existing) throw new NotFoundError('Employee')
 
   const isOffboarding = status !== HrEmployeeStatus.ACTIVE
+  // Today in India, not the server's UTC date: offboarding someone before
+  // 05:30 IST recorded yesterday as their last day.
+  const lastDay = relievingDate ?? todayInIndia()
+  if (isOffboarding && lastDay < existing.joiningDate) {
+    throw new BadRequestError('The relieving date cannot be before the joining date')
+  }
   if (isOffboarding) await assertNotLastAdministrator(id, 'changing their status')
 
   await prisma.$transaction([
@@ -476,7 +489,7 @@ export async function changeEmployeeStatus(
       where: { id },
       data: {
         status,
-        relievingDate: isOffboarding ? (relievingDate ?? new Date()) : null,
+        relievingDate: isOffboarding ? lastDay : null,
       },
     }),
     // Offboarding revokes every session immediately — the same reasoning the

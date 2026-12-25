@@ -1,4 +1,4 @@
-import { serverFetchOrNull } from '@/lib/api/server'
+import { serverFetch, serverFetchOrNull } from '@/lib/api/server'
 import { loadIncentiveTypeOptions } from '@/lib/hrms/hr-catalog'
 import { financialYearMonths } from '@/lib/hrms/financial-year'
 import { HrFinancialYearPicker } from '@/components/hrms/HrFinancialYearPicker'
@@ -62,10 +62,19 @@ export async function SalaryTab({
   financialYear: string
   editing: string | undefined
 }) {
-  const [structure, oldSalaries, incentives, incentiveTypes] = await Promise.all([
-    serverFetchOrNull<SalaryStructure>(`hrms/employees/${employeeId}/salary-structure`, {
+  const [structureRead, oldSalaries, incentives, incentiveTypes] = await Promise.all([
+    /*
+      Not `OrNull`: the API answers `null` for "none set up for this year",
+      so a failed read and a missing structure looked the same. A failed read
+      then offered "Set up" with every figure at 0, and saving that form (an
+      upsert) would have replaced the real salary with zeros.
+    */
+    serverFetch<SalaryStructure | null>(`hrms/employees/${employeeId}/salary-structure`, {
       query: { financialYear },
-    }),
+    }).then(
+      (value) => ({ failed: false as const, value }),
+      () => ({ failed: true as const, value: null }),
+    ),
     serverFetchOrNull<OldSalaryRow[]>(`hrms/employees/${employeeId}/old-salaries`),
     serverFetchOrNull<MonthlyIncentiveRow[]>(`hrms/employees/${employeeId}/monthly-incentives`, {
       query: { financialYear },
@@ -73,6 +82,7 @@ export async function SalaryTab({
     loadIncentiveTypeOptions(),
   ])
 
+  const structure = structureRead.value
   const closedHref = `${detailPath}?section=salary&fy=${financialYear}`
 
   const oldSalaryColumns: readonly TableColumn<OldSalaryRow>[] = [
@@ -130,12 +140,20 @@ export async function SalaryTab({
         title="Salary structure"
         description={`Fixed and variable annual pay for ${financialYear}.`}
         actions={
-          <Button href={`${closedHref}&edit=salary-structure`} variant="secondary" size="sm">
-            {structure ? 'Edit' : 'Set up'}
-          </Button>
+          structureRead.failed ? undefined : (
+            <Button href={`${closedHref}&edit=salary-structure`} variant="secondary" size="sm">
+              {structure ? 'Edit' : 'Set up'}
+            </Button>
+          )
         }
       >
-        {structure ? (
+        {structureRead.failed ? (
+          <EmptyState
+            icon="alert-triangle"
+            title="The salary structure could not be loaded"
+            description="Reload the page in a moment. Nothing has been changed."
+          />
+        ) : structure ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
             <DescriptionList
               items={[
@@ -203,7 +221,9 @@ export async function SalaryTab({
             Add old salary
           </SubmitButton>
         </TrackedForm>
-        {oldSalaries && oldSalaries.length > 0 ? (
+        {oldSalaries === null ? (
+          <EmptyState icon="alert-triangle" title="Old salaries could not be loaded" />
+        ) : oldSalaries.length > 0 ? (
           <Table
             ariaLabel="Old salaries"
             columns={oldSalaryColumns}
@@ -254,7 +274,9 @@ export async function SalaryTab({
             Add incentive
           </SubmitButton>
         </TrackedForm>
-        {incentives && incentives.length > 0 ? (
+        {incentives === null ? (
+          <EmptyState icon="alert-triangle" title="Monthly incentives could not be loaded" />
+        ) : incentives.length > 0 ? (
           <Table
             ariaLabel="Monthly incentives"
             columns={incentiveColumns}
@@ -266,69 +288,71 @@ export async function SalaryTab({
         )}
       </Panel>
 
-      <Modal
-        open={editing === 'salary-structure'}
-        closedHref={closedHref}
-        title={structure ? 'Edit salary structure' : 'Set up salary structure'}
-      >
-        <TrackedForm
-          action={updateSalaryStructure.bind(null, employeeId)}
-          style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}
+      {structureRead.failed ? null : (
+        <Modal
+          open={editing === 'salary-structure'}
+          closedHref={closedHref}
+          title={structure ? 'Edit salary structure' : 'Set up salary structure'}
         >
-          <input type="hidden" name="financialYear" value={financialYear} />
-          <Field
-            label="Basic (annual)"
-            hint="The figure for the whole year — the payslip divides this by 12."
-            htmlFor="basic"
-            required
+          <TrackedForm
+            action={updateSalaryStructure.bind(null, employeeId)}
+            style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}
           >
-            <Input
-              id="basic"
-              name="basic"
-              type="number"
-              min={0}
-              step="0.01"
+            <input type="hidden" name="financialYear" value={financialYear} />
+            <Field
+              label="Basic (annual)"
+              hint="The figure for the whole year — the payslip divides this by 12."
+              htmlFor="basic"
               required
-              defaultValue={structure?.basic ?? 0}
-            />
-          </Field>
-          <Field
-            label="HRA (annual)"
-            hint="The figure for the whole year — the payslip divides this by 12."
-            htmlFor="hra"
-            required
-          >
-            <Input
-              id="hra"
-              name="hra"
-              type="number"
-              min={0}
-              step="0.01"
+            >
+              <Input
+                id="basic"
+                name="basic"
+                type="number"
+                min={0}
+                step="0.01"
+                required
+                defaultValue={structure?.basic ?? 0}
+              />
+            </Field>
+            <Field
+              label="HRA (annual)"
+              hint="The figure for the whole year — the payslip divides this by 12."
+              htmlFor="hra"
               required
-              defaultValue={structure?.hra ?? 0}
-            />
-          </Field>
-          <Field
-            label="Special allowance (annual)"
-            hint="The figure for the whole year — the payslip divides this by 12."
-            htmlFor="specialAllowance"
-            required
-          >
-            <Input
-              id="specialAllowance"
-              name="specialAllowance"
-              type="number"
-              min={0}
-              step="0.01"
+            >
+              <Input
+                id="hra"
+                name="hra"
+                type="number"
+                min={0}
+                step="0.01"
+                required
+                defaultValue={structure?.hra ?? 0}
+              />
+            </Field>
+            <Field
+              label="Special allowance (annual)"
+              hint="The figure for the whole year — the payslip divides this by 12."
+              htmlFor="specialAllowance"
               required
-              defaultValue={structure?.specialAllowance ?? 0}
-            />
-          </Field>
-          <SubmitButton variant="primary" fullWidth pendingLabel="Saving…">
-            Save
-          </SubmitButton>
-        </TrackedForm>
-      </Modal>
+            >
+              <Input
+                id="specialAllowance"
+                name="specialAllowance"
+                type="number"
+                min={0}
+                step="0.01"
+                required
+                defaultValue={structure?.specialAllowance ?? 0}
+              />
+            </Field>
+            <SubmitButton variant="primary" fullWidth pendingLabel="Saving…">
+              Save
+            </SubmitButton>
+          </TrackedForm>
+        </Modal>
+      )}
     </>
   )
 }

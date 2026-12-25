@@ -26,6 +26,8 @@ export function LibrarySearch({ id }: { id: string }) {
           ].filter((h) => h.name.toLowerCase().includes(needle))
         : [];
     const loading = needle !== "" && (steps.loading || elements.loading || helpers.loading);
+    // A library that could not be read is named, so "nothing is called X" is never said of a list nobody looked in.
+    const unread = [steps.error && "reusable steps", elements.error && "shared elements", helpers.error && "helpers"].filter((x): x is string => Boolean(x));
     return (
         <div className="lib-search stack-sm">
             <div className="input-wrap">
@@ -36,6 +38,8 @@ export function LibrarySearch({ id }: { id: string }) {
                 <div className="card" role="region" aria-label="Search results" aria-live="polite">
                     {loading ? (
                         <p className="card-pad t-secondary">Searching…</p>
+                    ) : hits.length === 0 && unread.length ? (
+                        <p className="card-pad t-secondary">Could not search the {unread.join(" and ")}. Try again in a moment.</p>
                     ) : hits.length === 0 ? (
                         <p className="card-pad t-secondary">Nothing shared is called “{q.trim()}”.</p>
                     ) : (

@@ -55,6 +55,17 @@ export function withFreshRunTag(content: string, specTag: string | undefined, fr
 /** Steps with one run tag written as another: the tag sits inside typed values, so it is swapped in the steps' text (one rule for every copy). */
 export const retagSteps = (steps: readonly Step[], from: string, to: string): Step[] => JSON.parse(JSON.stringify(steps).split(from).join(to)) as Step[];
 
+/**
+ * The spec with its generated data's tag written as `to` (steps and test data, the tag itself too): a replay of a test that makes records
+ * types a tag of its own, as each of its runs does, since the tag it was written with already made them ("already registered").
+ * A spec without one is returned as it is.
+ */
+export function withRunTag(spec: TestSpec, to: string): TestSpec {
+    const from = runTagOf(spec);
+    if (!from) return spec;
+    return { ...spec, steps: retagSteps(spec.steps, from, to), testData: Object.fromEntries(Object.entries(spec.testData).map(([k, v]) => [k, v.split(from).join(to)])) };
+}
+
 /** Cap on the records kept per test (a runaway loop must not fill the ledger). */
 export const MAX_RECORDS_PER_TEST = 200;
 

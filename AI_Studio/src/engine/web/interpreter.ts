@@ -13,6 +13,7 @@ import { totp } from "../identity/totp.js";
 import { runInputCheck } from "../inputs/checks.js";
 import { runPageSpeed } from "../performance/checks.js";
 import { checkedAddress } from "../spec/run-address.js";
+import { loadCredentialOriginRuntime, stepUsesCredentials } from "../spec/credential-origin.js";
 import { armDialog } from "../discovery/browser.js";
 import { gotoOnceMore } from "../discovery/crawler.js";
 import { dialogProblem, downloadProblem, generatedSample } from "./interruptions.js";
@@ -29,6 +30,9 @@ import type { BrowserSession } from "../discovery/browser.js";
 import type { RoleLogin } from "../identity/access.js";
 
 export type RuntimeData = Record<string, string>;
+
+/** The exact helper generated scripts carry (spec/credential-origin.ts), so a step refused there is refused here in the same words. */
+const credentialOrigin = loadCredentialOriginRuntime();
 
 export function runtimeData(testData: Record<string, string>, credentials?: { username: string; password: string; totpSecret?: string }): RuntimeData {
     const unique = String(Date.now());
@@ -207,12 +211,20 @@ async function runOneStep(top: Page, step: Step, data: RuntimeData, baseUrl: str
         if (step.action === "assert" && MAIN_PAGE_ONLY_CHECKS.has(step.check)) throw new Error(`The check "${step.check}" works on the page the test started on, not in a popup`);
         page = p;
     }
+    // Stored sign-in details go only to the application's own site, checked as the rendered script checks them (spec/credential-origin.ts):
+    // text on a page the AI reads must not get the password typed into, or sent in the address of, another site while a test is
+    // written, repaired or replayed here. A request step's target is already held to the own site below.
+    const usesCredentials = step.action !== "request" && stepUsesCredentials(step);
+    if (usesCredentials && step.action !== "navigate") credentialOrigin.assertOwnOrigin(page.url(), baseUrl);
     switch (step.action) {
-        case "navigate":
+        case "navigate": {
             // The AI writes a test by running its steps here, so its addresses meet the same check as a script's (spec/run-address.ts).
             // A load cut off by the previous page's scripted redirect (net::ERR_ABORTED) is tried once more (row 236), as the crawler does.
-            await gotoOnceMore(page, await checkedAddress(interpolate(step.url, data), baseUrl));
+            const target = await checkedAddress(interpolate(step.url, data), baseUrl);
+            if (usesCredentials) credentialOrigin.assertOwnOrigin(target, baseUrl);
+            await gotoOnceMore(page, target);
             return;
+        }
         case "back":
             // As the generated script does (page.goBack()); a single-page app's history step answers no load, which is fine.
             await page.goBack({ timeout: Math.max(timeout, 10_000) });

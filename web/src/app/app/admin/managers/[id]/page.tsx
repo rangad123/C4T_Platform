@@ -1,4 +1,3 @@
-import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { DetailShell } from '@/components/admin/DetailShell'
 import { Notice, type NoticeCopy } from '@/components/admin/Notice'
@@ -322,11 +321,9 @@ export default async function ManagerDetailPage({
             title="No more projects to assign"
             description="This manager is already overseeing every project on the platform. Create a new project to assign it."
             action={
-              <Link href="/app/admin/projects/new">
-                <Button variant="secondary" iconLeft="plus">
-                  New project
-                </Button>
-              </Link>
+              <Button href="/app/admin/projects/new" variant="secondary" iconLeft="plus">
+                New project
+              </Button>
             }
           />
         ) : (

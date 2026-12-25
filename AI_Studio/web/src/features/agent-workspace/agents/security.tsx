@@ -120,6 +120,8 @@ function OutcomeBody({ projectId, run }: { projectId: string; run?: string }) {
             </div>
         );
     const passed = o.checks.filter((c) => c.result === "passed").length;
+    // A confirmed finding whose check passes now stays open until someone marks it fixed (the headline says it too).
+    const stillOpen = o.findings.filter((f) => o.checks.find((c) => c.testId === f.testId)?.result !== "problem").length;
     const problems = o.checks.filter((c) => c.result === "problem" && !c.dismissed).sort((a, b) => RANK[a.severity ?? "low"] - RANK[b.severity ?? "low"]);
     // The check's own run: on a run's page it is that run, so the title is plain text.
     const name = (c: Check) =>
@@ -143,7 +145,8 @@ function OutcomeBody({ projectId, run }: { projectId: string; run?: string }) {
                     {o.checks.some((c) => c.area === "access") && <Metric value={o.counts.notVerified} label="Access problems not verified yet" />}
                 </div>
                 <p className="section t-meta" style={{ margin: 0 }}>
-                    {passed} of {o.checks.length} checks passed{run ? " in this run" : ` over ${o.runs === 1 ? "1 run" : `${o.runs} runs`}`}. Headers, cookies, cross-origin access, HTTPS and exposed files are judged by fixed rules, so what they find is a fact and is counted at once. An access-control problem depends on the test accounts, so it counts once a replay has confirmed it.
+                    {passed} of {o.checks.length} checks passed{run ? " in this run" : ` over ${o.runs === 1 ? "1 run" : `${o.runs} runs`}`}
+                    {stillOpen ? `, but ${stillOpen === 1 ? "1 confirmed finding is" : `${stillOpen} confirmed findings are`} still open until someone marks ${stillOpen === 1 ? "it" : "them"} fixed` : ""}. Headers, cookies, cross-origin access, HTTPS and exposed files are judged by fixed rules, so what they find is a fact and is counted at once. An access-control problem depends on the test accounts, so it counts once a replay has confirmed it.
                     {dismissed ? ` ${dismissed === 1 ? "1 check" : `${dismissed} checks`} a person marked not a bug ${dismissed === 1 ? "is" : "are"} listed below and left out of these counts.` : ""}
                 </p>
             </div>
@@ -321,7 +324,7 @@ function Setup({ projectId }: { projectId: string }) {
                 </dd>
                 <dt>Test accounts</dt>
                 <dd>
-                    {n === 0 ? "None: the access checks are left out; the other checks still run" : `${n === 1 ? "1 account" : `${n} accounts`}, for the access checks`} · <a href={routes.projectSettings(projectId, "accounts")}>Settings → Sign-in</a>
+                    {!roles.data ? (roles.error ? "Could not be read" : "Reading…") : n === 0 ? "None: the access checks are left out; the other checks still run" : `${n === 1 ? "1 account" : `${n} accounts`}, for the access checks`} · <a href={routes.projectSettings(projectId, "accounts")}>Settings → Sign-in</a>
                 </dd>
             </dl>
         </section>

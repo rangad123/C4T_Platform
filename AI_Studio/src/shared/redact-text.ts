@@ -76,7 +76,8 @@ type Found = (value: string) => void;
 /** Strict mode: any value after a bare `bearer`, however short or lowercase. */
 const BARE_BEARER = /\b(bearer)\s+([A-Za-z0-9._~+/=-]+)/gi;
 const JWT = /\beyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*/g;
-const URL_USERINFO = /\b([a-z][a-z0-9+.-]{0,31}:\/\/)[^\s/@:"'<>]+(?::[^\s/@"'<>]*)?@/gi;
+// A user name with an optional password, or a password alone (redis://:password@host).
+const URL_USERINFO = /\b([a-z][a-z0-9+.-]{0,31}:\/\/)(?:[^\s/@:"'<>]+(?::[^\s/@"'<>]*)?|:[^\s/@"'<>]+)@/gi;
 const SECRET_PARAM = new RegExp(String.raw`([?&;](?:${SECRET_KEY}|authori[sz]ation|key|code|otp|sig|ticket)=)[^&#\s"'<>]*`, "gi");
 /** `"password": "x"`, also with single quotes (a Python or JavaScript object printed) and escaped quotes (JSON inside a JSON string: `\"password\":\"x\"`). */
 const JSON_PAIR = new RegExp(String.raw`(${QUOTE}${SECRET_KEY}${QUOTE}\s*:\s*)(\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^,}\s]+)`, "gi");

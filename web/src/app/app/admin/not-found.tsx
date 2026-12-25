@@ -1,5 +1,4 @@
 import type { Metadata } from 'next'
-import Link from 'next/link'
 import { Topbar } from '@/components/admin/shell/Topbar'
 import { EmptyState } from '@/components/ds/admin/EmptyState'
 import { Button } from '@/components/ds/core/Button'
@@ -27,9 +26,9 @@ export default function AdminNotFound() {
           title="That page doesn't exist"
           description="The link may be stale, or the record may have been removed."
           action={
-            <Link href="/app/admin">
-              <Button variant="primary">Back to dashboard</Button>
-            </Link>
+            <Button href="/app/admin" variant="primary">
+              Back to dashboard
+            </Button>
           }
         />
       </main>

@@ -32,11 +32,14 @@ async function leadAction<T>(
     return await hrActionFetch<T>(path, options)
   } catch (error) {
     if (!(error instanceof ApiError)) throw error
-    if (error.status === 422) redirect(`${detailPath(id, section)}&error=rejected`)
+    // `?` or `&`: without a section the path has no query yet, and
+    // `/crm/leads/<id>&error=rejected` made the id itself invalid, so the
+    // page crashed instead of showing the refusal.
+    const back = detailPath(id, section)
+    const join = back.includes('?') ? '&' : '?'
+    if (error.status === 422) redirect(`${back}${join}error=rejected`)
     if (error.status >= 400 && error.status < 500) {
-      redirect(
-        `${detailPath(id, section)}&notice=refused&reason=${encodeURIComponent(error.message)}`,
-      )
+      redirect(`${back}${join}notice=refused&reason=${encodeURIComponent(error.message)}`)
     }
     throw error
   }

@@ -25,10 +25,16 @@ const PATH = '/app/admin/catalog'
  */
 function reasonFor(error: unknown): string {
   if (error instanceof ApiError && error.status === 409) return 'duplicate'
+  if (error instanceof ApiError && error.status === 403) return 'forbidden'
   return 'failed'
 }
 
-async function submit(path: string, body: Record<string, unknown>): Promise<void> {
+/**
+ * Back to the tab the form was on (`section`), with the outcome. It went to
+ * the bare page, which opens on Devices: adding a network or a skill jumped
+ * away from it, and a refusal was shown on a tab the reader had not used.
+ */
+async function submit(path: string, body: Record<string, unknown>, section: string): Promise<void> {
   let reason: string | null = null
   try {
     await actionFetch(path, { method: 'POST', body })
@@ -36,14 +42,14 @@ async function submit(path: string, body: Record<string, unknown>): Promise<void
     reason = reasonFor(error)
   }
   revalidatePath(PATH)
-  redirect(reason ? `${PATH}?error=${reason}` : PATH)
+  redirect(`${PATH}?section=${section}${reason ? `&error=${reason}` : ''}`)
 }
 
 export async function addBrandAction(formData: FormData): Promise<void> {
   await requireRole(['ADMIN', 'SUB_ADMIN'])
   const name = formTrimmed(formData, 'name')
   if (!name) return
-  await submit('catalog/brands', { name })
+  await submit('catalog/brands', { name }, 'brands')
 }
 
 export async function addModelAction(formData: FormData): Promise<void> {
@@ -55,20 +61,24 @@ export async function addModelAction(formData: FormData): Promise<void> {
   const ramGb = formTrimmed(formData, 'ramGb')
   if (!brandId || !name) return
 
-  await submit('catalog/models', {
-    brandId,
-    name,
-    type: isOneOf(DEVICE_TYPES, typeInput) ? typeInput : 'MOBILE',
-    ...(defaultOsId ? { defaultOsId } : {}),
-    ...(ramGb ? { ramGb } : {}),
-  })
+  await submit(
+    'catalog/models',
+    {
+      brandId,
+      name,
+      type: isOneOf(DEVICE_TYPES, typeInput) ? typeInput : 'MOBILE',
+      ...(defaultOsId ? { defaultOsId } : {}),
+      ...(ramGb ? { ramGb } : {}),
+    },
+    'devices',
+  )
 }
 
 export async function addBrowserAction(formData: FormData): Promise<void> {
   await requireRole(['ADMIN', 'SUB_ADMIN'])
   const name = formTrimmed(formData, 'name')
   if (!name) return
-  await submit('catalog/browsers', { name })
+  await submit('catalog/browsers', { name }, 'browsers')
 }
 
 export async function addBrowserVersionAction(formData: FormData): Promise<void> {
@@ -76,7 +86,7 @@ export async function addBrowserVersionAction(formData: FormData): Promise<void>
   const browserId = formTrimmed(formData, 'browserId')
   const version = formTrimmed(formData, 'version')
   if (!browserId || !version) return
-  await submit(`catalog/browsers/${browserId}/versions`, { version })
+  await submit(`catalog/browsers/${browserId}/versions`, { version }, 'browsers')
 }
 
 export async function addOsVersionAction(formData: FormData): Promise<void> {
@@ -84,7 +94,7 @@ export async function addOsVersionAction(formData: FormData): Promise<void> {
   const osId = formTrimmed(formData, 'osId')
   const version = formTrimmed(formData, 'version')
   if (!osId || !version) return
-  await submit(`catalog/operating-systems/${osId}/versions`, { version })
+  await submit(`catalog/operating-systems/${osId}/versions`, { version }, 'os')
 }
 
 export async function addNetworkAction(formData: FormData): Promise<void> {
@@ -92,17 +102,21 @@ export async function addNetworkAction(formData: FormData): Promise<void> {
   const name = formTrimmed(formData, 'name')
   const countryCode = formTrimmed(formData, 'countryCode')
   if (!name) return
-  await submit('catalog/networks', {
-    name,
-    ...(countryCode ? { countryCode: countryCode.toUpperCase() } : {}),
-  })
+  await submit(
+    'catalog/networks',
+    {
+      name,
+      ...(countryCode ? { countryCode: countryCode.toUpperCase() } : {}),
+    },
+    'networks',
+  )
 }
 
 export async function addSkillCategoryAction(formData: FormData): Promise<void> {
   await requireRole(['ADMIN', 'SUB_ADMIN'])
   const name = formTrimmed(formData, 'name')
   if (!name) return
-  await submit('catalog/skill-categories', { name })
+  await submit('catalog/skill-categories', { name }, 'skill-categories')
 }
 
 export async function addSkillAction(formData: FormData): Promise<void> {
@@ -110,7 +124,7 @@ export async function addSkillAction(formData: FormData): Promise<void> {
   const name = formTrimmed(formData, 'name')
   const categoryId = formTrimmed(formData, 'categoryId')
   if (!name || !categoryId) return
-  await submit('catalog/skills', { name, categoryId })
+  await submit('catalog/skills', { name, categoryId }, 'skills')
 }
 
 /**
@@ -124,14 +138,14 @@ export async function addProfessionAction(formData: FormData): Promise<void> {
   await requireRole(['ADMIN', 'SUB_ADMIN'])
   const name = formTrimmed(formData, 'name')
   if (!name) return
-  await submit('catalog/professions', { name })
+  await submit('catalog/professions', { name }, 'professions')
 }
 
 export async function addIndustryAction(formData: FormData): Promise<void> {
   await requireRole(['ADMIN', 'SUB_ADMIN'])
   const name = formTrimmed(formData, 'name')
   if (!name) return
-  await submit('catalog/industries', { name })
+  await submit('catalog/industries', { name }, 'industries')
 }
 
 /**
@@ -159,17 +173,17 @@ export async function setHeardAboutActiveAction(formData: FormData): Promise<voi
   await requireRole(['ADMIN', 'SUB_ADMIN'])
   const id = formTrimmed(formData, 'id')
   if (!id) return
-  let failed = false
+  let failed: string | null = null
   try {
     await actionFetch(`catalog/heard-about/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: { isActive: formData.get('active') === 'true' },
     })
-  } catch {
-    failed = true
+  } catch (error) {
+    failed = reasonFor(error)
   }
   updateTag('heard-about-options')
   revalidatePath(PATH)
   // Retired rows only show with `all=true`, so stay on that view to allow Restore.
-  redirect(`${HEARD_PATH}&all=true${failed ? '&error=failed' : ''}`)
+  redirect(`${HEARD_PATH}&all=true${failed ? `&error=${failed}` : ''}`)
 }

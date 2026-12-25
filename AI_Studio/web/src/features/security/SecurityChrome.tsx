@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, projectShape, type ProjectDetail } from "../../api";
 import { Modal } from "../../components/Modal";
 import { usePage } from "../../components/Shell";
-import { Badge, Button, Callout, EmptyState, LinkButton, PageHeader, Skeleton, toneIcon } from "../../components/ui";
+import { Badge, Button, Callout, EmptyState, ErrorState, LinkButton, PageHeader, Skeleton, toneIcon } from "../../components/ui";
 import { keyEntries } from "../../components/Tooltip";
 import { useDocumentTitle, useFetch } from "../../lib/hooks";
 import { help } from "../../lib/help";
@@ -49,6 +49,11 @@ export function useRole(): "owner" | "editor" | "viewer" {
 export const canRun = (r: string) => r === "owner" || r === "editor";
 export const canApprove = (r: string) => r === "owner";
 
+/** The module's status could not be read: said as such, never as "turned off on this server". */
+export function StatusUnread({ problem, retry }: { problem: string; retry?: () => void }) {
+    return <ErrorState error={{ title: "We couldn’t check whether security assessment is on", body: problem }} onRetry={retry} />;
+}
+
 /**
  * Every page of a project's security section: breadcrumbs, the project's tab bar (Security assessment open), title, the section's
  * own tabs under it, and the two gates (the module switched off on
@@ -76,6 +81,14 @@ export function SecurityLayout({ id, active, title, subtitle, actions, crumb, ch
                     <Skeleton w={260} h={28} />
                     <Skeleton h={120} style={{ borderRadius: 12 }} />
                 </div>
+            </>
+        );
+    }
+    if (status.problem) {
+        return (
+            <>
+                {places}
+                <StatusUnread problem={status.problem} retry={status.retry} />
             </>
         );
     }

@@ -97,6 +97,8 @@ function formPage(render: (typed: string) => string) {
         first: () => loc,
         locator: () => loc,
         count: async () => 1,
+        isVisible: async () => true,
+        isEditable: async () => true,
         getAttribute: async () => null,
         fill: async (v: string) => void (typed = v),
         press: async () => void (html = render(typed)),

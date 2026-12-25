@@ -25,16 +25,27 @@ const POLL_MS = 60_000;
 
 /** The bell in the top bar: the person's notifications, looked at every minute while the tab is showing. */
 export function NotificationBell() {
-    const [data, setData] = useState<NoticeList>({ items: [], unread: 0 });
+    // Null until the first look answers: a failed first look is said in the panel, never shown as "No notifications yet".
+    const [got, setData] = useState<NoticeList | null>(null);
+    const [failed, setFailed] = useState(false);
+    const data = got ?? { items: [], unread: 0 };
+    // Each look and each mark-read takes a number; an answer older than the newest one is dropped (a look still out when something
+    // was marked read would put it back as unread until the next look, a minute later).
+    const seq = useRef(0);
     const [open, setOpen] = useState(false);
     const ref = useRef<HTMLDivElement>(null);
     const panelId = useId();
 
     const load = useCallback(async () => {
+        const mine = ++seq.current;
         try {
-            setData(await api<NoticeList>("/notifications?limit=20"));
+            const d = await api<NoticeList>("/notifications?limit=20");
+            if (mine !== seq.current) return;
+            setData(d);
+            setFailed(false);
         } catch {
             // A failed look keeps what is on screen; the next one tries again.
+            if (mine === seq.current) setFailed(true);
         }
     }, []);
 
@@ -74,10 +85,11 @@ export function NotificationBell() {
 
     const markRead = async (body: { ids: string[] } | { all: true }) => {
         const at = new Date().toISOString();
-        setData((d) => ({ items: d.items.map((n) => ("all" in body || body.ids.includes(n.id) ? { ...n, readAt: n.readAt ?? at } : n)), unread: d.unread }));
+        seq.current++;
+        setData((d) => d && { items: d.items.map((n) => ("all" in body || body.ids.includes(n.id) ? { ...n, readAt: n.readAt ?? at } : n)), unread: d.unread });
         try {
             const { unread } = await api<{ unread: number }>("/notifications/read", { method: "POST", body });
-            setData((d) => ({ ...d, unread }));
+            setData((d) => d && { ...d, unread });
         } catch {
             void load();
         }
@@ -109,7 +121,20 @@ export function NotificationBell() {
                             </Button>
                         )}
                     </div>
-                    {data.items.length === 0 ? (
+                    {!got ? (
+                        <div className="notif-empty">
+                            {failed ? (
+                                <>
+                                    <p>Could not load your notifications.</p>
+                                    <Button size="sm" onClick={() => void load()}>
+                                        Try again
+                                    </Button>
+                                </>
+                            ) : (
+                                <p>Loading…</p>
+                            )}
+                        </div>
+                    ) : data.items.length === 0 ? (
                         <p className="notif-empty">No notifications yet.</p>
                     ) : (
                         <ul className="notif-list">

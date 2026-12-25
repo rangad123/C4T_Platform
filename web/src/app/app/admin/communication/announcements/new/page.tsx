@@ -96,14 +96,13 @@ export default async function NewAnnouncementPage({
   const params = await searchParams
   const errorMessage = params.error ? (ERROR_MESSAGES[params.error] ?? ERROR_MESSAGES.failed) : null
 
-  // The project picker is a list, not a search — the platform has few enough
-  // projects that a Select with all of them is fine, and avoids pulling in an
-  // async typeahead just for this one field. Sorted by reference so the most
-  // recent cycle is at the top — same ordering as the projects list.
-  const projects =
-    await serverFetchOrNull<readonly { id: string; reference: string; title: string }[]>(
-      'projects?limit=200',
-    )
+  // The project picker is a list, not a search: the 100 most recently touched
+  // projects (100 is the API's ceiling). It asked for 200, which the API
+  // refuses, so the picker never offered a project and every announcement
+  // went out platform-wide.
+  const projects = await serverFetchOrNull<
+    readonly { id: string; reference: string; title: string }[]
+  >('projects', { query: { limit: 100, sort: 'updatedAt', order: 'desc' } })
   const templates =
     await serverFetchOrNull<
       readonly { id: string; name: string; subject: string | null; body: string }[]
@@ -295,7 +294,19 @@ export default async function NewAnnouncementPage({
           title="Limit to one project"
           description="Optional. Leave on Platform-wide when the announcement is for everyone."
         >
-          {projects && projects.length > 0 ? (
+          {projects === null ? (
+            <p
+              role="alert"
+              style={{
+                margin: 0,
+                color: 'var(--text-secondary)',
+                fontSize: 'var(--type-body-sm-size)',
+              }}
+            >
+              Projects could not be loaded, so this announcement can only be platform-wide. Reload
+              the page to limit it to one project.
+            </p>
+          ) : projects.length > 0 ? (
             <Field
               label="Scope"
               htmlFor="projectId"
@@ -401,7 +412,7 @@ export default async function NewAnnouncementPage({
             <Field
               label="Stop showing it after"
               htmlFor="expiresAt"
-              hint="Optional. Leave it empty to keep the announcement up indefinitely."
+              hint="Optional, India time (IST). Leave it empty to keep the announcement up indefinitely."
             >
               <Input id="expiresAt" name="expiresAt" type="datetime-local" />
             </Field>

@@ -137,8 +137,10 @@ async function waitForJob(client: ApiClient, jobId: string, timeoutS: number, po
 async function resolveProject(client: ApiClient, name: string | undefined): Promise<{ id: string; name: string; existed: boolean; url?: string | null }> {
     const wanted = name ?? `ci-${new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14)}`;
     if (name) {
-        const all = await client.json<Array<{ id: string; name: string; url?: string | null }>>("GET", "/projects");
-        const hit = all.find((p) => p.id === name) ?? all.find((p) => p.name === name);
+        // Archived projects too: an archived one is found (its run is refused with the platform's own sentence) instead of a new project of
+        // the same name being made, which the name refuses ("already exists").
+        const all = await client.json<Array<{ id: string; name: string; url?: string | null; archived_at?: string | null }>>("GET", "/projects?archived=include");
+        const hit = all.find((p) => p.id === name) ?? all.find((p) => p.name === name && !p.archived_at) ?? all.find((p) => p.name === name);
         if (hit) return { ...hit, existed: true };
     }
     const created = await client.json<{ id: string; name: string }>("POST", "/projects", { name: wanted });
@@ -199,13 +201,20 @@ export async function runCommand(args: RunArgs, io: Io): Promise<number> {
                 const v = await startWhenFree(() => client.json<{ jobId: string }>("POST", `/projects/${project.id}/validation`, { baseUrl: args.url, credentials, apiBaseUrl: args["api-base-url"], ...envChoice }), args.timeout, remote ? 5000 : 400, io);
                 jobId = v.jobId;
             } else if (args.analyze) {
-                const g = await client.json<{ jobId: string }>("POST", `/projects/${project.id}/test-generation`, {
-                    url: args.url,
-                    credentials,
-                    apiBaseUrl: args["api-base-url"],
-                    maxPages: args["max-pages"],
-                    maxScenarios: args["max-scenarios"],
-                });
+                // The same "Job … is still …" refusal as a run (server.ts assertNoActiveJob): waited for the same way.
+                const g = await startWhenFree(
+                    () =>
+                        client.json<{ jobId: string }>("POST", `/projects/${project.id}/test-generation`, {
+                            url: args.url,
+                            credentials,
+                            apiBaseUrl: args["api-base-url"],
+                            maxPages: args["max-pages"],
+                            maxScenarios: args["max-scenarios"],
+                        }),
+                    args.timeout,
+                    remote ? 5000 : 400,
+                    io,
+                );
                 jobId = g.jobId;
             } else {
                 const v = await startWhenFree(() => client.json<{ jobId: string }>("POST", `/projects/${project.id}/validation`, { baseUrl: args.url, credentials, apiBaseUrl: args["api-base-url"], ...envChoice }), args.timeout, remote ? 5000 : 400, io);

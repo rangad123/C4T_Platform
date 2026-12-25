@@ -10,7 +10,7 @@
  *  - App file: for an app file check test (marker `// phone-check: app-file`), the run's .apk is checked again (app-file.ts).
  *  - Crash check (marker `// phone-check: crash`): it fails when the crash log could not be read, as it would otherwise pass unchecked.
  *
- * Which test a crash belongs to: the only test of its run when it ran alone (check tests always do), or the one test of that run that did not
+ * Which test a crash belongs to: the only test of its run when it ran alone (accessibility and crash checks always do), or the one test of that run that did not
  * pass (a crash usually makes the running test fail). When several did not pass, each runs again on its own; when all of them passed (or the crash
  * did not happen again), the last one, saying that the test could not be told. A phone that cannot be read (no adb, several phones and none named)
  * never fails a test that does not need it: the run log says what was not checked.
@@ -91,8 +91,11 @@ export async function withPhoneChecks(o: PhoneRunChecks, runBatch: (scripts: Scr
         if (startup.measure) log(`The app took ${formatMs(startup.measure.totalMs)} to open from a cold start`);
     }
 
-    const plain = o.scripts.filter((s) => !checks.get(s.testId)!.accessibility);
-    const alone = o.scripts.filter((s) => checks.get(s.testId)!.accessibility);
+    // Accessibility checks read the screen they end on; a crash check must own the crash it repeats (in a run with a test that fails for
+    // another reason, the crash would be put on that test and the check would pass). Both run on their own.
+    const runsAlone = (s: ScriptInput) => checks.get(s.testId)!.accessibility || checks.get(s.testId)!.crash === true;
+    const plain = o.scripts.filter((s) => !runsAlone(s));
+    const alone = o.scripts.filter(runsAlone);
     const results = new Map<string, ScriptRun>();
 
     /** Puts a crash on one test: the only one of its run, else the one that did not pass, else (`unsure`) the last that did not pass or the last. */
@@ -153,11 +156,16 @@ export async function withPhoneChecks(o: PhoneRunChecks, runBatch: (scripts: Scr
     if (plain.length) await runAndWatch(plain);
     for (const s of alone) {
         if (o.signal?.aborted) break;
-        await runAndWatch([s], async (runs) => {
-            const r = runs[0];
-            if (!r || r.status !== "passed") return runs;
-            return [await screenCheck(r, opened.adb, pkg, opened.why, monitor)];
-        });
+        await runAndWatch(
+            [s],
+            checks.get(s.testId)!.accessibility
+                ? async (runs) => {
+                      const r = runs[0];
+                      if (!r || r.status !== "passed") return runs;
+                      return [await screenCheck(r, opened.adb, pkg, opened.why, monitor)];
+                  }
+                : undefined,
+        );
     }
 
     // Crash checks: a pass proves nothing when the crash log could not be read.

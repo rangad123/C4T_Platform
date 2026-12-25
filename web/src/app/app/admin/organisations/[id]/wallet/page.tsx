@@ -87,7 +87,8 @@ export default async function OrganisationWalletPage({
   const plans = canWrite
     ? await serverFetch<PlanOption[]>('org-finance/plans').catch(() => [] as PlanOption[])
     : []
-  const today = new Date().toISOString().slice(0, 10)
+  // Today in India: the UTC date was still yesterday until 05:30 IST.
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
   const cur = wallet.currency
 
   const historyColumns: readonly TableColumn<WalletRow>[] = [
@@ -348,7 +349,8 @@ function BuildFunding({
   first: boolean
 }) {
   const released = b.releasedMinor !== '0'
-  const closed = b.status === 'CLOSED'
+  // A removed build takes no more locks or earnings, so it is released like a closed one.
+  const closed = b.status === 'CLOSED' || b.archived
   const reward = b.testerRewardMinor ? (Number(b.testerRewardMinor) / 100).toFixed(2) : ''
   return (
     <li
@@ -367,6 +369,7 @@ function BuildFunding({
           {b.project.title} · {b.name}
         </span>
         <StatusBadge status={b.status} />
+        {b.archived ? <span style={{ color: 'var(--text-muted)' }}>Removed</span> : null}
         <span style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--text-secondary)' }}>
           {formatMoney(b.remainingMinor, currency)} locked · {formatMoney(b.drawnMinor, currency)}{' '}
           paid to testers
@@ -413,27 +416,29 @@ function BuildFunding({
               </ConfirmSubmit>
             </form>
           ) : null}
-          <form action={saveBuildReward} style={row}>
-            <input type="hidden" name="orgId" value={orgId} />
-            <input type="hidden" name="buildId" value={b.id} />
-            <input type="hidden" name="currency" value={b.rewardsCurrency ?? currency} />
-            <Field
-              label="Reward per accepted bug"
-              htmlFor={`reward-${b.id}`}
-              hint="Blank clears it."
-            >
-              <Input
-                id={`reward-${b.id}`}
-                name="reward"
-                inputMode="decimal"
-                defaultValue={reward}
-                autoComplete="off"
-              />
-            </Field>
-            <SubmitButton variant="secondary" pendingLabel="Saving…">
-              Save reward
-            </SubmitButton>
-          </form>
+          {b.archived ? null : (
+            <form action={saveBuildReward} style={row}>
+              <input type="hidden" name="orgId" value={orgId} />
+              <input type="hidden" name="buildId" value={b.id} />
+              <input type="hidden" name="currency" value={b.rewardsCurrency ?? currency} />
+              <Field
+                label="Reward per accepted bug"
+                htmlFor={`reward-${b.id}`}
+                hint="Blank clears it."
+              >
+                <Input
+                  id={`reward-${b.id}`}
+                  name="reward"
+                  inputMode="decimal"
+                  defaultValue={reward}
+                  autoComplete="off"
+                />
+              </Field>
+              <SubmitButton variant="secondary" pendingLabel="Saving…">
+                Save reward
+              </SubmitButton>
+            </form>
+          )}
         </div>
       ) : null}
     </li>

@@ -25,7 +25,7 @@ A source switched off is refused with 409 and a sentence saying to turn it on in
 |---|---|---|
 | Bug description analysis | The AI writes a summary, lists missing information and describes the impact, with impact flags (data loss, security, financial loss, blocks the workflow, workaround). | None of these, so no impact flag can raise a bug's severity or priority. |
 | Bug categorisation | The AI classifies the bug, and the run sets its category. | No classification and no category from the run. |
-| Duplicate detection (with review) | Each bug is matched with the project's other bugs, and the AI compares the candidates. | No matching; no matches are stored. |
+| Duplicate detection (with review) | Each bug is matched with the project's other bugs, and the AI compares the candidates. | No matching; no matches are stored, and no duplicate count shows (dashboard tiles, insights, tabs, report). |
 | Severity recommendation | The priority model's severity is suggested and set. | No severity from the run; Approve does not ask for one. |
 | Priority recommendation | The priority model's priority is suggested and set. | No priority from the run; Approve does not ask for one. |
 | Developer assignment | The member who fixed most earlier bugs of the same category is suggested. Nobody is suggested without that history. | No suggestion; Approve does not ask for an assignee. |
@@ -93,21 +93,29 @@ not analysed yet says "Not checked yet. AI triage looks for duplicates when it a
 
 1. **Facts** (`extract.ts`): from each bug's text the engine reads an error signature, web addresses, endpoints, stack frames,
    components and a fingerprint of the steps. A minified bundle's stack frame (no function name, or one of one or two letters) is not
-   kept, and the address of a script or style file is not a page. `NORMALISER_VERSION` (now 3) changes when these rules change.
+   kept, and the address of a script or style file is not a page. Only the app's own frames count: a frame of an installed package
+   (`node_modules`, `site-packages`), of Node itself or of the JDK is in every error that passes through it. A Python traceback is read
+   from its last frame, where it failed. An exception that only reports an HTTP status (axios' "Request failed with status code 500")
+   counts as that bare status. `NORMALISER_VERSION` (now 4) changes when these rules change.
 2. **Rule matches** (`score.ts`), against every other bug of the project that is not a duplicate; the top five are kept:
    * **Exact:** the same error signature naming a cause, with the same endpoint, the same top of the stack, or the same page and steps.
    * **Likely:** a bug already marked as the other's duplicate; the same top of the stack; the same steps on the same page or endpoint;
      the same error signature naming a cause.
-   * **Related:** anything else shared.
+   * **Related:** anything else shared. A shared component alone (the same area, or a path segment such as a locale "en") connects
+     nothing; next to another fact it counts.
    * **Bare HTTP status:** an error signature that is only an HTTP status ("http 500") is shared by unrelated bugs. On its own it makes
      the pair related; with the same endpoint or page as well, likely; never exact.
 3. **AI comparison** (`ai.ts`, `ai-merge.ts`): the non-exact matches and up to 10 of the closest other bugs (by meaning) go to the AI.
    * The AI can raise a pair: never to exact (an AI "exact" becomes likely, at most 89%); a related pair at most 60%.
    * It lowers a pair in one case. A rule-made likely duplicate that rests only on the same page, steps or component becomes related
      (at most 60%) when the AI calls the pair related or independent.
+   * It drops a related pair it calls independent, unless a person marked one bug a duplicate of the other.
    * Every verdict must say why and quote the candidate it is about, and a duplicate verdict must quote the bug too. Anything else
      is dropped.
    * When the comparison cannot be used, the rule matches stand.
+
+**Possible duplicates** on the dashboard (the tile and the insight) counts the open bugs in a proposed exact or likely pair: a pair of two
+closed bugs can no longer be decided, so it counts nothing.
 
 A bare HTTP status is also ignored by **Seen elsewhere** (the same defect in another Bug Triage project of the same organisation that the
 person can see) and by the history check for earlier bugs with a similar root cause.
@@ -120,7 +128,8 @@ The priority model (`priority.ts`) is a port of Crowd4Test's, with fixed weights
   A crash or freeze that blocks the workflow is also Critical. Blocking or crashing alone raises it to High (a filed Critical stays
   Critical). A UI or UX defect not filed High or Critical is Low. Otherwise it is the filed severity, else Medium.
 * **Priority:** points from the severity, blocking (+15), coming back after a fix (+10) and a workaround (-10, not for Critical) give P0
-  at 75, P1 at 50, P2 at 25, else P3. A security risk, data loss or financial loss keeps it at P1 or above.
+  at 75, P1 at 50, P2 at 25, else P3. A security risk, data loss or financial loss keeps it at P1 or above. When a person set the
+  severity (or it was filed), the priority follows that severity: the AI's own view of the severity moves only the suggestion.
 * **AI confidence:**
   * the AI's own severity, priority and category count at 50% confidence or more;
   * its impact flags count at 80% or more;
@@ -175,7 +184,8 @@ The sections, in order:
 2. **Time to fix:** bugs fixed, median days to fix and from fix to verified, and the share reopened after a fix.
 3. **Bugs added in this period, by status.**
 4. **Now, as on the dashboard:** the dashboard's tiles, counted by the same code: total bugs, Critical (fix immediately), High, Medium
-   and Low priority, possible duplicates and awaiting approval. A critical bug counts under Critical, not under its priority.
+   and Low priority, possible duplicates (left out when Duplicate detection is off) and awaiting approval. A critical bug counts under
+   Critical, not under its priority.
 5. **Open bugs by priority** and **Open bugs by severity**, each with "Not set".
 6. **Decisions made in this period.**
 7. **AI recommendations in this period:** accepted, rejected and open, per kind.

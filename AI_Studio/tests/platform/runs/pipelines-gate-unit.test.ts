@@ -273,6 +273,19 @@ describe("waiting for a busy runner (pipelines-10)", () => {
         expect(runnerWaitMs(platform.db, job.id, 9_000)).toBe(1_500);
     });
 
+    it("a later task that waits while none of the job's tasks runs is waiting too (r8-7)", async () => {
+        const s = seedProject(platform, "Later wait");
+        const job = await platform.repo.createJob(s.projectId, s.appId, { ...DEFAULT_JOB_OPTIONS, mode: "validate", testIds: [] });
+        const add = (id: string, status: string, created: number, claimed: number | null, finished: number | null) =>
+            platform.db.run("INSERT INTO agent_tasks (id, project_id, job_id, adapter_id, status, payload_enc, created_ms, claimed_ms, finished_ms) VALUES (?,?,?,?,?,?,?,?,?)", id, s.projectId, job.id, "playwright-api", status, "x", created, claimed, finished);
+        // First chunk: waited 1 s, ran 1 to 3 s. The platform worked 3 to 4 s. Second chunk: sent at 4 s, the runner busy elsewhere until 10 s.
+        add(`${job.id}-1`, "done", 0, 1_000, 3_000);
+        add(`${job.id}-2`, "queued", 4_000, null, null);
+        expect(runnerWaitMs(platform.db, job.id, 7_000)).toBe(1_000 + 3_000);
+        platform.db.run("UPDATE agent_tasks SET status = 'running', claimed_ms = 10000 WHERE id = ?", `${job.id}-2`);
+        expect(runnerWaitMs(platform.db, job.id, 12_000)).toBe(1_000 + 6_000);
+    });
+
     it("the time limit moves on by the time spent waiting for the runner", () => {
         vi.useFakeTimers();
         try {

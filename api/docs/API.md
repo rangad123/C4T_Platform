@@ -33,7 +33,7 @@ List endpoints accept `?page=&limit=&sort=&order=`.
 | POST   | `/reset-password`      | —    | Consumes the token and revokes all sessions                                                                                                            |
 | POST   | `/verify-email`        | —    | Promotes `PENDING_VERIFICATION` → `ACTIVE`                                                                                                             |
 | POST   | `/resend-verification` | —    | Silent no-op on unknown or already-verified addresses                                                                                                  |
-| POST   | `/change-password`     | ✓    | Requires the current password; signs out other sessions                                                                                                |
+| POST   | `/change-password`     | ✓    | Requires the current password; signs out other sessions. A wrong one is 401 `WRONG_PASSWORD`; 10 of those per 15 minutes per user, then 429            |
 
 ## Users — `/v1/users`
 
@@ -253,17 +253,18 @@ POST /v1/uploads/:fileId/complete
 
 ## Error codes
 
-| HTTP | Code                | Meaning                                                           |
-| ---- | ------------------- | ----------------------------------------------------------------- |
-| 400  | `BAD_REQUEST`       | Malformed request                                                 |
-| 400  | `MALFORMED_JSON`    | Body is not valid JSON                                            |
-| 401  | `UNAUTHORIZED`      | Missing, invalid or expired token                                 |
-| 403  | `FORBIDDEN`         | Authenticated but not permitted                                   |
-| 404  | `NOT_FOUND`         | Missing, or hidden by scoping                                     |
-| 409  | `CONFLICT`          | Duplicate, or an invalid state transition                         |
-| 422  | `VALIDATION_ERROR`  | Zod failure. `details` lists each field                           |
-| 429  | `TOO_MANY_REQUESTS` | Rate limited                                                      |
-| 500  | `INTERNAL_ERROR`    | Message suppressed in production; use `requestId` to find the log |
+| HTTP | Code                | Meaning                                                                                                |
+| ---- | ------------------- | ------------------------------------------------------------------------------------------------------ |
+| 400  | `BAD_REQUEST`       | Malformed request                                                                                      |
+| 400  | `MALFORMED_JSON`    | Body is not valid JSON                                                                                 |
+| 401  | `UNAUTHORIZED`      | Missing, invalid or expired token                                                                      |
+| 401  | `WRONG_PASSWORD`    | `/auth/change-password` and `/hrms/auth/change-password`: the current password is wrong; not retryable |
+| 403  | `FORBIDDEN`         | Authenticated but not permitted                                                                        |
+| 404  | `NOT_FOUND`         | Missing, or hidden by scoping                                                                          |
+| 409  | `CONFLICT`          | Duplicate, or an invalid state transition                                                              |
+| 422  | `VALIDATION_ERROR`  | Zod failure. `details` lists each field                                                                |
+| 429  | `TOO_MANY_REQUESTS` | Rate limited                                                                                           |
+| 500  | `INTERNAL_ERROR`    | Message suppressed in production; use `requestId` to find the log                                      |
 
 A resource the caller may not see returns **404, not 403** — a 403 would confirm the record exists.
 

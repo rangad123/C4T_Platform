@@ -1,4 +1,4 @@
-import type { NotificationType } from '@prisma/client'
+import type { NotificationType, Prisma } from '@prisma/client'
 import { UserStatus } from '@prisma/client'
 import { env } from '../../config/env.js'
 import { prisma } from '../prisma.js'
@@ -38,6 +38,8 @@ export interface NotificationEmailInput {
   link?: string | null
   /** Overrides the policy's button label for this notice. */
   action?: string
+  /** The project the notice is about; the per-project throttle reads it (`EmailPolicy.throttle`). */
+  projectId?: string
   /**
    * Captured immediately BEFORE the notification rows were written.
    *
@@ -63,7 +65,19 @@ async function recipientsFor(input: NotificationEmailInput, essential: boolean) 
       // A deactivated or still-unverified account gets no mail: the first has
       // asked to be left alone, and the second has not yet proved the address
       // belongs to them, which is the one thing we must not assume.
-      status: UserStatus.ACTIVE,
+      //
+      // A SUSPENDED account still gets essential mail. It cannot sign in to
+      // read the bell, so without this the notice of its own suspension (and
+      // any payment recorded while suspended) reached nobody. Only a verified
+      // address, for the reason above.
+      ...(essential
+        ? {
+            OR: [
+              { status: UserStatus.ACTIVE },
+              { status: UserStatus.SUSPENDED, emailVerifiedAt: { not: null } },
+            ],
+          }
+        : { status: UserStatus.ACTIVE }),
       // Non-essential mail also honours the per-type choice (no row = on).
       ...(essential
         ? {}
@@ -78,16 +92,26 @@ async function recipientsFor(input: NotificationEmailInput, essential: boolean) 
 }
 
 /**
- * Recipients who already had an unread notification of this type and link
- * before the current one landed — see `EmailPolicy.throttle`.
+ * Recipients who already had an unread notification of this type and link (or
+ * project) before the current one landed — see `EmailPolicy.throttle`.
  */
-async function alreadyNudged(input: NotificationEmailInput): Promise<Set<string>> {
-  if (!input.link) return new Set()
+async function alreadyNudged(
+  input: NotificationEmailInput,
+  by: 'link' | 'project',
+): Promise<Set<string>> {
+  // The notice is stored with its project in `metadata.projectId` (see `createNotification`).
+  const same: Prisma.NotificationWhereInput | null =
+    by === 'project' && input.projectId
+      ? { metadata: { path: ['projectId'], equals: input.projectId } }
+      : input.link
+        ? { link: input.link }
+        : null
+  if (!same) return new Set()
   const rows = await prisma.notification.findMany({
     where: {
       userId: { in: input.userIds },
       type: input.type,
-      link: input.link,
+      ...same,
       readAt: null,
       createdAt: { lt: input.cutoff },
     },
@@ -104,7 +128,7 @@ async function run(input: NotificationEmailInput): Promise<void> {
 
   const [users, muted] = await Promise.all([
     recipientsFor(input, policy.essential === true),
-    policy.throttle ? alreadyNudged(input) : Promise.resolve(new Set<string>()),
+    policy.throttle ? alreadyNudged(input, policy.throttle) : Promise.resolve(new Set<string>()),
   ])
 
   const targets = users.filter((user) => !muted.has(user.id))

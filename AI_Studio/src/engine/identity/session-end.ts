@@ -52,8 +52,9 @@ async function accessSessionEndAssert(page, base, cfg) {
         }
     };
     const opened = [];
+    // Each fresh browser keeps to the run's own proxy (a runner's address guard), as the test's page does (spec/run-address.ts guardedContext).
     const fresh = async () => {
-        const c = await browser.newContext({ ignoreHTTPSErrors: IGNORE_HTTPS_ERRORS, viewport: { width: 1280, height: 800 } });
+        const c = await guardedContext(browser, { ignoreHTTPSErrors: IGNORE_HTTPS_ERRORS, viewport: { width: 1280, height: 800 } });
         opened.push(c);
         return c;
     };

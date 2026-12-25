@@ -5,7 +5,8 @@ import { EmptyState } from '@/components/ds/admin/EmptyState'
 import { Table, type TableColumn } from '@/components/ds/admin/Table'
 import { StatusBadge } from '@/components/admin/StatusBadge'
 import { Button } from '@/components/ds/core/Button'
-import { decideLeaveRequest } from './actions'
+import { ConfirmSubmit } from '@/components/admin/ConfirmSubmit'
+import { cancelEmployeeLeave, decideLeaveRequest } from './actions'
 
 interface BalanceRow {
   leaveType: { id: string; name: string }
@@ -30,10 +31,12 @@ export async function LeavesTab({
   employeeId,
   detailPath,
   financialYear,
+  canDecide,
 }: {
   employeeId: string
   detailPath: string
   financialYear: string
+  canDecide: boolean
 }) {
   const [balances, requests] = await Promise.all([
     serverFetchOrNull<BalanceRow[]>(`hrms/employees/${employeeId}/leaves/balances`, {
@@ -67,7 +70,7 @@ export async function LeavesTab({
       align: 'right',
       interactive: true,
       render: (row) =>
-        row.status === 'PENDING' ? (
+        row.status === 'PENDING' && canDecide ? (
           <span style={{ display: 'inline-flex', gap: 'var(--space-3)' }}>
             <form action={decideLeaveRequest.bind(null, employeeId)}>
               <input type="hidden" name="financialYear" value={financialYear} />
@@ -86,6 +89,14 @@ export async function LeavesTab({
               </Button>
             </form>
           </span>
+        ) : row.status === 'APPROVED' && canDecide ? (
+          <form action={cancelEmployeeLeave.bind(null, employeeId)}>
+            <input type="hidden" name="financialYear" value={financialYear} />
+            <input type="hidden" name="requestId" value={row.id} />
+            <ConfirmSubmit question="Cancel this approved leave?" size="sm" iconLeft="x">
+              Cancel
+            </ConfirmSubmit>
+          </form>
         ) : null,
     },
   ]

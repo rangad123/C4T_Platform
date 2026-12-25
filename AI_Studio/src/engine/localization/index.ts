@@ -14,9 +14,11 @@ import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
 import { ConfigError, runScan, toJson, type ScanReport } from "@l10n/report";
-import { throwIfAborted, type EngineContext } from "../context.js";
+import { throwIfAborted, type EngineContext, type EngineEvent } from "../context.js";
 import { PNG_PICTURE_MAX_BYTES } from "../frames/shoot.js";
 import { privateTargetsBlocked } from "../discovery/guard-proxy.js";
+import { barePath, selectKeyPages } from "../a11y/specs.js";
+import type { AppModel } from "../understanding/app-model.js";
 import { isPrivateHost } from "../../platform/http/net-guard.js";
 import { maskText } from "../../platform/secrets/redact-text.js";
 import type { StorageState } from "../auth/storage-state.js";
@@ -69,15 +71,38 @@ export async function allowPrivateFor(url: string): Promise<string[]> {
     return [...new Set(named.map((a) => (net.isIPv6(a) ? `[${a}]:${port}` : `${a}:${port}`)))];
 }
 
-/** The engine adds the language to the address itself (/de/pricing): a crawled page that already has one (/en/pricing) is given without it. */
+/**
+ * The engine adds the language to the address itself (/de/pricing, /pricing?lang=de): a crawled page that already has one (/en/pricing,
+ * /pricing?lang=en) is given without it.
+ */
 function pagesFor(paths: readonly string[], s: LocalizationSettings): string[] {
-    if (s.localeStrategy !== "path") return paths.length ? [...paths] : ["/"];
     const locales = new Set(s.locales.map((l) => l.toLowerCase()));
     const bare = paths.map((p) => {
+        if (s.localeStrategy === "query") {
+            const u = new URL(`http://x${p}`);
+            u.searchParams.delete("lang");
+            return `${u.pathname}${u.search}${u.hash}`;
+        }
+        if (s.localeStrategy !== "path") return p;
         const m = /^\/([^/?#]+)(.*)$/.exec(p);
         return m && locales.has(m[1]!.toLowerCase()) ? (m[2]!.startsWith("/") ? m[2]! : `/${m[2]!}`) : p;
     });
     return bare.length ? [...new Set(bare)] : ["/"];
+}
+
+/**
+ * The pages the scan opens: the crawl's key pages as the crawl found them, their query and hash route kept (/item?id=4 and /#/basket are
+ * pages of their own, /item and / are not). With a sign-in the scan opens every page signed in, so the account and dashboard pages a
+ * visitor cannot open are picked too; without one, the pages found behind the sign-in are left out. A page reached only through a journey
+ * is left to the other agents (the scan cannot replay it).
+ */
+export function localizationPaths(model: AppModel, o: { maxPages: number; perTypeScale: number; signedIn: boolean; gated?: ReadonlySet<string>; viaJourney?: ReadonlySet<string> }): string[] {
+    // selectKeyPages leaves account and dashboard pages out of a signed-in crawl, as a visitor's browser cannot open them.
+    const from = o.signedIn ? { ...model, authentication: { ...model.authentication, loggedIn: false } } : model;
+    const paths = selectKeyPages(from, o.maxPages, o.perTypeScale).map(({ page }) => page.path || "/");
+    // The visitor survey names a page as it found it (/orders/): compared without the trailing slash, as the journeys are.
+    const gated = new Set([...(o.gated ?? [])].map(barePath));
+    return [...new Set(paths)].filter((p) => !o.viaJourney?.has(barePath(p)) && (o.signedIn || !gated.has(barePath(p))));
 }
 
 /**
@@ -131,13 +156,19 @@ export async function localizationConfig(url: string, paths: readonly string[], 
     };
 }
 
-/** The report with every free text the page gave masked (e-mail addresses, tokens, the run's secrets); ids, fingerprints and numbers stay as they are. */
+/**
+ * The report with every free text the page gave masked (e-mail addresses, tokens, the run's secrets): the findings, their re-checks, the
+ * checked scopes and the scan's own record (its configuration and coverage name pages and elements too). Ids, fingerprints and numbers
+ * stay as they are.
+ */
 export function maskedReport(report: ScanReport, secrets: readonly string[]): ScanReport {
     const m = (s: string) => maskText(s, secrets);
     const walk = (v: unknown): unknown => (typeof v === "string" ? m(v) : Array.isArray(v) ? v.map(walk) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)])) : v);
+    const evidence = (e: ScanReport["findings"][number]["evidence"][number]) => ({ ...e, summary: m(e.summary), ...(e.data !== undefined ? { data: walk(e.data) } : {}) });
     return {
         ...report,
-        scan: { ...report.scan, errors: report.scan.errors.map(m) },
+        scan: { ...report.scan, target: m(report.scan.target), config: walk(report.scan.config) as Record<string, unknown>, coverage: walk(report.scan.coverage) as Record<string, unknown>, errors: report.scan.errors.map(m) },
+        checkedScopes: report.checkedScopes.map(m),
         findings: report.findings.map((f) => ({
             ...f,
             ...(f.page !== undefined ? { page: m(f.page) } : {}),
@@ -147,7 +178,8 @@ export function maskedReport(report: ScanReport, secrets: readonly string[]): Sc
             actual: m(f.actual),
             reproduction: f.reproduction.map(m),
             sourceRefs: f.sourceRefs.map(m),
-            evidence: f.evidence.map((e) => ({ ...e, summary: m(e.summary), ...(e.data !== undefined ? { data: walk(e.data) } : {}) })),
+            evidence: f.evidence.map(evidence),
+            verifications: f.verifications.map((v) => ({ ...v, evidence: v.evidence.map(evidence) })),
         })),
     };
 }
@@ -178,6 +210,22 @@ async function keepPictures(deps: LocalizationDeps, report: ScanReport, outDir: 
         if (await deps.sink.saveImageArtifact("screenshot", path.basename(file), bytes).catch(() => undefined)) kept++;
     }
     return kept;
+}
+
+/** The engine's own records about its coverage (a check that threw, content it could not enter): the outcome's notes, not findings. */
+const ABOUT_THE_SCAN = new Set(["check-error", "not-checked"]);
+
+/** The run log's last line: the findings to review as the Outcome tab counts them, and every problem the scan reported (not only pages that did not open). */
+export function doneEvent(report: ScanReport, pictures: number): EngineEvent {
+    const findings = report.findings.filter((f) => !ABOUT_THE_SCAN.has(f.subcategory)).length;
+    const errors = report.scan.errors.length;
+    return {
+        stage: "validation",
+        kind: "localization_done",
+        level: findings || errors ? "warn" : "info",
+        message: `Localization checks: ${findings} finding(s) to review${errors ? `, ${errors} problem(s) the scan reported` : ""}${pictures ? `, ${pictures} picture(s) kept` : ""}.`,
+        data: { findings, errors, pictures, firstError: errors ? firstLine(report.scan.errors[0]) : undefined },
+    };
 }
 
 /**
@@ -220,14 +268,7 @@ export async function runLocalizationChecks(ctx: EngineContext, deps: Localizati
         const report = maskedReport(result.report, deps.secrets ?? []);
         const pictures = await keepPictures(deps, report, outDir);
         await deps.sink.saveTextArtifact(L10N_REPORT_KIND, L10N_REPORT_FILE, reportJson(report));
-        const errors = report.scan.errors.length;
-        ctx.emit({
-            stage: "validation",
-            kind: "localization_done",
-            level: report.findings.length || errors ? "warn" : "info",
-            message: `Localization checks: ${report.findings.length} finding(s) to review${errors ? `, ${errors} problem(s) opening pages` : ""}${pictures ? `, ${pictures} picture(s) kept` : ""}.`,
-            data: { findings: report.findings.length, errors, pictures, firstError: errors ? firstLine(report.scan.errors[0]) : undefined },
-        });
+        ctx.emit(doneEvent(report, pictures));
         return report;
     } finally {
         await fs.rm(outDir, { recursive: true, force: true }).catch(() => undefined);

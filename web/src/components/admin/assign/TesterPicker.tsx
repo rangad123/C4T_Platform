@@ -14,6 +14,7 @@ import { MultiSelect } from './MultiSelect'
 import type { Candidate, CandidateMeta, FilterOptions, Filters, SortState } from './types'
 import {
   ASSIGNABLE_AGAIN,
+  isAssignBlocked,
   DEVICE_TYPES,
   RECIPIENT_STATUSES,
   SORT_CHOICES,
@@ -106,6 +107,12 @@ export interface TesterPickerProps {
    * the count above the list stops describing the list.
    */
   platformTargets?: readonly string[]
+  /**
+   * The assignment picker: hold back testers the invite would refuse (no NDA
+   * yet) as well as those already live on the build. The composer leaves it
+   * off; anyone can be written to.
+   */
+  forAssignment?: boolean
 }
 
 export function TesterPicker({
@@ -123,6 +130,7 @@ export function TesterPicker({
   idPrefix = 'picker',
   showStatusFilter = false,
   platformTargets,
+  forAssignment = false,
 }: TesterPickerProps) {
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS)
   const [sort, setSort] = useState<SortState>({ field: 'ratingAverage', direction: 'desc' })
@@ -240,8 +248,13 @@ export function TesterPicker({
 
   /** Only the rows that can actually be chosen — already-assigned are skipped. */
   const selectableRows = useMemo(
-    () => rows.filter((row) => !row.assignment || ASSIGNABLE_AGAIN.has(row.assignment.status)),
-    [rows],
+    () =>
+      rows.filter((row) =>
+        forAssignment
+          ? !isAssignBlocked(row)
+          : !row.assignment || ASSIGNABLE_AGAIN.has(row.assignment.status),
+      ),
+    [rows, forAssignment],
   )
   const allVisibleSelected =
     selectableRows.length > 0 && selectableRows.every((row) => selected.has(row.user.id))
@@ -502,6 +515,7 @@ export function TesterPicker({
                 onToggle={() => toggle(row)}
                 onOpen={() => setDetailOf(row)}
                 platformTargets={platformTargets}
+                forAssignment={forAssignment}
               />
             ))}
           </ul>
@@ -643,7 +657,9 @@ export function TesterPicker({
                     }}
                   >
                     {personLabel(candidate)}
-                    <span style={{ opacity: 0.7 }}> · {candidate.user.email}</span>
+                    {candidate.user.email ? (
+                      <span style={{ opacity: 0.7 }}> · {candidate.user.email}</span>
+                    ) : null}
                   </span>
                   {/*
                     Removing from here rather than only from the list: the row
@@ -679,6 +695,7 @@ export function TesterPicker({
         onClose={() => setDetailOf(null)}
         onToggle={detailOf ? () => toggle(detailOf) : undefined}
         selected={detailOf ? selected.has(detailOf.user.id) : false}
+        ndaMissing={forAssignment && Boolean(detailOf) && !detailOf?.ndaAcceptedAt}
       />
     </div>
   )
@@ -691,15 +708,18 @@ function CandidateRow({
   onToggle,
   onOpen,
   platformTargets,
+  forAssignment,
 }: {
   candidate: Candidate
   checked: boolean
   onToggle: () => void
   onOpen: () => void
   platformTargets?: readonly string[]
+  forAssignment: boolean
 }) {
   const standing = describeAssignment(candidate.assignment)
-  const blocked = Boolean(standing && !standing.assignableAgain)
+  const noNda = forAssignment && !candidate.ndaAcceptedAt
+  const blocked = Boolean(standing && !standing.assignableAgain) || noNda
   const skills = candidate.skills.slice(0, 3)
 
   /*
@@ -745,6 +765,11 @@ function CandidateRow({
           {standing ? (
             <Badge tone={standing.tone} uppercase={false}>
               {standing.label}
+            </Badge>
+          ) : null}
+          {noNda ? (
+            <Badge tone="warning" uppercase={false}>
+              NDA not accepted
             </Badge>
           ) : null}
           {fitLabel ? (

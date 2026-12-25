@@ -23,6 +23,8 @@ export interface ProjectBuild {
   name: string
   isDefault: boolean
   createdAt: string
+  /** This build's own "testers can see others' bugs"; null follows the project's setting. */
+  testersCanSeeOtherBugs?: boolean | null
 }
 
 /**

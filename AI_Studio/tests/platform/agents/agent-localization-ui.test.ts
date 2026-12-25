@@ -147,6 +147,8 @@ describe("the Localization Testing Agent's page", () => {
         await picker.getByLabel("Source language").selectOption("fr");
         await picker.getByRole("checkbox", { name: /French/ }).uncheck();
         await pwExpect(picker.getByLabel("Source language")).toHaveValue("en");
+        // The source moved with a word, not silently (round 9, l10nfix-6).
+        await pwExpect(picker.getByTestId("source-moved")).toHaveText("French (fr) is no longer chosen, so the source language is now English (en). Choose another below if that is not the one the others are compared with.");
         await picker.getByRole("checkbox", { name: /French/ }).check();
         await picker.getByLabel("Source language").selectOption("fr");
         // Another language by hand: a tag, or a sentence saying what a tag looks like.
@@ -161,6 +163,8 @@ describe("the Localization Testing Agent's page", () => {
         await at375();
         await d.getByRole("button", { name: "Save" }).click();
         await pwExpect(d.locator(".callout")).toContainText("Saved.");
+        // What it uses shows the saved languages straight away, not "None saved yet" (round 9, l10nfix-3).
+        await pwExpect(page.getByTestId("agent-setup").getByTestId("setup-locales")).toHaveText("en, es, fr, sv-FI (source: fr; the site picks its language by a cookie)");
         const saved = await (await fetch(`${BASE}/api/projects/${s.pid}/workspace/localization/settings`)).json();
         expect(saved.settings.localizationSettings).toEqual({ locales: ["en", "es", "fr", "sv-FI"], baselineLocale: "fr", localeStrategy: "cookie" });
 

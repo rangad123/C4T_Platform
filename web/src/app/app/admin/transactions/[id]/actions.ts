@@ -43,6 +43,11 @@ function toMinorUnitsOrNull(input: string): string | null {
   return minor
 }
 
+/** `0`, `0.0` or `0.00`: an explicit zero, as opposed to a blank field. */
+function isZero(input: string): boolean {
+  return /^0+(\.0{1,2})?$/.test(input.replace(/[\s,]/g, ''))
+}
+
 /**
  * Module-private: a `'use server'` file may only export async functions, so a
  * shared helper has to stay unexported or every action in the file silently
@@ -109,9 +114,18 @@ export async function savePayoutDetails(formData: FormData): Promise<void> {
   if (!id) return
 
   const paymentMethod = formTrimmed(formData, 'paymentMethod')
-  const paidAmountMinor = toMinorUnitsOrNull(formTrimmed(formData, 'paidAmount'))
-  const tdsAmountMinor = toMinorUnitsOrNull(formTrimmed(formData, 'tdsAmount'))
+  const paidAmount = formTrimmed(formData, 'paidAmount')
+  const tdsAmount = formTrimmed(formData, 'tdsAmount')
+  const paidAmountMinor = toMinorUnitsOrNull(paidAmount)
+  // "0" sets the TDS back to zero, so a TDS recorded by mistake can be taken
+  // off again. It used to read as "no change" and report the save as done.
+  const tdsAmountMinor = isZero(tdsAmount) ? '0' : toMinorUnitsOrNull(tdsAmount)
   const buildOrContestRef = formTrimmed(formData, 'buildOrContestRef')
+
+  // A typed amount that is not one was dropped and reported as saved.
+  if ((paidAmount && !paidAmountMinor && !isZero(paidAmount)) || (tdsAmount && !tdsAmountMinor)) {
+    redirect(`${BASE}/${id}?notice=tx-invalid`)
+  }
 
   let notice = 'tx-payout-saved'
   try {
@@ -121,7 +135,11 @@ export async function savePayoutDetails(formData: FormData): Promise<void> {
         ...((PAYMENT_METHODS as readonly string[]).includes(paymentMethod)
           ? { paymentMethod }
           : {}),
-        ...(paidAmountMinor ? { paidAmountMinor } : {}),
+        ...(paidAmountMinor
+          ? { paidAmountMinor }
+          : isZero(paidAmount)
+            ? { paidAmountMinor: '0' }
+            : {}),
         ...(tdsAmountMinor ? { tdsAmountMinor } : {}),
         buildOrContestRef: buildOrContestRef.slice(0, 160),
       },
@@ -135,9 +153,10 @@ export async function savePayoutDetails(formData: FormData): Promise<void> {
 }
 
 /**
- * Remove a payout recorded in error — a second copy of one bank transfer. The
- * API refuses a payout that settled the tester's request, and anything that is
- * not a payout, and keeps the removed row and the reason in the audit log.
+ * Remove a payout or a credit recorded in error. The API refuses a payout that
+ * settled the tester's request, a credit already paid out or drawn from a
+ * build's locked funds, and anything else, and keeps the removed row and the
+ * reason in the audit log.
  *
  * The row is gone afterwards, so this returns to the tester's Payment tab when
  * there is one to return to, and to the ledger otherwise.
@@ -148,6 +167,7 @@ export async function removePayoutAction(formData: FormData): Promise<void> {
   const id = formTrimmed(formData, 'id')
   const reason = formTrimmed(formData, 'reason').slice(0, 500)
   const testerProfileId = formTrimmed(formData, 'testerProfileId')
+  const credit = formTrimmed(formData, 'type') === 'TESTER_EARNING'
   if (!id) return
   if (reason.length < 5) redirect(`${BASE}/${id}?notice=tx-remove-reason`)
 
@@ -159,16 +179,22 @@ export async function removePayoutAction(formData: FormData): Promise<void> {
     const notice =
       code === 400 && message.includes('settled')
         ? 'tx-remove-settled'
-        : code === 400 || code === 422
-          ? 'tx-remove-reason'
-          : saveFailure(error)
+        : code === 400 && message.includes('already been paid out')
+          ? 'tx-remove-paid'
+          : code === 400 && message.includes('funds locked')
+            ? 'tx-remove-drawn'
+            : code === 400 || code === 422
+              ? 'tx-remove-reason'
+              : saveFailure(error)
     redirect(`${BASE}/${id}?notice=${notice}`)
   }
 
   revalidate(id)
   if (/^[a-z0-9]+$/i.test(testerProfileId)) {
     revalidatePath(`/app/admin/testers/${testerProfileId}`)
-    redirect(`/app/admin/testers/${testerProfileId}?section=payment&notice=payout-removed`)
+    redirect(
+      `/app/admin/testers/${testerProfileId}?section=payment&notice=${credit ? 'credit-removed' : 'payout-removed'}`,
+    )
   }
   redirect(BASE)
 }

@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowLeft, ArrowUp, CalendarClock, Copy, GripVertical, ListOrdered, Pencil, Play, Plus, Settings2, Trash2, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type ProjectDetail, type TestSummary } from "../../api";
 import { BadgeKey } from "../../components/Tooltip";
 import { Badge, Button, Callout, EmptyState, ErrorState, JobBadge, jobKey, ListSkeleton, StatusBadge, statusKey } from "../../components/ui";
@@ -231,18 +231,29 @@ function TestsCard({ projectId, d, canWrite, onChanged }: { projectId: string; d
     const [error, setError] = useState("");
     const [said, setSaid] = useState("");
     const [dragFrom, setDragFrom] = useState<number | null>(null);
-    useEffect(() => setOrder(d.tests), [d.tests]);
+    // Moves are saved one after another, in the order they were made: two quick moves sent at once could reach the server in the
+    // other order and leave a different order there than on screen. While one is out, a poll's older order is not shown.
+    const queue = useRef<Promise<unknown>>(Promise.resolve());
+    const pending = useRef(0);
+    useEffect(() => {
+        if (pending.current === 0) setOrder(d.tests);
+    }, [d.tests]);
 
     async function saveOrder(next: SuiteTest[], movedTest: SuiteTest) {
-        const before = order;
         setOrder(next);
         setError("");
+        pending.current++;
+        const put = queue.current.then(() => api(`${base}/order`, { method: "PUT", body: { testIds: next.map((t) => t.id) } }));
+        queue.current = put.catch(() => undefined);
         try {
-            await api(`${base}/order`, { method: "PUT", body: { testIds: next.map((t) => t.id) } });
+            await put;
             setSaid(`Moved “${movedTest.title}” to position ${next.indexOf(movedTest) + 1} of ${next.length}.`);
         } catch (e) {
-            setOrder(before);
             setError(describeApiError(e));
+            // The order before this move may be stale by now (a later move went on from it): show the server's.
+            void onChanged();
+        } finally {
+            pending.current--;
         }
     }
     const move = (from: number, to: number) => {
@@ -478,9 +489,16 @@ function SettingsCard({ projectId, d, canWrite, onChanged }: { projectId: string
                                     {e.production ? " (production)" : ""}
                                 </option>
                             ))}
-                            {draft.environment && !env && !envs.loading && <option value={draft.environment}>{draft.environment} (no longer exists)</option>}
+                            {draft.environment && !env && !envs.loading && <option value={draft.environment}>{draft.environment}{envs.data ? " (no longer exists)" : ""}</option>}
                         </select>
-                        <p className="hint">Environments are set up in Settings, Environments.</p>
+                        {envs.error && !envs.data ? (
+                            <p className="hint" role="alert">
+                                The environments could not be read, so only the one saved on the suite is listed. {describeApiError(envs.error)}{" "}
+                                <Button size="sm" variant="ghost" onClick={() => void envs.reload()}>Try again</Button>
+                            </p>
+                        ) : (
+                            <p className="hint">Environments are set up in Settings, Environments.</p>
+                        )}
                     </div>
                     {env?.production && (
                         <label className="check">

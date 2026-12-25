@@ -69,8 +69,16 @@ export async function attachDocument(
 
   // The file must exist, be finished uploading, and be of this scope — a
   // completed upload of some other scope must not be re-pointed at a person.
+  // It must also be the caller's own upload and not already on a record:
+  // attaching a file id is what grants the right to download it.
   const file = await prisma.hrFile.findFirst({
-    where: { id: input.fileId, scope: HrFileScope.EMPLOYEE_DOCUMENT, isComplete: true },
+    where: {
+      id: input.fileId,
+      scope: HrFileScope.EMPLOYEE_DOCUMENT,
+      isComplete: true,
+      uploadedById,
+      employeeDocument: null,
+    },
     select: { id: true },
   })
   if (!file) throw new BadRequestError('That upload could not be found or did not finish')
@@ -86,12 +94,19 @@ export async function attachDocument(
  * from the document, so the document has to go first; the stored object itself
  * is left in S3 rather than deleted, which is deliberate — an accidental
  * removal here should not destroy the only copy of somebody's offer letter.
+ *
+ * The file row used to stay behind, complete and unattached, so its id could
+ * be attached again — by the employee HR had just removed it from, or by
+ * anyone else who had the id — and downloaded through that new record.
  */
 export async function deleteDocument(employeeId: string, id: string): Promise<void> {
   const existing = await prisma.hrEmployeeDocument.findFirst({
     where: { id, employeeId },
-    select: { id: true },
+    select: { id: true, fileId: true },
   })
   if (!existing) throw new NotFoundError('Document')
-  await prisma.hrEmployeeDocument.delete({ where: { id } })
+  await prisma.$transaction([
+    prisma.hrEmployeeDocument.delete({ where: { id } }),
+    prisma.hrFile.delete({ where: { id: existing.fileId } }),
+  ])
 }

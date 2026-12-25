@@ -537,8 +537,8 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
         const step = stepOf(a, el, snap);
         const before = snap;
         const from = cur;
+        // Never cut: the crash checks find "the steps since the last start" by their place in it (quality/explore.ts). Bounded by the action limit.
         path.push(describeDone(a, el, cur.screen.title));
-        if (path.length > 400) path.splice(0, path.length - 400);
         const res = await act(a);
         if (byModel) noteRouteActions([{ key: `${printOf(before)}|${a.kind}|${"index" in a ? a.index : ""}`, ok: res.ok }]);
         const verdict = await o.quality?.afterAction?.({ before, screen: { id: from.screen.id, title: from.screen.title }, path, prelude: pending, ...(rec ? { action: rec } : {}) });

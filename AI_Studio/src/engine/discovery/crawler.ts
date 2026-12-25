@@ -19,7 +19,7 @@ import { activityLine } from "../frames/activity.js";
 import type { ComponentModel, FormFieldModel, FormModel, PageModel, PageType, NavigationEdge } from "../understanding/app-model.js";
 import { ariaSnapshot, BrowserSession, settle } from "./browser.js";
 import { hasPasswordField, offersSignOut } from "./auth.js";
-import { pageKey, routeHash, type NetworkInterceptor } from "./network.js";
+import { pageKey, ROUTE_PARAM, routeHash, routeValue, type NetworkInterceptor } from "./network.js";
 import { captureSnapshot, FORMLESS_ATTR, FORMLESS_ID, mergeStructures, readStructures, tagFormless, type FormSnapshot, type PageStructures } from "./snapshot.js";
 import { FRAME_READ_LIMITS, readFrameElements } from "../web/frame-elements.js";
 import { captchaMessage, detectCaptcha, type CaptchaKind } from "../auth/captcha.js";
@@ -111,6 +111,8 @@ async function backTo(page: Page, pageUrl: string): Promise<void> {
     await settle(page, 2_000);
 }
 
+const TRACKING_PARAM = /^(utm_\w+|gclid|gbraid|wbraid|fbclid|msclkid|dclid|yclid|mc_cid|mc_eid|_ga|_gl|_hsenc|_hsmi)$/i;
+
 export function normalizeUrl(raw: string, base: string): string | null {
     try {
         const u = new URL(raw, base);
@@ -118,6 +120,11 @@ export function normalizeUrl(raw: string, base: string): string | null {
         // Hash routes are separate views in hash-routed SPAs; in-page anchors are the same page.
         u.hash = routeHash(u.hash);
         if (u.pathname.length > 1 && u.pathname.endsWith("/")) u.pathname = u.pathname.slice(0, -1);
+        // Campaign and click tags name where a visitor came from, not a page: /pricing?utm_source=nav is /pricing (else each copy is read again).
+        // The query text is kept as written (searchParams would rewrite ?route=account/order as account%2Forder).
+        const pairs = u.search.slice(1).split("&").filter(Boolean);
+        const kept = pairs.filter((pair) => !TRACKING_PARAM.test(pair.split("=")[0]!));
+        if (kept.length < pairs.length) u.search = kept.length ? `?${kept.join("&")}` : "";
         return u.toString();
     } catch {
         return null;
@@ -125,12 +132,6 @@ export function normalizeUrl(raw: string, base: string): string | null {
 }
 
 const idSegment = (s: string) => (/^\d+$/.test(s) || /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(s) || /^[0-9a-f]{24}$/i.test(s) ? "{id}" : s);
-
-/** Query parameters that pick the page itself on apps routed by query (index.php?route=account/order, Default.aspx?view=invoices). */
-const ROUTE_PARAM = /^(route|page|view|action|controller|module|section|tab|do|cmd|task|option|r)$/i;
-
-/** A value that names a page (account/order, invoices, orders/42), not a cache-buster or token (?r=a8f3c1). */
-const routeValue = (v: string) => !/^\d+$/.test(v) && v.split("/").every((seg) => /^[a-z_.-]*$/i.test(seg) || idSegment(seg) === "{id}");
 
 /**
  * Pattern key: numeric/uuid path (and hash-route) segments → {id}; query reduced to param names, except a routing parameter keeps its
@@ -169,20 +170,43 @@ export function slugPattern(url: string): string | undefined {
     return last?.includes("-") && segments.length ? `/${segments.map(idSegment).join("/")}/{slug}` : undefined;
 }
 
-/** Path shown for a page: path + query, plus the hash route when there is one. */
-function pagePath(url: string): string {
-    const u = new URL(url);
-    return u.pathname + u.search + routeHash(u.hash);
-}
-
 /**
  * Whether a response is really an error page. The HTTP status alone is not enough: single-page apps on
  * static hosts are often served through the host's 404 fallback (saucedemo.com serves its working
  * product page with status 404), so a 4xx/5xx counts only if the content also looks like an error.
  */
-export function looksLikeErrorPage(status: number, text: string, controlCount: number): boolean {
+export function looksLikeErrorPage(status: number, text: string, controlCount: number, saysNotFound = false): boolean {
     if (status < 400) return false;
-    return controlCount < 4 || /\b404\b|not found|forbidden|unauthori[sz]ed|internal server error|bad request|service unavailable/i.test(text.slice(0, 800));
+    // A 404 page inside the site's full layout: its menus give it controls, and their text comes before the message.
+    return saysNotFound || controlCount < 4 || /\b404\b|not found|forbidden|unauthori[sz]ed|internal server error|bad request|service unavailable/i.test(text.slice(0, 800));
+}
+
+/** The page's title or first main heading says it is missing ("404", "Page not found"): the words the health check reads (health/checks.ts healthSoftNotFound). */
+async function saysNotFound(page: Page): Promise<boolean> {
+    const h1 = await page.evaluate(() => document.querySelector("h1")?.textContent ?? "").catch(() => "");
+    return /\b404\b|not found/i.test(`${await page.title().catch(() => "")} ${h1}`);
+}
+
+/**
+ * Does the site show its "not found" page, answered below 400, at an address it cannot have? Opened in a tab of its own, closed after: an
+ * address like `like` (a made-up hash route for a hash-routed page, else a made-up path). Only then is a page that says "not found" one.
+ */
+async function missingSaysNotFound(session: BrowserSession, like: string): Promise<boolean> {
+    const u = new URL(like);
+    const name = `aitp-missing-${Math.random().toString(36).slice(2, 10)}`;
+    const missing = routeHash(u.hash) ? `${u.origin}${u.pathname}#/${name}` : `${u.origin}/${name}`;
+    const tab = await session.context.newPage().catch(() => undefined);
+    if (!tab) return false;
+    try {
+        const res = await tab.goto(missing, { waitUntil: "domcontentloaded", timeout: 15_000 });
+        if (!res || res.status() >= 400) return false;
+        await settle(tab, 3_000);
+        return await saysNotFound(tab);
+    } catch {
+        return false;
+    } finally {
+        await tab.close().catch(() => undefined);
+    }
 }
 
 function classifyPage(url: string, title: string, aria: string, forms: FormModel[], isError: boolean): PageType {
@@ -205,6 +229,15 @@ function classifyPage(url: string, title: string, aria: string, forms: FormModel
     return "content";
 }
 
+/** The path of a form's address ("" when it has none). */
+const addressPath = (action: string | undefined) => {
+    try {
+        return new URL(action ?? "", "http://x.invalid").pathname;
+    } catch {
+        return "";
+    }
+};
+
 export function classifyForm(f: FormSnapshot): FormModel["purpose"] {
     const types = f.fields.map((x) => x.type);
     const text = f.fields.map((x) => `${x.name ?? ""} ${x.label ?? ""} ${x.placeholder ?? ""}`).join(" ").toLowerCase();
@@ -217,15 +250,16 @@ export function classifyForm(f: FormSnapshot): FormModel["purpose"] {
     if (hasPw) {
         const named = types.some((t) => ["text", "email", "tel", ""].includes(t));
         const pwText = f.fields.filter((x) => x.type === "password").map((x) => `${x.name ?? ""} ${x.label ?? ""} ${x.placeholder ?? ""}`).join(" ").toLowerCase();
-        let signInAddress = false;
-        try {
-            signInAddress = SIGN_IN_PATH.test(new URL(f.action ?? "", "http://x.invalid").pathname);
-        } catch {
-            /* no address */
-        }
+        const signInAddress = SIGN_IN_PATH.test(addressPath(f.action));
         if (/\b(current|old|existing)\b/.test(pwText) || (!named && !signInAddress)) return "other";
     }
-    if (hasPw && (pwCount > 1 || /confirm|repeat|signup|register|first.?name|last.?name/.test(text))) return "signup";
+    // A sign-up that asks for the password once: on a sign-up address, or asking for an email and who you are (a sign-in asks for one of them).
+    // "Name" alone is not who you are: a multi-tenant sign-in asks for a "Company name" or "Account name" beside the email.
+    const signUpAddress = hasPw && /(^|\/)(register|registration|sign[-_]?up|create[-_]?account|join)(\/|$)/i.test(addressPath(f.action));
+    const fieldText = (x: FormSnapshot["fields"][number]) => `${x.name ?? ""} ${x.label ?? ""} ${x.placeholder ?? ""}`.toLowerCase();
+    const email = f.fields.find((x) => x.type === "email" || /e-?mail/.test(fieldText(x)));
+    const who = f.fields.some((x) => x !== email && ["text", "tel", ""].includes(x.type) && /\b(user.?name|login|phone|mobile)\b|(?<!(company|organi[sz]ation|org|account|workspace|team|tenant|business|shop|store)[ _-]?)\bname\b/.test(fieldText(x)));
+    if (hasPw && (pwCount > 1 || /confirm|repeat|signup|register|first.?name|last.?name/.test(text) || signUpAddress || (email && who))) return "signup";
     if (hasPw) return "login";
     if (types.includes("search") || /search|query|\bq\b/.test(text)) return "search";
     // A postal address, not an email, web or IP address: "Email address" alone is a contact form or a newsletter box.
@@ -272,6 +306,7 @@ async function extractPage(page: Page, url: string, depth: number, status: numbe
         .catch(() => [] as string[]);
 
     const forms = snap.forms.map((f) => toForm(f, understand));
+    const isError = looksLikeErrorPage(status, snap.text, snap.interactiveElements.length, status >= 400 && (await saysNotFound(page)));
 
     const components: ComponentModel[] = snap.interactiveElements.map((e) => {
         const role = e.role === "a" ? "link" : e.role === "input" ? "textbox" : e.role === "select" ? "combobox" : e.role;
@@ -291,9 +326,9 @@ async function extractPage(page: Page, url: string, depth: number, status: numbe
 
     return {
         url: page.url(),
-        path: pagePath(page.url()),
+        path: pageKey(page.url()),
         title: snap.title,
-        type: classifyPage(page.url(), snap.title, aria, forms, looksLikeErrorPage(status, snap.text, snap.interactiveElements.length)),
+        type: classifyPage(page.url(), snap.title, aria, forms, isError),
         depth,
         status,
         headings,
@@ -1158,6 +1193,8 @@ export async function crawl(session: BrowserSession, ctx: EngineContext, opts: C
     /** Signing in again did not work, or was done MAX_RENEWALS times: the rest is explored as it comes (said once). */
     let renewalOff = false;
     let signedOut: string | undefined;
+    /** Whether the site shows a "not found" page for an address it cannot have, asked once for paths and once for hash routes. */
+    const missingNotFound = new Map<string, Promise<boolean>>();
     /** The page sent the crawl to the sign-in form (or answered 401). */
     const sentToSignIn = async (status: number, wanted: string) => status === 401 || (normalizeUrl(page.url(), opts.startUrl) !== wanted && (await hasPasswordField(page)));
     const understand = opts.pageUnderstanding !== false;
@@ -1288,6 +1325,13 @@ export async function crawl(session: BrowserSession, ctx: EngineContext, opts: C
             session.network.setCurrentPage(page.url());
             const model = await extractPage(page, next.url, next.depth, status, Date.now() - t0, understand);
             model.consoleErrors = loadErrors;
+            // A single-page app answers every address with its page and shows its own "Page not found" view (status 200): when it does the
+            // same for an address it cannot have, this page is that view (a broken link), not a page of the app.
+            if (model.type !== "error" && status < 400 && (await saysNotFound(page))) {
+                const kind = routeHash(new URL(page.url()).hash) ? "hash" : "path";
+                if (!missingNotFound.has(kind)) missingNotFound.set(kind, missingSaysNotFound(session, page.url()));
+                if (await missingNotFound.get(kind)) model.type = "error";
+            }
             // Same-origin frames (a frameset back office, an embedded admin panel) are pages of their own: their links and forms are read there.
             const frames: Array<{ url: string; name: string }> = [];
             for (const f of page.mainFrame().childFrames().slice(0, FRAME_READ_LIMITS.frames)) frames.push({ url: f.url(), name: f.name() || (await f.title().catch(() => "")) || "frame" });

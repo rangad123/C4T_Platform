@@ -161,6 +161,11 @@ export async function checkFix(p: Platform, job: JobRow, o: { execute: VerifyDep
         if (n === 0) return void (await note(f, `Fix claimed — not checked: no attempt ran ${on}.`));
         // Still reproduces only when an attempt failed on the application's answer; a crash, a skip or the test's own step checked nothing.
         const appFailed = r.verdict.classification.reproduced.same;
+        // A failure at another step than the check the bug failed is another problem: that check did not fail again (it never ran, or passed).
+        const bugStep = bugCheckOf(f)?.at;
+        const elsewhere = [...new Set(r.tried.filter((a) => a.outcome === "failed" && !a.stepFault && !a.environment).map((a) => a.failedStep))];
+        if (appFailed > 0 && bugStep !== undefined && elsewhere.length && elsewhere.every((s) => s !== undefined && s !== bugStep))
+            return void (await note(f, `Fix claimed — not checked: the attempts failed at step ${elsewhere.join(", ")} ${on}, not at the check the bug failed (step ${bugStep}), so they do not show whether the bug is gone. ${r.verdict.reason}`));
         if (appFailed > 0) return void (await note(f, `${STILL_REPRODUCES}: it failed the same way in ${appFailed} of ${n} attempts ${on} (${claim.source}). ${r.verdict.reason}`));
         if (r.tried.some((a) => a.outcome !== "passed")) return void (await note(f, `Fix claimed — not checked: ${r.verdict.reason}`));
         // Never assumed fixed: every asked attempt ran, on clean state (leftovers on the shared account can make a pass as well as a failure).
@@ -187,17 +192,24 @@ export async function checkFix(p: Platform, job: JobRow, o: { execute: VerifyDep
  * the bug shows). A stored value is redacted and cut as the attempts store it; one with a hidden part is taken as the same.
  */
 export function checkChanged(f: Pick<CandidateFindingRecord, "attempts">, spec: VerifyTest["spec"]): string | undefined {
-    const failed = (f.attempts as Array<Partial<Attempt>>).filter((a) => a.outcome === "failed" && a.failedStep !== undefined && !a.stepFault && (a.check !== undefined || a.value !== undefined));
-    const counts = new Map<number, number>();
-    for (const a of failed) counts.set(a.failedStep!, (counts.get(a.failedStep!) ?? 0) + 1);
-    const at = [...counts].sort((x, y) => y[1] - x[1])[0]?.[0];
-    const a = failed.find((x) => x.failedStep === at);
-    if (!a || at === undefined) return undefined;
+    const bug = bugCheckOf(f);
+    if (!bug) return undefined;
+    const { at, a } = bug;
     const step = spec.steps[at - 1] as Record<string, unknown> | undefined;
     const now = step?.expected === undefined ? undefined : redactText(String(step.expected), VIEW_LIMITS.refMax);
     const sameValue = a.value === undefined || a.value === now || a.value.includes(HIDDEN);
     if (step && (a.check ?? "") === String(step.check ?? "") && sameValue) return undefined;
     return `Fix claimed — not checked: the test no longer has the check the bug failed (step ${at}${a.value !== undefined ? `, “${a.value}”` : ""}), so a pass would not show the bug is gone.`;
+}
+
+/** The check the finding's attempts failed (the step they failed at most) and one attempt that failed there; undefined without one. */
+function bugCheckOf(f: Pick<CandidateFindingRecord, "attempts">): { at: number; a: Partial<Attempt> } | undefined {
+    const failed = (f.attempts as Array<Partial<Attempt>>).filter((a) => a.outcome === "failed" && a.failedStep !== undefined && !a.stepFault && (a.check !== undefined || a.value !== undefined));
+    const counts = new Map<number, number>();
+    for (const a of failed) counts.set(a.failedStep!, (counts.get(a.failedStep!) ?? 0) + 1);
+    const at = [...counts].sort((x, y) => y[1] - x[1])[0]?.[0];
+    const a = failed.find((x) => x.failedStep === at);
+    return a && at !== undefined ? { at, a } : undefined;
 }
 
 /** The finding's test joins the project's Regression suite (made on first use); a test already there is not added twice. */

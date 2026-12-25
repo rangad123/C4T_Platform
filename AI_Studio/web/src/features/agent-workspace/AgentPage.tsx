@@ -19,7 +19,8 @@ import { AgentReportView } from "./report/AgentReportView";
 import { PreflightCheck, RunAgentLink, RunBlocker } from "./Preflight";
 import { RunStatus } from "./RunStatus";
 import { RunFailed, RunFailedOf } from "./RunFailed";
-import { failedWhy, QUEUED_HELP, RUN_STATUS_HELP, runStatusOf, statusWords, type AgentRun, type WorkspaceAnswer } from "./workspace";
+import { failedWhy, runHelp, runStatusOf, statusWords, type AgentRun, type WorkspaceAnswer } from "./workspace";
+import { pagesNotChecked } from "../../../../src/platform/testing-agents/rule-based.js";
 import "./workspace.css";
 
 /**
@@ -34,6 +35,8 @@ export function AgentPage({ id, agentId, tab, runId }: { id: string; agentId: st
     const missing = Boolean(ws.data && !a) || Boolean(ws.error);
     // The Outcome tab's checks: while they say a required item is not ready, Run says so instead of starting a run that cannot start.
     const [pf, setPf] = useState<PreflightResult | null>(null);
+    // Bumped by each save of the agent's settings: "What it uses" reads them again (its own read would keep the old answer).
+    const [saves, setSaves] = useState(0);
     const blocker = pf?.readiness === "blocked" ? firstBlocker(pf.items) : undefined;
     const body = (render: () => JSX.Element) => () =>
         missing ? <ErrorState error={friendlyError(ws.error?.message ?? "This testing agent is not one of this project's agents.")} onRetry={ws.error ? () => void ws.reload() : undefined} /> : !a ? <ListSkeleton rows={3} /> : render();
@@ -90,10 +93,10 @@ export function AgentPage({ id, agentId, tab, runId }: { id: string; agentId: st
             hint: "How this agent runs, its schedules, and what it uses",
             render: body(() => (
                 <div className="stack" data-testid="agent-settings">
-                    <AgentDefaults projectId={id} agentId={agentId} />
+                    <AgentDefaults projectId={id} agentId={agentId} onSaved={() => setSaves((n) => n + 1)} />
                     <AgentSchedulesLink projectId={id} agentId={agentId} />
                     <h3 className="t-section">What it uses</h3>
-                    {view?.Setup ? <view.Setup projectId={id} /> : <AgentNeeds projectId={id} agentId={agentId} needs={a!.needs} />}
+                    {view?.Setup ? <view.Setup key={saves} projectId={id} /> : <AgentNeeds projectId={id} agentId={agentId} needs={a!.needs} />}
                 </div>
             )),
         },
@@ -161,7 +164,8 @@ function AgentRuns({ projectId, agentId }: { projectId: string; agentId: string 
     const key = list.map((j) => {
         const s = runStatusOf(j);
         const queued = j.status === "QUEUED";
-        return { word: s === "done" ? "Done" : s === "running" && !queued ? "Running" : statusWords({ status: s, lastRun: j }).label, text: (queued ? QUEUED_HELP : RUN_STATUS_HELP[s]) ?? "" };
+        const done = s === "done" ? (pagesNotChecked(j.error) ? "Done, pages not checked" : "Done") : undefined;
+        return { word: done ?? (s === "running" && !queued ? "Running" : statusWords({ status: s, lastRun: j }).label), text: runHelp(j, s) ?? "" };
     });
     return (
         <div className="stack">

@@ -163,6 +163,10 @@ function Breakdown({ by, onBy, state, currency }: { by: GroupBy; onBy: (b: Group
             </div>
             {state.loading ? (
                 <Skeleton h={90} />
+            ) : state.error && !state.data ? (
+                <Callout tone="warning" title="Could not load where the AI use went" actions={<Button size="sm" onClick={() => void state.reload()}>Try again</Button>}>
+                    {describeApiError(state.error)}
+                </Callout>
             ) : rows.length === 0 ? (
                 <p className="t-secondary" data-testid="usage-empty">
                     No AI use recorded yet this month. It appears here after the first exploration or repair that uses the model.

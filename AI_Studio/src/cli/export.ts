@@ -16,9 +16,10 @@ export async function exportCommand(args: ExportArgs, io: Io): Promise<number> {
     let specs: unknown[];
     let projectName: string;
     try {
-        const all = await client.json<Array<{ id: string; name: string }>>("GET", "/projects");
-        const hit = all.find((p) => p.id === args.project) ?? all.find((p) => p.name === args.project);
-        if (!hit) throw new InfraError(`No project called “${args.project}” on ${args.server}. Available: ${all.map((p) => p.name).slice(0, 10).join(", ") || "(none)"}.`);
+        // An archived project is read-only, not gone: its tests can still be exported.
+        const all = await client.json<Array<{ id: string; name: string; archived_at?: string | null }>>("GET", "/projects?archived=include");
+        const hit = all.find((p) => p.id === args.project) ?? all.find((p) => p.name === args.project && !p.archived_at) ?? all.find((p) => p.name === args.project);
+        if (!hit) throw new InfraError(`No project called “${args.project}” on ${args.server}. Available: ${all.filter((p) => !p.archived_at).map((p) => p.name).slice(0, 10).join(", ") || "(none)"}.`);
         projectName = hit.name;
         specs = (await client.json<{ specs: unknown[] }>("GET", `/projects/${hit.id}/specs`)).specs;
     } catch (e) {

@@ -15,6 +15,7 @@ import { authenticate } from '../../middleware/authenticate.js'
 import { requirePermission, isAdminSide, hasPermission } from '../../middleware/authorize.js'
 import { PERMISSIONS } from '../../config/permissions.js'
 import { visibilityFilter } from '../projects/projects.service.js'
+import { bugScope, isScopedSubAdmin, projectScope } from '../../lib/access/scopes.js'
 import { categoryFilter, owedByCurrency } from '../transactions/transactions.routes.js'
 
 /**
@@ -56,6 +57,19 @@ const tdsDeducted = (rows: PayoutSums) =>
     .filter((r) => (r._sum.tdsAmountMinor ?? 0n) > 0n)
     .map((r) => ({ currency: r.currency, amountMinor: (r._sum.tdsAmountMinor ?? 0n).toString() }))
 
+/**
+ * Not yet in a terminal state: what every dashboard calls "open". A critical
+ * bug being fixed is still open, so IN_PROGRESS is in, on the admin and the
+ * customer dashboard alike.
+ */
+const OPEN_BUG_STATUSES = [
+  BugStatus.NEW,
+  BugStatus.TRIAGED,
+  BugStatus.CONFIRMED,
+  BugStatus.IN_PROGRESS,
+  BugStatus.REOPENED,
+]
+
 statsRouter.get('/admin', requirePermission(PERMISSIONS.STATS_READ), async (req, res) => {
   const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
   // A sub-admin can hold STATS_READ (a dashboard-wide grant) without also
@@ -66,7 +80,14 @@ statsRouter.get('/admin', requirePermission(PERMISSIONS.STATS_READ), async (req,
   const canReadLeads = hasPermission(req.user!, PERMISSIONS.LEAD_READ)
   // Same for money: the ledger totals are `transaction.read`, which the
   // Transactions pages themselves require.
-  const canReadMoney = hasPermission(req.user!, PERMISSIONS.TRANSACTION_READ)
+  // A Sub-Admin held to their assigned projects gets no platform-wide money:
+  // the Transactions pages narrow them the same way.
+  const canReadMoney =
+    hasPermission(req.user!, PERMISSIONS.TRANSACTION_READ) && !isScopedSubAdmin(req.user!)
+  // Project and bug counts follow the caller's own lists, so the dashboard
+  // never counts what their Projects and Bugs pages would not show.
+  const projects = { AND: [{ deletedAt: null }, projectScope(req.user!)] }
+  const bugs = { AND: [{ deletedAt: null }, bugScope(req.user!)] }
 
   const [
     projectsByStatus,
@@ -85,9 +106,9 @@ statsRouter.get('/admin', requirePermission(PERMISSIONS.STATS_READ), async (req,
     paidOutInternational,
     owed,
   ] = await Promise.all([
-    prisma.project.groupBy({ by: ['status'], where: { deletedAt: null }, _count: true }),
-    prisma.bug.groupBy({ by: ['status'], where: { deletedAt: null }, _count: true }),
-    prisma.bug.groupBy({ by: ['severity'], where: { deletedAt: null }, _count: true }),
+    prisma.project.groupBy({ by: ['status'], where: projects, _count: true }),
+    prisma.bug.groupBy({ by: ['status'], where: bugs, _count: true }),
+    prisma.bug.groupBy({ by: ['severity'], where: bugs, _count: true }),
     // Same pool as the Testers list: a profile left behind by a role change is not a tester.
     prisma.testerProfile.groupBy({
       by: ['status'],
@@ -98,13 +119,13 @@ statsRouter.get('/admin', requirePermission(PERMISSIONS.STATS_READ), async (req,
     prisma.user.groupBy({ by: ['role'], where: { deletedAt: null }, _count: true }),
     prisma.bug.count({
       where: {
-        deletedAt: null,
+        ...bugs,
         severity: BugSeverity.CRITICAL,
-        status: { in: [BugStatus.NEW, BugStatus.TRIAGED, BugStatus.CONFIRMED, BugStatus.REOPENED] },
+        status: { in: OPEN_BUG_STATUSES },
       },
     }),
-    prisma.bug.count({ where: { deletedAt: null, createdAt: { gte: thirtyDaysAgo } } }),
-    prisma.project.count({ where: { deletedAt: null, createdAt: { gte: thirtyDaysAgo } } }),
+    prisma.bug.count({ where: { ...bugs, createdAt: { gte: thirtyDaysAgo } } }),
+    prisma.project.count({ where: { ...projects, createdAt: { gte: thirtyDaysAgo } } }),
     // Grouped by currency throughout this block — see the matching note on the
     // Transactions list endpoint: summing rupees and dollars as one number and
     // stamping one symbol on it would not be a real amount in either.
@@ -194,7 +215,10 @@ statsRouter.get('/admin', requirePermission(PERMISSIONS.STATS_READ), async (req,
   })
 })
 
-/** §2.4 — the Customer portal summary, scoped to their organisations. */
+/**
+ * §2.4 — the Customer portal summary, scoped to their organisations. Counted
+ * here because the dashboard used to count a 100-row page of each list.
+ */
 statsRouter.get('/customer', async (req, res) => {
   if (isAdminSide(req.user!)) {
     res.json({ data: null, meta: { message: 'Use /stats/admin for the admin dashboard' } })
@@ -208,42 +232,53 @@ statsRouter.get('/customer', async (req, res) => {
   }
 
   const scope = visibilityFilter(req.user!)
+  const open = { in: OPEN_BUG_STATUSES }
 
-  const [projectsByStatus, bugsByStatus, openCritical, activeTesters] = await Promise.all([
-    prisma.project.groupBy({ by: ['status'], where: { deletedAt: null, ...scope }, _count: true }),
-    prisma.bug.groupBy({
-      by: ['status'],
-      where: { deletedAt: null, project: { deletedAt: null, ...scope } },
-      _count: true,
-    }),
-    prisma.bug.count({
-      where: {
-        deletedAt: null,
-        project: { deletedAt: null, ...scope },
-        severity: BugSeverity.CRITICAL,
-        status: { in: [BugStatus.NEW, BugStatus.TRIAGED, BugStatus.CONFIRMED, BugStatus.REOPENED] },
-      },
-    }),
-    // Distinct testers, not roster rows — one person active on two builds
-    // across this customer's projects is still one active tester. ACCEPTED
-    // counts: accepting is what puts a tester to work, and nothing moves a
-    // row on to ACTIVE by itself.
-    prisma.projectAssignment
-      .findMany({
+  const [projectsByStatus, bugsByStatus, openBugs, openCritical, activeTesters] = await Promise.all(
+    [
+      prisma.project.groupBy({
+        by: ['status'],
+        where: { deletedAt: null, ...scope },
+        _count: true,
+      }),
+      prisma.bug.groupBy({
+        by: ['status'],
+        where: { deletedAt: null, project: { deletedAt: null, ...scope } },
+        _count: true,
+      }),
+      prisma.bug.count({
+        where: { deletedAt: null, project: { deletedAt: null, ...scope }, status: open },
+      }),
+      prisma.bug.count({
         where: {
-          status: { in: [AssignmentStatus.ACCEPTED, AssignmentStatus.ACTIVE] },
+          deletedAt: null,
           project: { deletedAt: null, ...scope },
+          severity: BugSeverity.CRITICAL,
+          status: open,
         },
-        select: { testerId: true },
-        distinct: ['testerId'],
-      })
-      .then((rows) => rows.length),
-  ])
+      }),
+      // Distinct testers, not roster rows — one person active on two builds
+      // across this customer's projects is still one active tester. ACCEPTED
+      // counts: accepting is what puts a tester to work, and nothing moves a
+      // row on to ACTIVE by itself.
+      prisma.projectAssignment
+        .findMany({
+          where: {
+            status: { in: [AssignmentStatus.ACCEPTED, AssignmentStatus.ACTIVE] },
+            project: { deletedAt: null, ...scope },
+          },
+          select: { testerId: true },
+          distinct: ['testerId'],
+        })
+        .then((rows) => rows.length),
+    ],
+  )
 
   res.json({
     data: {
       projects: Object.fromEntries(projectsByStatus.map((p) => [p.status, p._count])),
       bugs: Object.fromEntries(bugsByStatus.map((b) => [b.status, b._count])),
+      openBugs,
       openCriticalBugs: openCritical,
       activeTestersOnMyProjects: activeTesters,
     },

@@ -23,7 +23,9 @@ export function normalizeApiPath(pathname: string): string {
  * Field and query-parameter names whose values are credentials or personal secrets. Short words only match the whole
  * name, so ordinary fields (postcode, author, spinner) keep their values.
  */
-const SECRET_NAME = /pass(word)?|secret|token|bearer|authoriz|api[-_]?key|session|signature|card|cvv|cvc|expir(?:y|ation)|^exp[-_]?(?:month|year)$|cookie|^(auth|sig|otp|pin|code)$/i;
+const SECRET_NAME = /pass(word)?|secret|token|bearer|authoriz|api[-_]?key|session|signature|card|cvv|cvc|expir(?:y|ation)|^exp[-_]?(?:month|year)$|cookie|^(auth|sig|otp|totp|pin|code|jwt)$|(?:otp|totp|mfa|2fa|verification)[-_]?code/i;
+/** A signed token (a JWT) is a credential whatever it is called: SimpleJWT's {"refresh": …}, Google sign-in's {"credential": …}, ?jwt=. */
+const JWT_VALUE = /^eyJ[\w-]+\.[\w-]+\.[\w-]*$/;
 /**
  * A body field naming a card or session record by its id (cardId, card_id, sessionId: a kanban card, a booked class) is a reference, not a
  * secret (owner 2026-12-24): replayed as "[redacted]", every test of that write is refused. A name with another secret word (tokenId,
@@ -40,7 +42,7 @@ const MAX_SHAPE_DEPTH = 3;
 /** The query string of an address with every secret-looking parameter's value replaced ("" when there is none). */
 export function redactQuery(u: URL): string {
     const params = new URLSearchParams(u.search);
-    for (const name of new Set(params.keys())) if (SECRET_NAME.test(name)) params.set(name, "redacted");
+    for (const name of new Set(params.keys())) if (SECRET_NAME.test(name) || params.getAll(name).some((v) => JWT_VALUE.test(v))) params.set(name, "redacted");
     const text = params.toString();
     return text ? `?${text}` : "";
 }
@@ -49,7 +51,7 @@ export function redactQuery(u: URL): string {
 function sampleOf(value: unknown, depth = 0): unknown {
     if (depth > MAX_SAMPLE_DEPTH || value === null || typeof value !== "object") return value;
     if (Array.isArray(value)) return value.slice(0, MAX_SAMPLE_ITEMS).map((item) => sampleOf(item, depth + 1));
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, SECRET_NAME.test(k) && !recordId(k) ? REDACTED : sampleOf(v, depth + 1)]));
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, (SECRET_NAME.test(k) && !recordId(k)) || (typeof v === "string" && JWT_VALUE.test(v)) ? REDACTED : sampleOf(v, depth + 1)]));
 }
 
 /** A JSON-Schema-like description of a value's shape, as far as one example shows it. */
@@ -88,22 +90,32 @@ const union = <T>(a: readonly T[] | undefined, b: readonly T[]): T[] => [...new 
 
 /**
  * Requests a framework makes to fetch the pages of the app itself, not calls to an API: Next.js (`?_rsc=` page payloads, `/_next/data/…`),
- * and Remix (`?_data=`). They are fetch requests, and a page route often answers them with a redirect or a page, so a test built from them
- * expects a JSON API that does not exist.
+ * Remix (`?_data=`) and React Router 7 (`/products.data`), SvelteKit (`/products/__data.json`), Nuxt (`/about/_payload.json`) and Gatsby
+ * (`/page-data/…`). They are fetch requests (a hover prefetch sends them too), and a page route often answers them with a redirect or a
+ * page, so a test built from them expects a JSON API that does not exist.
  */
 export function isFrameworkPageRequest(url: string): boolean {
     try {
         const u = new URL(url);
-        return u.searchParams.has("_rsc") || u.searchParams.has("_data") || /^\/_next\/(data|image|static)\//.test(u.pathname);
+        return u.searchParams.has("_rsc") || u.searchParams.has("_data") || /^\/_next\/(data|image|static)\/|^\/page-data\/|\/(__data|_payload)\.json$|\.data$/.test(u.pathname);
     } catch {
         return false;
     }
 }
 
+/** An address that reads as an API's (/api/, /graphql, .json, ?format=): an XHR there is an API call whatever it answers. */
+const apiAddress = (u: URL) => {
+    const p = u.pathname.toLowerCase();
+    return p.includes("/api/") || p.includes("/graphql") || p.endsWith(".json") || u.searchParams.has("format");
+};
+
+/** The request asked for JSON (axios and jQuery ask on every call, a write answered "204 No Content" too). */
+const asksJson = (req: Request) => /\bapplication\/(?:[\w.-]+\+)?json\b/i.test(req.headers()["accept"] ?? "");
+
 /**
  * Is this a call to an API? Every fetch() is (apart from a framework loading its own pages); an XHR only when its address
- * looks like one (/api/, /graphql, .json, ?format=), or (NetworkInterceptor.record) when it answers JSON. Images, scripts, documents and
- * the like never are.
+ * looks like one (/api/, /graphql, .json, ?format=), or (NetworkInterceptor) when it asks for or answers JSON. Images, scripts, documents
+ * and the like never are.
  */
 export function isApiRequest(url: string, resourceType: string): boolean {
     if ((resourceType !== "fetch" && resourceType !== "xhr") || isFrameworkPageRequest(url)) return false;
@@ -113,9 +125,7 @@ export function isApiRequest(url: string, resourceType: string): boolean {
     } catch {
         return false;
     }
-    if (resourceType === "fetch") return true;
-    const p = u.pathname.toLowerCase();
-    return p.includes("/api/") || p.includes("/graphql") || p.endsWith(".json") || u.searchParams.has("format");
+    return resourceType === "fetch" || apiAddress(u);
 }
 
 /** Fragments that look like client-side routes (#/active, #!/item/3); plain anchors (#top) do not. */
@@ -128,10 +138,30 @@ export function routeHash(hash: string): string {
     return h === "#" || h === "#!" ? "" : h;
 }
 
-/** The page an API call is tied to (`usedIn`): the path plus the hash route, so each view of a hash-routed app has its own calls. */
+/**
+ * The page an API call is tied to (`usedIn`): the page's path as the crawl gives it (path, query and hash route), so each view of a
+ * hash-routed app, and each page of an app routed by a query value (index.php?route=account/order), has its own calls.
+ */
 export function pageKey(url: string): string {
     const u = new URL(url);
-    return u.pathname + routeHash(u.hash);
+    return u.pathname + u.search + routeHash(u.hash);
+}
+
+/** Query parameters that pick the page itself on apps routed by query (index.php?route=account/order, Default.aspx?view=invoices). */
+export const ROUTE_PARAM = /^(route|page|view|action|controller|module|section|tab|do|cmd|task|option|r)$/i;
+
+/** A value that names a page (account/order, invoices, orders/42), not a page number, a cache-buster or a token (?page=2, ?r=a8f3c1). */
+export const routeValue = (v: string) => !/^\d+$/.test(v) && v.split("/").every((seg) => /^[a-z_.-]*$/i.test(seg) || ID_SEGMENT.test(seg));
+
+/**
+ * Which page an address (or a path) shows: its path, the routing values of an app routed by query, and its hash route without the route's
+ * own query. "/#/basket" and "/#/administration" are two pages, as are "?route=account/order" and "?route=account/login"; a search term,
+ * a page number or a token in the query is not part of it.
+ */
+export function routePath(url: string): string {
+    const u = new URL(url, "http://app.invalid");
+    const route = [...u.searchParams].filter(([k, v]) => ROUTE_PARAM.test(k) && v && routeValue(v)).map(([k, v]) => `${k}=${v}`);
+    return u.pathname + (route.length ? `?${route.join("&")}` : "") + routeHash(u.hash).split("?")[0];
 }
 
 /** Watches one page's traffic. `setCurrentPage` tells it which page the next calls belong to. */
@@ -164,7 +194,7 @@ export class NetworkInterceptor {
     }
 
     private noteInteraction(req: Request): void {
-        if (!this.interaction || this.interaction.requests.length >= 10 || !isApiRequest(req.url(), req.resourceType())) return;
+        if (!this.interaction || this.interaction.requests.length >= 10 || !(isApiRequest(req.url(), req.resourceType()) || (req.resourceType() === "xhr" && asksJson(req) && !isFrameworkPageRequest(req.url())))) return;
         try {
             const u = new URL(req.url());
             const key = `${req.method()} ${u.origin === this.origin ? "" : u.origin}${normalizeApiPath(u.pathname)}`;
@@ -225,19 +255,23 @@ export class NetworkInterceptor {
     private async record(res: Response): Promise<void> {
         const req = res.request();
         // application/json, and its +json kinds (JSON:API's vnd.api+json, problem+json).
-        const json = /^application\/(?:[\w.-]+\+)?json\b/i.test(res.headers()["content-type"] ?? "");
-        // An XHR that answers JSON is an API call wherever it lives (axios sends XHRs: /v1/orders, /rest/..., admin-ajax.php).
-        if (!isApiRequest(res.url(), req.resourceType()) && !(json && req.resourceType() === "xhr" && !isFrameworkPageRequest(res.url()))) return;
-        // The page this call belongs to: read before the body is awaited, by which time the crawl may be on the next page.
-        const pagePath = this.pagePath;
-        let body: unknown;
-        if (json) body = await res.json().catch(() => undefined);
+        const type = res.headers()["content-type"] ?? "";
+        const json = /^application\/(?:[\w.-]+\+)?json\b/i.test(type);
+        // An XHR that asks for or answers JSON is an API call wherever it lives (axios sends XHRs: /v1/orders, /rest/..., admin-ajax.php).
+        if (!isApiRequest(res.url(), req.resourceType()) && !((json || asksJson(req)) && req.resourceType() === "xhr" && !isFrameworkPageRequest(res.url()))) return;
         let u: URL;
         try {
             u = new URL(res.url());
         } catch {
             return;
         }
+        // A page fetched by script is a page load, not an API call: a Next.js server action (sent to the page's own address), and a page's
+        // HTML (Turbo Drive, a hover prefetch) at an address that is not an API's. An API that answers an HTML error page stays.
+        if (req.headers()["next-action"] || (/^text\/html\b/i.test(type) && !apiAddress(u))) return;
+        // The page this call belongs to: read before the body is awaited, by which time the crawl may be on the next page.
+        const pagePath = this.pagePath;
+        let body: unknown;
+        if (json) body = await res.json().catch(() => undefined);
         const method = req.method();
         const path = normalizeApiPath(u.pathname);
         const sent = jsonBody(req.postData());

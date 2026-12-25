@@ -74,8 +74,11 @@ export function projectScope(user: Express.AuthenticatedUser): Prisma.ProjectWhe
   }
 
   if (user.role === Role.TESTER) {
+    // A row on an archived build grants nothing, as in `projectRelations`.
     return {
-      assignments: { some: { testerId: user.id, status: { in: ACTIVE_TESTER } } },
+      assignments: {
+        some: { testerId: user.id, status: { in: ACTIVE_TESTER }, build: { deletedAt: null } },
+      },
     }
   }
 
@@ -101,8 +104,12 @@ export function bugScope(user: Express.AuthenticatedUser): Prisma.BugWhereInput 
   }
   if (isPlatform(user)) return {}
 
+  // An archived project's bugs leave the customer's lists, as the project leaves their project
+  // list and dashboard counts (owner decision, round 9 question 10).
   if (user.role === Role.CUSTOMER) {
-    return { project: { organisation: { members: { some: { userId: user.id } } } } }
+    return {
+      project: { deletedAt: null, organisation: { members: { some: { userId: user.id } } } },
+    }
   }
 
   if (user.role === Role.TESTER) {
@@ -115,9 +122,14 @@ export function bugScope(user: Express.AuthenticatedUser): Prisma.BugWhereInput 
         // they get a 404 opening, or vice versa.
         // Per build, as in bugRelations: being active on build A does not
         // open build B's reports.
+        // The build's own setting wins; a build with none (null) follows the project.
         {
-          project: { testersCanSeeOtherBugs: true },
+          OR: [
+            { build: { testersCanSeeOtherBugs: true } },
+            { build: { testersCanSeeOtherBugs: null }, project: { testersCanSeeOtherBugs: true } },
+          ],
           build: {
+            deletedAt: null,
             assignments: {
               some: {
                 testerId: user.id,
@@ -156,9 +168,12 @@ export function triageScope(user: Express.AuthenticatedUser): Prisma.ProjectWher
 // ─── Organisations ───────────────────────────────────────────────────────────
 
 export function organisationScope(user: Express.AuthenticatedUser): Prisma.OrganisationWhereInput {
-  if (lacksPermission(user, PERMISSIONS.ORGANISATION_READ)) {
-    return { members: { some: { userId: user.id } } }
-  }
+  // Staff are not on customer teams (see `isCustomerSide` in relations.ts),
+  // so without the permission a Sub-Admin sees none.
+  if (lacksPermission(user, PERMISSIONS.ORGANISATION_READ)) return DENY_ALL
+  // Held to their assigned projects: those projects' organisations only
+  // (owner decision, round 9), as money and Jira already were.
+  if (isScopedSubAdmin(user)) return scopedOrganisationFilter(user)
   if (isPlatform(user)) return {}
   if (user.role === Role.CUSTOMER) return { members: { some: { userId: user.id } } }
   return DENY_ALL
@@ -192,11 +207,38 @@ export function threadScope(user: Express.AuthenticatedUser): Prisma.ThreadWhere
  */
 export function transactionScope(user: Express.AuthenticatedUser): Prisma.TransactionWhereInput {
   if (lacksPermission(user, PERMISSIONS.TRANSACTION_READ)) return DENY_ALL
+  // A scoped Sub-Admin's money is their projects': rows on a project they
+  // manage, and organisation rows (no project) of an organisation one of those
+  // projects belongs to. Tester payouts span every project, so they are not.
+  if (isScopedSubAdmin(user)) {
+    return {
+      OR: [
+        { project: assignedProjectsRelation(user) },
+        { projectId: null, organisation: scopedOrganisationFilter(user) },
+      ],
+    }
+  }
   if (isPlatform(user)) return {}
   // Customers get none: the ledger names the testers who were paid.
   if (user.role === Role.TESTER) return { counterpartyId: user.id }
   return DENY_ALL
 }
+
+/**
+ * Organisations a Sub-Admin held to their assigned projects reaches: those
+ * with a live project they manage. Money (wallets, ledger rows), the Jira
+ * connection and the organisations themselves (`organisationScope`). Everyone else is not narrowed here (`{}`); their
+ * own checks apply.
+ */
+export function scopedOrganisationFilter(
+  user: Express.AuthenticatedUser,
+): Prisma.OrganisationWhereInput {
+  if (!isScopedSubAdmin(user)) return {}
+  return { projects: { some: { deletedAt: null, ...assignedProjectsRelation(user) } } }
+}
+
+/** Exported for the money routes, which refuse tester-wide views to a scoped Sub-Admin. */
+export { isScopedSubAdmin }
 
 // ─── Ratings ─────────────────────────────────────────────────────────────────
 

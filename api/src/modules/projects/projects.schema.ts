@@ -20,6 +20,28 @@ export const PROJECT_SORT_FIELDS = [
   'endDate',
 ] as const
 
+/** Comma-separated assignment statuses, e.g. `ACCEPTED,ACTIVE`. */
+const assignmentStatusList = z
+  .string()
+  .optional()
+  .transform((v) =>
+    v
+      ? v
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : undefined,
+  )
+  .pipe(z.array(z.nativeEnum(AssignmentStatus)).optional())
+
+/**
+ * The tester's own roster rows. `status` takes several, so a page that needs
+ * only the live rows asks for those rather than reading the newest page of
+ * every row and filtering it: a tester with more rows than one page lost the
+ * older live ones (the bug form and timesheets then had nothing to offer).
+ */
+export const myAssignmentsQuery = paginationQuery.extend({ status: assignmentStatusList })
+
 export const listProjectsQuery = paginationQuery.extend({
   status: z.nativeEnum(ProjectStatus).optional(),
   priority: z.nativeEnum(ProjectPriority).optional(),
@@ -35,18 +57,7 @@ export const listProjectsQuery = paginationQuery.extend({
    * a tester's wallet never offers a project they were REMOVED from or only
    * ever INVITED to as somewhere to send money.
    */
-  testerAssignmentStatus: z
-    .string()
-    .optional()
-    .transform((v) =>
-      v
-        ? v
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean)
-        : undefined,
-    )
-    .pipe(z.array(z.nativeEnum(AssignmentStatus)).optional()),
+  testerAssignmentStatus: assignmentStatusList,
   search: z.string().trim().max(160).optional(),
   sort: z.enum(PROJECT_SORT_FIELDS).optional(),
 })

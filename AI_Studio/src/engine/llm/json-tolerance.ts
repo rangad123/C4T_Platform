@@ -26,7 +26,10 @@ const MAX_CANDIDATES = 20;
 
 /** The answer without leading `<think>…</think>` blocks and code-fence lines (a JSON string holds no line break, so no fence line is inside one). */
 export function stripWrapping(text: string): string {
-    return text.replace(/^(\s*<think>[\s\S]*?<\/think>)+/i, "").replace(/^\s*```[a-z]*\s*$/gim, "");
+    const t = text.replace(/^(\s*<think>[\s\S]*?<\/think>)+/i, "");
+    // A thinking block that never closed (cut off while the model thought): all of it is thinking, and a draft answer in it is no answer.
+    if (/^\s*<think>/i.test(t)) return "";
+    return t.replace(/^\s*```[a-z]*\s*$/gim, "");
 }
 
 interface Scan {

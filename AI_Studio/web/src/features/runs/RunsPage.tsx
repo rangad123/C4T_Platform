@@ -7,7 +7,8 @@ import { useFetch } from "../../lib/hooks";
 import { routes, useRoute, type RunsSection } from "../../lib/router";
 import { ReleasesPage } from "../manual/ReleasesPage";
 import { ProjectSchedule } from "../schedules/ProjectSchedule";
-import { ListSkeleton } from "../../components/ui";
+import { ErrorState, ListSkeleton } from "../../components/ui";
+import { friendlyError } from "../../lib/labels";
 import { hasWorkspace } from "../agent-workspace/workspace";
 import type { ProjectAgents } from "../testing-agents/testing-agents";
 import { CaseRuns } from "./CaseRuns";
@@ -34,6 +35,10 @@ export function RunsPage({ id }: { id: string }) {
     useEffect(() => {
         if (moved) location.replace(moved);
     }, [moved]);
+    // Which screens this project has depends on both reads: a failed one is said, never taken as "a classic project" (that showed an
+    // Agent Workspace project the whole classic hub, and a Test Case Generation project the runs of tests it does not have).
+    const failed = (!project.data && project.error) || (!choice.data && choice.error);
+    if (failed) return <ErrorState error={friendlyError(failed.message)} onRetry={() => void Promise.all([project.data ? null : project.reload(), choice.data ? null : choice.reload()])} />;
     if (caseAgent === undefined || workspace === undefined || moved) return <ListSkeleton rows={3} />;
     if (workspace) {
         // Runs that start by themselves; each agent's own runs are on its page. After a deploy also holds the pull request lines.

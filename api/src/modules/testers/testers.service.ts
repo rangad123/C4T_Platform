@@ -2,6 +2,8 @@ import { type Prisma, BugStatus, FileScope, TesterStatus, Role, UserStatus } fro
 import { prisma } from '../../lib/prisma.js'
 import { searchTerms } from '../../lib/search.js'
 import { NotFoundError, BadRequestError, ConflictError, ForbiddenError } from '../../lib/errors.js'
+import { hasPermission } from '../../middleware/authorize.js'
+import { PERMISSIONS } from '../../config/permissions.js'
 import { buildMeta, buildOrderBy, toSkipTake } from '../../lib/pagination.js'
 import {
   TESTER_SORT_FIELDS,
@@ -13,6 +15,8 @@ import {
   type AssignmentCandidatesQuery,
 } from './testers.schema.js'
 import { createNotification } from '../notifications/notifications.service.js'
+import { projectRelations } from '../../lib/access/relations.js'
+import { can } from '../../lib/access/policy.js'
 import {
   isLinkedInProfileUrl,
   LINKEDIN_URL_MESSAGE,
@@ -230,6 +234,8 @@ export function testerFilterWhere(query: TesterFilterQuery): Prisma.TesterProfil
 const candidateSelect = {
   id: true,
   status: true,
+  /** The picker holds back a tester who has not accepted it: inviting them is refused. */
+  ndaAcceptedAt: true,
   headline: true,
   profession: true,
   city: true,
@@ -269,6 +275,12 @@ const candidateSelect = {
   },
 } satisfies Prisma.TesterProfileSelect
 
+/** The composer's recipient rows: a candidate without the email address. */
+const recipientSelect = {
+  ...candidateSelect,
+  user: { select: { id: true, firstName: true, lastName: true, avatarFileId: true } },
+} satisfies Prisma.TesterProfileSelect
+
 /**
  * Testers who could be put on a build, with their standing on it.
  *
@@ -282,7 +294,11 @@ const candidateSelect = {
  * different build of the same project is a legitimate candidate here — see
  * the schema comment on `ProjectAssignment.buildId`.
  */
-export async function listAssignmentCandidates(buildId: string, query: AssignmentCandidatesQuery) {
+export async function listAssignmentCandidates(
+  user: Express.AuthenticatedUser,
+  buildId: string,
+  query: AssignmentCandidatesQuery,
+) {
   /**
    * Resolved first, so a build that does not exist (or was deleted while the
    * picker was open) is a 404 rather than an empty result set. An empty list
@@ -291,9 +307,16 @@ export async function listAssignmentCandidates(buildId: string, query: Assignmen
    */
   const build = await prisma.build.findFirst({
     where: { id: buildId, deletedAt: null },
-    select: { id: true },
+    select: { id: true, projectId: true },
   })
   if (!build) throw new NotFoundError('Build')
+  // The roster is the project's: the picker answers only someone who may
+  // assign testers to it, the same rule as POST /projects/:id/assignments.
+  // A Sub-Admin held to their assigned projects gets a 404 on any other.
+  const access = await projectRelations(user, build.projectId)
+  if (!access || !can(user, 'project.assign_testers', access.relations)) {
+    throw new NotFoundError('Build')
+  }
 
   const where = testerFilterWhere(query)
 
@@ -350,6 +373,10 @@ export async function listAssignmentCandidates(buildId: string, query: Assignmen
  *
  * No `assignment` field here, unlike the assignment candidates: a broadcast
  * is not build-scoped, so there is no roster to report anyone against.
+ *
+ * No email either (owner decision, round 9): `communication.write` does not
+ * include `tester.read`, a name is enough to pick someone, and the message
+ * goes to their account, not to an address.
  */
 export async function listMessageRecipients(query: ListTestersQuery) {
   const where = testerFilterWhere(query)
@@ -357,7 +384,7 @@ export async function listMessageRecipients(query: ListTestersQuery) {
   const [items, total] = await Promise.all([
     prisma.testerProfile.findMany({
       where,
-      select: candidateSelect,
+      select: recipientSelect,
       orderBy: testerOrderBy(query.sort, query.order, 'ratingAverage'),
       ...toSkipTake(query),
     }),
@@ -432,7 +459,8 @@ export async function listGlobalDevices(query: ListGlobalDevicesQuery) {
     // two `...(cond ? {testerProfile: ...} : {})` spreads would silently
     // overwrite each other instead of combining.
     testerProfile: {
-      user: { deletedAt: null },
+      // Still a tester: a profile outlives a role change, as in `testerFilterWhere`.
+      user: { deletedAt: null, role: Role.TESTER },
       ...(query.countryCode ? { countryCode: query.countryCode } : {}),
     },
     ...(query.type ? { type: query.type } : {}),
@@ -503,7 +531,7 @@ function stripFamily(version: string | null, family: string | null): string | nu
 export async function listGlobalBrowsers(query: ListGlobalBrowsersQuery) {
   const where: Prisma.TesterBrowserWhereInput = {
     testerProfile: {
-      user: { deletedAt: null },
+      user: { deletedAt: null, role: Role.TESTER },
       ...(query.countryCode ? { countryCode: query.countryCode } : {}),
     },
     ...(query.search
@@ -711,11 +739,12 @@ export async function setResume(userId: string, fileId: string) {
  * session is cut off at the next request (see authenticate middleware).
  */
 export async function changeTesterStatus(
-  actorId: string,
+  actor: Express.AuthenticatedUser,
   testerProfileId: string,
   status: TesterStatus,
   reason?: string,
 ) {
+  const actorId = actor.id
   const profile = await prisma.testerProfile.findUnique({
     where: { id: testerProfileId },
     select: { id: true, status: true, userId: true, user: { select: { status: true } } },
@@ -726,6 +755,23 @@ export async function changeTesterStatus(
   // a live account with nothing to reinstate in Users, so it may move here.
   if (profile.user.status === UserStatus.ARCHIVED) {
     throw new ConflictError('This account is archived. Reinstate it from Users first.')
+  }
+  /*
+    Suspending and reinstating are `tester.suspend`; every other move
+    (verifying, sending back to pending) is `tester.verify`. The route lets
+    either through, so the move itself decides which one it needs.
+  */
+  const suspendMove =
+    status === TesterStatus.SUSPENDED ||
+    profile.status === TesterStatus.SUSPENDED ||
+    profile.user.status === UserStatus.SUSPENDED
+  const needed = suspendMove ? PERMISSIONS.TESTER_SUSPEND : PERMISSIONS.TESTER_VERIFY
+  if (!hasPermission(actor, needed)) {
+    throw new ForbiddenError(
+      suspendMove
+        ? 'Suspending or reinstating a tester needs the tester.suspend permission'
+        : 'Verifying a tester needs the tester.verify permission',
+    )
   }
 
   const updated = await prisma.$transaction(async (tx) => {
@@ -744,12 +790,33 @@ export async function changeTesterStatus(
         where: { id: profile.userId },
         data: { status: UserStatus.SUSPENDED },
       })
-    } else if (profile.status === TesterStatus.SUSPENDED) {
+      // Ends every session, as suspending on the Users page does
+      // (`changeStatus`). Left live, the open tab showed an error page rather
+      // than sign-in, and reinstating the tester brought every old session,
+      // a stolen one included, back to life without a sign-in.
+      await tx.session.updateMany({
+        where: { userId: profile.userId, revokedAt: null },
+        data: { revokedAt: new Date(), revokedReason: 'account_suspended' },
+      })
+    } else {
       // Reinstating: return the account to ACTIVE only if it was suspended.
+      // Checked on the account, not the profile, so an account suspended on
+      // the Users page before the two were kept in step comes back too.
       await tx.user.updateMany({
         where: { id: profile.userId, status: UserStatus.SUSPENDED },
         data: { status: UserStatus.ACTIVE },
       })
+      // Verifying a tester whose email is not confirmed also activates the
+      // PENDING account, as "Activate now" on Users does (owner decision,
+      // round 9 question 17). Left PENDING, the Testers page said Active and
+      // every invitation failed with "account is not active". The email stays
+      // unconfirmed: nobody confirmed it.
+      if (status === TesterStatus.ACTIVE) {
+        await tx.user.updateMany({
+          where: { id: profile.userId, status: UserStatus.PENDING },
+          data: { status: UserStatus.ACTIVE },
+        })
+      }
     }
 
     return result
@@ -788,10 +855,13 @@ export async function verifyTesterOnEmailConfirmed(userId: string): Promise<void
   if (!profile) return
   if (profile.status !== TesterStatus.PENDING) return
 
-  await prisma.testerProfile.update({
-    where: { id: profile.id },
+  // Conditional, so two confirmations landing together (a double press, or
+  // two links from a resend) activate once and notify once.
+  const moved = await prisma.testerProfile.updateMany({
+    where: { id: profile.id, status: TesterStatus.PENDING },
     data: { status: TesterStatus.ACTIVE, verifiedAt: new Date(), verifiedById: null },
   })
+  if (moved.count === 0) return
 
   await createNotification({
     userId,
@@ -880,6 +950,24 @@ export async function addDevice(
  * — a caller who switches the brand pick and clears the free-text field gets
  * the new brand mirrored in, and one who typed their own value keeps it.
  */
+/**
+ * The device's optional text, blank. An edit sends the whole device (the same
+ * schema as adding one) and leaves out a box the tester emptied, so anything
+ * not sent is cleared. Spreading the input over this used to keep the old
+ * value instead: a tester who emptied "RAM" saw "Device saved" and the old RAM.
+ * The catalog ids are not here: the edit form does not carry them.
+ */
+const CLEARED_DEVICE_TEXT = {
+  manufacturer: null,
+  osName: null,
+  osVersion: null,
+  screenSize: null,
+  ramGb: null,
+  storageGb: null,
+  network: null,
+  browser: null,
+} satisfies Prisma.TesterDeviceUncheckedUpdateInput
+
 export async function updateDevice(
   userId: string,
   deviceId: string,
@@ -908,7 +996,7 @@ export async function updateDevice(
     }
     return tx.testerDevice.update({
       where: { id: deviceId },
-      data: { ...input, ...mirror },
+      data: { ...CLEARED_DEVICE_TEXT, ...input, ...mirror },
     })
   })
 }
@@ -1076,22 +1164,62 @@ export async function refreshTesterAggregates(userId: string): Promise<void> {
  * Guard used before assigning a tester to a project (§2.2 Project Management).
  * Only a verified tester who has accepted the NDA may be assigned work.
  */
-export async function assertAssignable(testerUserId: string): Promise<void> {
-  const profile = await prisma.testerProfile.findUnique({
+export async function assertAssignable(
+  testerUserId: string,
+  db: Prisma.TransactionClient = prisma,
+): Promise<void> {
+  const profile = await db.testerProfile.findUnique({
     where: { userId: testerUserId },
-    select: { status: true, ndaAcceptedAt: true, user: { select: { role: true, status: true } } },
+    select: {
+      status: true,
+      ndaAcceptedAt: true,
+      user: { select: { role: true, status: true, firstName: true, lastName: true, email: true } },
+    },
   })
 
   if (!profile) throw new BadRequestError('That user is not a tester')
   if (profile.user.role !== Role.TESTER) throw new BadRequestError('That user is not a tester')
+  /*
+    Named, because one refusal fails the whole batch: "a tester has not
+    accepted the NDA" in a batch of twenty leaves the admin guessing whom to
+    take out.
+  */
+  const who =
+    [profile.user.firstName, profile.user.lastName].filter(Boolean).join(' ').trim() ||
+    profile.user.email
   if (profile.status !== TesterStatus.ACTIVE) {
-    throw new BadRequestError('Only verified testers can be assigned to a project')
+    throw new BadRequestError(`${who} is not a verified tester, so cannot be assigned to a project`)
   }
   if (profile.user.status !== UserStatus.ACTIVE) {
-    throw new BadRequestError('That tester account is not active')
+    throw new BadRequestError(`${who}'s account is not active`)
   }
   if (!profile.ndaAcceptedAt) {
-    throw new BadRequestError('That tester has not accepted the NDA yet')
+    throw new BadRequestError(`${who} has not accepted the NDA yet`)
+  }
+}
+
+/**
+ * The same rule, asked by the tester about themselves when they accept an
+ * invitation: accepting puts them to work just as being assigned does. An
+ * invitation outlives the profile it was sent to, so a tester sent back to
+ * pending, or one invited before the NDA was required, could otherwise accept
+ * and start filing bugs. Worded for the tester, with the step left to do.
+ */
+export async function assertMayTakeWork(testerUserId: string): Promise<void> {
+  const profile = await prisma.testerProfile.findUnique({
+    where: { userId: testerUserId },
+    select: { status: true, ndaAcceptedAt: true },
+  })
+  if (profile?.status === TesterStatus.PENDING) {
+    throw new ForbiddenError(
+      'Your tester profile is not verified yet. Verify your email address, then accept the invitation.',
+    )
+  }
+  if (profile?.status !== TesterStatus.ACTIVE) {
+    throw new ForbiddenError('Your tester account is not active, so you cannot accept work now.')
+  }
+  if (!profile.ndaAcceptedAt) {
+    throw new ForbiddenError('Accept the NDA on your profile, then accept the invitation.')
   }
 }
 
@@ -1290,6 +1418,10 @@ export async function getTesterEngagementsForOrganisation(
    */
   organisationIds: readonly string[] | null,
   authorId: string,
+  /** The admin-side caller's own project scope (`projectScope`), so a Sub-Admin
+   *  without `project.read`, or held to their assigned projects, is not shown
+   *  projects their Projects list hides. */
+  projectWhere: Prisma.ProjectWhereInput = {},
 ) {
   if (organisationIds !== null && organisationIds.length === 0) return []
 
@@ -1313,6 +1445,7 @@ export async function getTesterEngagementsForOrganisation(
       project: {
         ...(organisationIds === null ? {} : { organisationId: { in: [...organisationIds] } }),
         deletedAt: null,
+        AND: [projectWhere],
       },
     },
     select: {

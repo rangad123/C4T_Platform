@@ -8,10 +8,11 @@ import { authenticate } from '../../middleware/authenticate.js'
 import { requirePermission } from '../../middleware/authorize.js'
 import { validate, validatedQuery } from '../../middleware/validate.js'
 import { recordAudit } from '../../lib/audit.js'
-import { BadRequestError, NotFoundError } from '../../lib/errors.js'
+import { BadRequestError, ForbiddenError, NotFoundError } from '../../lib/errors.js'
 import { buildMeta, buildOrderBy, paginationQuery, toSkipTake } from '../../lib/pagination.js'
 import { createNotification } from '../notifications/notifications.service.js'
 import { PERMISSIONS } from '../../config/permissions.js'
+import { isScopedSubAdmin } from '../../lib/access/scopes.js'
 
 /**
  * §2.2 "Manager Management" — internal managers and Sub-Admins overseeing
@@ -72,7 +73,8 @@ managersRouter.get('/', validate({ query: listQuery }), async (_req, res) => {
         lastName: true,
         role: true,
         status: true,
-        _count: { select: { projectsManaged: true } },
+        // Archived projects are hidden from the manager's list below, so the count leaves them out too.
+        _count: { select: { projectsManaged: { where: { project: { deletedAt: null } } } } },
       },
       orderBy: buildOrderBy(query.sort, query.order, MANAGER_SORT_FIELDS, 'createdAt'),
       ...toSkipTake(query),
@@ -89,7 +91,7 @@ managersRouter.get(
   validate({ params: z.object({ id: z.string().cuid() }) }),
   async (req, res) => {
     const assignments = await prisma.managerAssignment.findMany({
-      where: { managerId: param(req, 'id') },
+      where: { managerId: param(req, 'id'), project: { deletedAt: null } },
       select: {
         assignedAt: true,
         project: {
@@ -167,6 +169,28 @@ managersRouter.post(
 
     if (!manager) throw new BadRequestError('That user is not an admin or sub-admin')
     if (!project) throw new NotFoundError('Project')
+    // A Sub-Admin held to their assigned projects would widen their own scope
+    // by assigning themselves; someone else has to give them a project.
+    if (
+      managerId === req.user!.id &&
+      req.user!.role === Role.SUB_ADMIN &&
+      req.user!.permissions.includes(PERMISSIONS.PROJECT_SCOPE_TO_ASSIGNED)
+    ) {
+      const already = await prisma.managerAssignment.findUnique({
+        where: { managerId_projectId: { managerId, projectId } },
+        select: { id: true },
+      })
+      if (!already) {
+        throw new ForbiddenError(
+          'You are limited to your assigned projects, so you cannot assign yourself to another one',
+        )
+      }
+    }
+
+    const already = await prisma.managerAssignment.findUnique({
+      where: { managerId_projectId: { managerId, projectId } },
+      select: { managerId: true },
+    })
 
     const assignment = await prisma.managerAssignment.upsert({
       where: { managerId_projectId: { managerId, projectId } },
@@ -179,12 +203,16 @@ managersRouter.post(
       },
     })
 
-    await createNotification({
-      userId: managerId,
-      type: 'PROJECT_ASSIGNED',
-      title: `You are now managing "${project.title}"`,
-      link: `/app/admin/projects/${projectId}`,
-    })
+    // Told once, when they become the manager, and not when they assign
+    // themselves. Re-sending the form used to tell them again each time.
+    if (!already && managerId !== req.user!.id) {
+      await createNotification({
+        userId: managerId,
+        type: 'PROJECT_ASSIGNED',
+        title: `You are now managing "${project.title}"`,
+        link: `/app/admin/projects/${projectId}`,
+      })
+    }
 
     await recordAudit({
       req,
@@ -206,12 +234,25 @@ managersRouter.delete(
   }),
   async (req, res) => {
     const { managerId, projectId } = req.params as { managerId: string; projectId: string }
+    const user = req.user!
 
-    const existing = await prisma.managerAssignment.findUnique({
-      where: { managerId_projectId: { managerId, projectId } },
-      select: { id: true },
+    // A Sub-Admin held to their assigned projects removes managers only on
+    // those projects, and only an administrator removes an administrator
+    // (owner decision, round 9).
+    const existing = await prisma.managerAssignment.findFirst({
+      where: {
+        managerId,
+        projectId,
+        ...(isScopedSubAdmin(user)
+          ? { project: { managers: { some: { managerId: user.id } } } }
+          : {}),
+      },
+      select: { id: true, manager: { select: { role: true } } },
     })
     if (!existing) throw new NotFoundError('Manager assignment')
+    if (existing.manager.role === Role.ADMIN && user.role !== Role.ADMIN) {
+      throw new ForbiddenError('Only an administrator can remove an administrator from a project')
+    }
 
     await prisma.managerAssignment.delete({ where: { id: existing.id } })
     await recordAudit({

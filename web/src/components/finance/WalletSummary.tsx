@@ -23,6 +23,8 @@ export interface WalletBuild {
   id: string
   name: string
   status: string
+  /** The build, or its project, was removed. Listed only while funds are still locked for it. */
+  archived: boolean
   testerRewardMinor: string | null
   rewardsCurrency: string | null
   project: { id: string; reference: string; title: string }

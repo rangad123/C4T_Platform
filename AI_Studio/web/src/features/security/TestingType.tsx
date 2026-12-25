@@ -42,19 +42,22 @@ function NewSecurityProject() {
     const [error, setError] = useState("");
     const [problem, setProblem] = useState("");
     const [busy, setBusy] = useState(false);
+    // The project made by an earlier press whose testing type was not saved: the next press saves only the type (a second POST
+    // would be refused as a name already taken, or make a second project under another name).
+    const [made, setMade] = useState<string | null>(null);
     async function create(e: React.FormEvent) {
         e.preventDefault();
-        if (!name.trim()) return setError("Enter a name for the project, for example the client’s name.");
+        if (!made && !name.trim()) return setError("Enter a name for the project, for example the client’s name.");
         setError("");
         setProblem("");
         setBusy(true);
         try {
-            const id = (await api<{ id: string }>("/projects", { method: "POST", body: { name: name.trim() } })).id;
+            const id = made ?? (await api<{ id: string }>("/projects", { method: "POST", body: { name: name.trim() } })).id;
+            setMade(id);
             try {
                 await saveTestingType(id, "security");
             } catch (err) {
-                // The project exists; say so plainly and let the person set the type in Settings.
-                setProblem(`The project was made, but its testing type was not saved: ${describeApiError(err)} Set it under Settings.`);
+                setProblem(`The project was made, but its testing type was not saved: ${describeApiError(err)} Try again to save it.`);
                 setBusy(false);
                 return;
             }
@@ -74,7 +77,7 @@ function NewSecurityProject() {
             </div>
             <div className="field">
                 <label htmlFor="sec-project-name">Project name</label>
-                <input id="sec-project-name" className="input" value={name} onChange={(e) => setName(e.target.value)} aria-invalid={!!error} aria-describedby={error ? "sec-project-name-err" : undefined} placeholder="For example the client’s name" />
+                <input id="sec-project-name" className="input" disabled={Boolean(made)} value={name} onChange={(e) => setName(e.target.value)} aria-invalid={!!error} aria-describedby={error ? "sec-project-name-err" : undefined} placeholder="For example the client’s name" />
                 {error && (
                     <div className="error-text" id="sec-project-name-err">
                         {error}
@@ -82,13 +85,13 @@ function NewSecurityProject() {
                 )}
             </div>
             {problem && (
-                <Callout tone="danger" title="We couldn’t make the project">
+                <Callout tone="danger" title={made ? "The project is not set up for security yet" : "We couldn’t make the project"}>
                     {problem}
                 </Callout>
             )}
             <div className="row">
                 <Button type="submit" variant="primary" icon={ShieldCheck} loading={busy}>
-                    Create project
+                    {made ? "Try again" : "Create project"}
                 </Button>
             </div>
         </form>

@@ -5,7 +5,7 @@ import { serverFetch } from '@/lib/api/server'
 import { ApiError } from '@/lib/api/types'
 import { requireHrRole } from '@/lib/hrms/hr-session'
 import { loadDesignationOptions, loadManagerOptions, withStoredOption } from '@/lib/hrms/hr-catalog'
-import { currentFinancialYear, isValidFinancialYear } from '@/lib/hrms/financial-year'
+import { currentFinancialYear, isValidFinancialYear, nowInIndia } from '@/lib/hrms/financial-year'
 import { HrPageShell } from '@/components/hrms/HrPageShell'
 import { SectionTabs, resolveSection } from '@/components/admin/SectionTabs'
 import { Modal } from '@/components/admin/Modal'
@@ -189,7 +189,7 @@ export default async function HrAdminEmployeeDetailPage({
   const month =
     sp.month && Number(sp.month) >= 1 && Number(sp.month) <= 12
       ? Number(sp.month)
-      : new Date().getMonth() + 1
+      : nowInIndia().getMonth() + 1
 
   const employee = await loadEmployee(id)
   // Timesheet is only offered for employees expected to keep one — the same
@@ -423,7 +423,13 @@ export default async function HrAdminEmployeeDetailPage({
           month={month}
         />
       ) : section === 'leaves' ? (
-        <LeavesTab employeeId={employee.id} detailPath={detailPath} financialYear={financialYear} />
+        <LeavesTab
+          employeeId={employee.id}
+          detailPath={detailPath}
+          financialYear={financialYear}
+          // Nobody decides their own leave: another HR administrator does.
+          canDecide={viewer.id !== employee.id}
+        />
       ) : section === 'documents' ? (
         <DocumentsTab
           employeeId={employee.id}

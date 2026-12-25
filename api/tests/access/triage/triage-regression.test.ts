@@ -570,6 +570,34 @@ describe('a test run is reported', () => {
     expect(reg.suspectedRegressions.map((s) => s.testReportId)).not.toContain(fail.id)
   })
 
+  it('a retest case failed through "Failed — file a bug" is a failed retest too', async () => {
+    const { issueId, cases } = await issueInRetest(1)
+    await prisma.testCaseAssignment.create({
+      data: { testCaseId: cases[0]!.id, testerId: w.testerActive.id },
+    })
+    const res = await tester.post('/v1/bugs', {
+      projectId: w.projectA.id,
+      buildId: w.projectA.buildId,
+      testCaseId: cases[0]!.id,
+      title: 'The retest still fails',
+      description: 'The fix did not hold on this build',
+      stepsToReproduce: '1. Run the case 2. Watch it fail',
+      expectedResult: 'The case passes',
+      actualResult: 'The case fails',
+      severity: 'HIGH',
+    })
+    expect(res.status, JSON.stringify(res.body)).toBe(201)
+    await waitFor('the failed retest event', () =>
+      Promise.resolve(
+        notified.some(
+          (e) =>
+            (e as { kind?: string; issueId?: string }).kind === 'retestFailed' &&
+            (e as { issueId?: string }).issueId === issueId,
+        ),
+      ),
+    )
+  })
+
   it("another project's issue holding the same case id in its set is never told", async () => {
     const a = await issueInRetest(1)
     const b = await makeIssue(w, { project: 'B' })

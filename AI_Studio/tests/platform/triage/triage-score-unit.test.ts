@@ -63,10 +63,11 @@ describe("scoreDeterministic", () => {
         expect(scoreDeterministic(a, a)).toBeNull();
     });
 
-    it("a duplicate link a person made is likely; a component or page alone is related with low confidence", () => {
+    it("a duplicate link a person made is likely; a page alone is related with low confidence, a component alone nothing (owner r8-5)", () => {
         expect(scoreDeterministic(facts({ bugId: "a", duplicateOfId: "b" }), facts({ bugId: "b" }))!.kind).toBe("likely");
+        expect(scoreDeterministic(facts({ bugId: "a", components: ["Checkout"] }), facts({ bugId: "b", components: ["checkout"] }))).toBeNull();
         for (const [x, y] of [
-            [{ components: ["Checkout"] }, { components: ["checkout"] }],
+            [{ urls: ["https://shop.test/cart/"], components: ["Checkout"] }, { urls: ["https://shop.test/cart"], components: ["checkout"] }],
             [{ urls: ["https://shop.test/cart/"] }, { urls: ["https://shop.test/cart"] }],
         ] as [Partial<MatchFacts>, Partial<MatchFacts>][]) {
             const v = scoreDeterministic(facts({ bugId: "a", ...x }), facts({ bugId: "b", ...y }))!;
@@ -99,13 +100,13 @@ describe("mergeAiVerdicts", () => {
         expect(out[0]!.explanation).toContain("pay button");
     });
 
-    it("never lowers, repeats or overrides a verdict, and drops unshown or unexplained candidates", () => {
+    it("never repeats or overrides a verdict, and drops unshown or unexplained candidates", () => {
         expect(
             mergeAiVerdicts(
                 [related, exact, placeholder("p")],
                 [
-                    { candidateBugId: "rel", kind: "independent", confidence: 90, explanation: "unrelated" },
                     { candidateBugId: "rel", kind: "related", confidence: 90, explanation: "related" },
+                    { candidateBugId: "rel", kind: "independent", confidence: 90, explanation: "unrelated, but said second" },
                     { candidateBugId: "ex", kind: "likely", confidence: 90, explanation: "x" },
                     { candidateBugId: "not-shown", kind: "likely", confidence: 90, explanation: "x" },
                     { candidateBugId: "p", kind: "likely", confidence: 90, explanation: "   " },

@@ -12,6 +12,7 @@ import { isProjectOpenForWork } from '../projects/projects.service.js'
 import { authorize, can } from '../../lib/access/policy.js'
 import { isAdminSide } from '../../middleware/authorize.js'
 import type { RelationSet } from '../../lib/access/relations.js'
+import { bugScope } from '../../lib/access/scopes.js'
 import { createNotifications } from '../notifications/notifications.service.js'
 import { onTestReportCreated } from '../triage/regression/index.js'
 import { TEST_CASE_SORT_FIELDS, type ListTestCasesQuery } from './testing.schema.js'
@@ -123,6 +124,31 @@ function isPlainTesterOn(relations: RelationSet): boolean {
   )
 }
 
+/**
+ * `testcase.read` comes from a roster row on ANY build of the project, so a tester on build A could read
+ * build B's summary, reviews and scenarios. A plain tester reads a build's own pages only when they hold an
+ * accepted, active or completed row on THAT build (owner decision, round 7 question 26). 404, as for a
+ * build they cannot see at all.
+ */
+export async function assertTesterOnBuild(
+  user: Express.AuthenticatedUser,
+  relations: RelationSet,
+  buildId: string,
+): Promise<void> {
+  if (!isPlainTesterOn(relations)) return
+  const row = await prisma.projectAssignment.findFirst({
+    where: {
+      buildId,
+      testerId: user.id,
+      status: {
+        in: [AssignmentStatus.ACCEPTED, AssignmentStatus.ACTIVE, AssignmentStatus.COMPLETED],
+      },
+    },
+    select: { id: true },
+  })
+  if (!row) throw new NotFoundError('Build')
+}
+
 function withoutEmail<T extends { email: string }>(person: T): Omit<T, 'email'> {
   const { email: _omit, ...rest } = person
   return rest
@@ -205,6 +231,7 @@ export async function listTestCases(user: Express.AuthenticatedUser, query: List
                   AssignmentStatus.COMPLETED,
                 ],
               },
+              build: { deletedAt: null },
             },
           },
         },
@@ -374,12 +401,21 @@ export async function assignTesters(
     )
   }
 
+  // Only the testers this call adds are told: assigning someone who already
+  // holds the case used to send them the same notice (and email) again.
+  const already = await prisma.testCaseAssignment.findMany({
+    where: { testCaseId, testerId: { in: testerIds } },
+    select: { testerId: true },
+  })
+  const held = new Set(already.map((a) => a.testerId))
+  const added = testerIds.filter((testerId) => !held.has(testerId))
+
   await prisma.testCaseAssignment.createMany({
     data: testerIds.map((testerId) => ({ testCaseId, testerId })),
     skipDuplicates: true,
   })
 
-  await createNotifications(testerIds, {
+  await createNotifications(added, {
     type: 'PROJECT_ASSIGNED',
     title: 'A test case has been assigned to you',
     /**
@@ -482,20 +518,31 @@ export async function createTestReport(
   })
   onTestReportCreated(report.id) // triage regression (P4R): detached, never throws
 
-  const [owners, managers] = await Promise.all([
-    prisma.organisationMember.findMany({
-      where: { organisationId: resolved.project.organisationId, orgRole: 'OWNER' },
-      select: { userId: true },
-    }),
-    prisma.managerAssignment.findMany({ where: { projectId }, select: { managerId: true } }),
-  ])
-  await createNotifications([...owners.map((o) => o.userId), ...managers.map((m) => m.managerId)], {
-    type: 'BUG_REPORTED',
-    title: `A test report (${input.result.toLowerCase()}) was filed`,
-    link: `/app/admin/projects/${projectId}?section=testing`,
+  // The managers review it. The customer sees only approved results, so they hear when it is
+  // approved (`reviewExecution`), not now (owner decision, round 9 question 9).
+  const managers = await prisma.managerAssignment.findMany({
+    where: { projectId },
+    select: { managerId: true },
   })
+  await createNotifications(
+    managers.map((m) => m.managerId),
+    {
+      type: 'BUG_REPORTED',
+      title: `A test report (${input.result.toLowerCase()}) was filed`,
+      link: testReportLink(projectId, testCase.buildId),
+      projectId,
+    },
+  )
 
   return report
+}
+
+/**
+ * Portal-agnostic: customers get it too, and an admin path sent them to a portal they cannot
+ * open. With the build: without it the page opens the default build's tab.
+ */
+export function testReportLink(projectId: string, buildId: string): string {
+  return `/app/projects/${projectId}?section=testing&buildId=${buildId}`
 }
 
 // ─── Test reviews ────────────────────────────────────────────────────────────
@@ -506,6 +553,7 @@ export async function listTestReviews(user: Express.AuthenticatedUser, buildId: 
   if (!resolved || !can(user, 'testcase.read', resolved.relations)) {
     throw new NotFoundError('Build')
   }
+  await assertTesterOnBuild(user, resolved.relations, buildId)
   return prisma.testReview.findMany({
     where: { buildId },
     select: {
@@ -561,6 +609,12 @@ export async function buildSummary(user: Express.AuthenticatedUser, buildId: str
   if (!resolved || !can(user, 'testcase.read', resolved.relations)) {
     throw new NotFoundError('Build')
   }
+  await assertTesterOnBuild(user, resolved.relations, buildId)
+
+  // Only the bugs the caller's own bug list shows: a tester's own reports
+  // (plus others' where the build allows it), and for a Sub-Admin without
+  // `bug.read` only their managed projects' bugs, as the project reports do.
+  const bugs: Prisma.BugWhereInput = { buildId, deletedAt: null, AND: [bugScope(user)] }
 
   const [
     testerCount,
@@ -582,18 +636,10 @@ export async function buildSummary(user: Express.AuthenticatedUser, buildId: str
         },
       },
     }),
-    prisma.bug.groupBy({ by: ['severity'], where: { buildId, deletedAt: null }, _count: true }),
-    prisma.bug.groupBy({ by: ['status'], where: { buildId, deletedAt: null }, _count: true }),
-    prisma.bug.groupBy({
-      by: ['type'],
-      where: { buildId, deletedAt: null, type: { not: null } },
-      _count: true,
-    }),
-    prisma.bug.groupBy({
-      by: ['reproducibility'],
-      where: { buildId, deletedAt: null },
-      _count: true,
-    }),
+    prisma.bug.groupBy({ by: ['severity'], where: bugs, _count: true }),
+    prisma.bug.groupBy({ by: ['status'], where: bugs, _count: true }),
+    prisma.bug.groupBy({ by: ['type'], where: { ...bugs, type: { not: null } }, _count: true }),
+    prisma.bug.groupBy({ by: ['reproducibility'], where: bugs, _count: true }),
     prisma.testCase.count({ where: { buildId, deletedAt: null } }),
     // Only approved executions count; newest first so the head per case is current.
     prisma.testReport.findMany({

@@ -1,11 +1,16 @@
-import { type Prisma, Role, UserStatus, TesterStatus } from '@prisma/client'
+import { type Prisma, OrgMemberRole, Role, UserStatus, TesterStatus } from '@prisma/client'
 import { prisma } from '../../lib/prisma.js'
 import { searchTerms } from '../../lib/search.js'
 import { hashPassword } from '../../lib/password.js'
 import { NotFoundError, BadRequestError, ConflictError, ForbiddenError } from '../../lib/errors.js'
 import { buildMeta, buildOrderBy, toSkipTake } from '../../lib/pagination.js'
-import { PERMISSION_CATALOGUE, DEFAULT_SUBADMIN_PERMISSIONS } from '../../config/permissions.js'
+import {
+  PERMISSION_CATALOGUE,
+  DEFAULT_SUBADMIN_PERMISSIONS,
+  PERMISSIONS,
+} from '../../config/permissions.js'
 import { sendVerificationEmail } from '../auth/auth.service.js'
+import { owedToTester } from '../transactions/transactions.routes.js'
 import {
   AI_STUDIO_CODE_PREFIX,
   assertGrantable,
@@ -16,6 +21,11 @@ import {
   type PermissionScope,
 } from './permission-rules.js'
 import { USER_SORT_FIELDS, type ListUsersQuery } from './users.schema.js'
+
+const CATALOGUE_CODES = new Set(PERMISSION_CATALOGUE.map((entry) => entry.code))
+
+/** The roles on customer teams; a team row on anyone else grants nothing. */
+const CUSTOMER_SIDE_ROLES: readonly Role[] = [Role.CUSTOMER, Role.USER]
 
 const userSelect = {
   id: true,
@@ -140,6 +150,46 @@ function assertMayGrant(
   }
 }
 
+/**
+ * `project.scope_to_assigned` takes access away, so leaving it out is the
+ * grant. A Sub-Admin held to their own projects cannot make or edit a
+ * Sub-Admin who is not, or they could sign in as that account unscoped.
+ * `codes` is the target Sub-Admin's whole back-office grant set.
+ */
+function assertKeepsScope(actor: Express.AuthenticatedUser, codes: readonly string[]): void {
+  if (actor.role === Role.ADMIN) return
+  if (
+    actor.permissions.includes(PERMISSIONS.PROJECT_SCOPE_TO_ASSIGNED) &&
+    !codes.includes(PERMISSIONS.PROJECT_SCOPE_TO_ASSIGNED)
+  ) {
+    throw new ForbiddenError(
+      `You are limited to your assigned projects, so any sub-admin you set up must keep ${PERMISSIONS.PROJECT_SCOPE_TO_ASSIGNED}`,
+    )
+  }
+}
+
+/**
+ * A Sub-Admin's starting grant. One made by a Sub-Admin held to their own
+ * projects starts held the same way.
+ */
+function defaultGrantFor(actor: Express.AuthenticatedUser): string[] {
+  return actor.role !== Role.ADMIN &&
+    actor.permissions.includes(PERMISSIONS.PROJECT_SCOPE_TO_ASSIGNED)
+    ? [...DEFAULT_SUBADMIN_PERMISSIONS, PERMISSIONS.PROJECT_SCOPE_TO_ASSIGNED]
+    : DEFAULT_SUBADMIN_PERMISSIONS
+}
+
+/**
+ * Making someone a Sub-Admin is `subadmin.manage`; `user.write` alone is not
+ * enough. So is undoing it: demoting or deleting one (owner decision, round 9).
+ */
+function assertMayMakeSubAdmin(actor: Express.AuthenticatedUser): void {
+  if (actor.role === Role.ADMIN) return
+  if (!actor.permissions.includes(PERMISSIONS.SUBADMIN_MANAGE)) {
+    throw new ForbiddenError(`Missing required permission: ${PERMISSIONS.SUBADMIN_MANAGE}`)
+  }
+}
+
 interface NewUser {
   email: string
   password: string
@@ -156,10 +206,12 @@ export async function createUser(actor: Express.AuthenticatedUser, input: NewUse
   if (actor.role !== Role.ADMIN && input.role === Role.ADMIN) {
     throw new ForbiddenError('Only an administrator can assign the administrator role')
   }
-  const grantCodes = input.permissionCodes?.length
-    ? input.permissionCodes
-    : DEFAULT_SUBADMIN_PERMISSIONS
-  if (input.role === Role.SUB_ADMIN) assertMayGrant(actor, grantCodes)
+  const grantCodes = input.permissionCodes?.length ? input.permissionCodes : defaultGrantFor(actor)
+  if (input.role === Role.SUB_ADMIN) {
+    assertMayMakeSubAdmin(actor)
+    assertMayGrant(actor, grantCodes)
+    assertKeepsScope(actor, grantCodes)
+  }
 
   const existing = await prisma.user.findUnique({
     where: { email: input.email },
@@ -268,9 +320,16 @@ export async function changeRole(actor: Express.AuthenticatedUser, id: string, r
   if (user.role === Role.ADMIN && role !== Role.ADMIN) {
     await assertNotLastAdmin(id)
   }
-  if (role === Role.SUB_ADMIN) assertMayGrant(actor, DEFAULT_SUBADMIN_PERMISSIONS)
+  const startingGrant = defaultGrantFor(actor)
+  if (role === Role.SUB_ADMIN || user.role === Role.SUB_ADMIN) assertMayMakeSubAdmin(actor)
+  if (role === Role.SUB_ADMIN) {
+    assertMayGrant(actor, startingGrant)
+  }
+  // Leaving the customer side drops the person's team rows (below).
+  if (!CUSTOMER_SIDE_ROLES.includes(role)) await assertNotLastOwnerOfATeam(id, false)
 
   return prisma.$transaction(async (tx) => {
+    if (user.role === Role.TESTER) await assertTesterOwedNothing(tx, id)
     // Grants the new role may not hold are dropped; see codesKeptOnRoleChange.
     // Leaving SUB_ADMIN still clears every grant, as it always has.
     const held = await tx.userPermission.findMany({
@@ -286,7 +345,20 @@ export async function changeRole(actor: Express.AuthenticatedUser, id: string, r
       })
     }
     if (role === Role.SUB_ADMIN && user.role !== Role.SUB_ADMIN) {
-      await grantPermissions(tx, id, DEFAULT_SUBADMIN_PERMISSIONS, actor.id)
+      await grantPermissions(tx, id, startingGrant, actor.id)
+    }
+    // Only staff manage projects (see managers.routes.ts). A manager row left
+    // on someone moved to CUSTOMER or TESTER still read as `project:manager`,
+    // the platform side's relation, on another organisation's project.
+    if (role !== Role.ADMIN && role !== Role.SUB_ADMIN) {
+      await tx.managerAssignment.deleteMany({ where: { managerId: id } })
+    }
+    // The mirror: only customer-side accounts are on customer teams (an
+    // invitation refuses testers and staff). A team row left on someone moved
+    // to TESTER or staff still read as `project:customer` on that team's
+    // projects, past any scope they are held to.
+    if (!CUSTOMER_SIDE_ROLES.includes(role)) {
+      await tx.organisationMember.deleteMany({ where: { userId: id } })
     }
     if (role === Role.TESTER) {
       // A verified email is what makes a tester active, so an account that
@@ -307,7 +379,34 @@ export async function changeRole(actor: Express.AuthenticatedUser, id: string, r
   })
 }
 
-export async function changeStatus(id: string, status: UserStatus) {
+/**
+ * A tester moved to another role while still owed money kept the balance on
+ * Pending payments, but nothing could be recorded for them any more: a payout
+ * names a tester account (owner decision 2026-12-25). Taken under the lock
+ * payouts and payout requests take, so neither lands between this check and
+ * the role change.
+ */
+async function assertTesterOwedNothing(tx: Prisma.TransactionClient, id: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`payout-request:${id}`}))`
+  const owed = await owedToTester(id, tx)
+  if (owed.length === 0) return
+  const amounts = owed
+    .map(({ currency, owedMinor }) =>
+      new Intl.NumberFormat('en-IN', { style: 'currency', currency }).format(
+        Number(owedMinor) / 100,
+      ),
+    )
+    .join(' and ')
+  throw new ConflictError(
+    `This tester is still owed ${amounts}. Pay it out before changing their role.`,
+  )
+}
+
+export async function changeStatus(
+  actor: Express.AuthenticatedUser,
+  id: string,
+  status: UserStatus,
+) {
   // No deletedAt restriction here, deliberately — an already-archived user
   // (deletedAt set) must still be reachable through this same action in
   // order to be reinstated.
@@ -317,8 +416,14 @@ export async function changeStatus(id: string, status: UserStatus) {
   })
   if (!user) throw new NotFoundError('User')
 
+  // Any status change of a Sub-Admin, reinstating included, as for demoting
+  // or deleting one (owner decision 46, round 9).
+  if (user.role === Role.SUB_ADMIN) assertMayMakeSubAdmin(actor)
   if (user.role === Role.ADMIN && status !== UserStatus.ACTIVE) {
     await assertNotLastAdmin(id)
+  }
+  if (status === UserStatus.SUSPENDED || status === UserStatus.ARCHIVED) {
+    await assertNotLastOwnerOfATeam(id, false)
   }
 
   return prisma.$transaction(async (tx) => {
@@ -341,22 +446,30 @@ export async function changeStatus(id: string, status: UserStatus) {
         data: { revokedAt: new Date(), revokedReason: 'account_suspended' },
       })
     }
-    await syncTesterArchivedState(tx, id, status)
+    await syncTesterProfileState(tx, id, status)
     return updated
   })
 }
 
 /**
- * Keeps a tester's profile archived in lock-step with their account.
- * ARCHIVED is never set directly on a TesterProfile (see `changeTesterStatus`
- * in testers.service.ts) — it only ever follows from the underlying account
- * being archived here or in `deleteUser`. Reinstating clears the hide-flag
- * and lands the profile at PENDING: restoring its exact prior status isn't
- * tracked anywhere, so "needs a fresh look" is the conservative choice.
- * `updateMany` rather than `update` because most users have no
- * TesterProfile at all, which should be a no-op, not a "not found" error.
+ * Keeps a tester's profile in step with their account, for archiving and
+ * for suspending (owner decision, 2026-12-24): the Users page and the Testers
+ * page must not disagree about whether someone can work.
+ *
+ * - Archived account: profile ARCHIVED and hidden. ARCHIVED is never set on a
+ *   profile directly (see `changeTesterStatus`).
+ * - Suspended account: profile SUSPENDED.
+ * - Account made active again: an archived or suspended profile comes back
+ *   ACTIVE when the email is verified (the rule that makes any tester active),
+ *   else PENDING.
+ * - Account set to pending: an archived or suspended profile comes back
+ *   PENDING.
+ *
+ * A profile that is neither archived nor suspended is left alone when the
+ * account goes active or pending. `updateMany` because most users have no
+ * profile at all, which is a no-op, not an error.
  */
-async function syncTesterArchivedState(
+async function syncTesterProfileState(
   tx: Prisma.TransactionClient,
   userId: string,
   status: UserStatus,
@@ -366,15 +479,27 @@ async function syncTesterArchivedState(
       where: { userId },
       data: { status: TesterStatus.ARCHIVED, deletedAt: new Date() },
     })
-  } else {
-    // Only a profile that is CURRENTLY archived is reinstated here — an
-    // unrelated status change (e.g. suspending an account) must not touch a
-    // tester profile that was never archived in the first place.
-    await tx.testerProfile.updateMany({
-      where: { userId, status: TesterStatus.ARCHIVED },
-      data: { status: TesterStatus.PENDING, deletedAt: null },
-    })
+    return
   }
+  if (status === UserStatus.SUSPENDED) {
+    await tx.testerProfile.updateMany({
+      where: { userId },
+      data: { status: TesterStatus.SUSPENDED, deletedAt: null },
+    })
+    return
+  }
+
+  const user = await tx.user.findUnique({
+    where: { id: userId },
+    select: { emailVerifiedAt: true },
+  })
+  const active = status === UserStatus.ACTIVE && Boolean(user?.emailVerifiedAt)
+  await tx.testerProfile.updateMany({
+    where: { userId, status: { in: [TesterStatus.ARCHIVED, TesterStatus.SUSPENDED] } },
+    data: active
+      ? { status: TesterStatus.ACTIVE, deletedAt: null, verifiedAt: new Date() }
+      : { status: TesterStatus.PENDING, deletedAt: null, verifiedAt: null },
+  })
 }
 
 /**
@@ -396,20 +521,30 @@ export async function resendVerificationEmail(id: string): Promise<void> {
   await sendVerificationEmail(user.id, user.email)
 }
 
-/** Soft delete. The row stays for audit and referential integrity. */
-export async function deleteUser(id: string) {
+/**
+ * Soft delete. The row stays for audit and referential integrity.
+ * `actor` is who asked: the person themselves when closing their own account.
+ */
+export async function deleteUser(actor: Express.AuthenticatedUser, id: string) {
   const user = await prisma.user.findFirst({
     where: { id, deletedAt: null },
     select: { id: true, role: true, email: true },
   })
   if (!user) throw new NotFoundError('User')
+  const self = actor.id === id
+  if (user.role === Role.SUB_ADMIN && !self) assertMayMakeSubAdmin(actor)
   if (user.role === Role.ADMIN) await assertNotLastAdmin(id)
+  await assertNotLastOwnerOfATeam(id, self)
 
   return prisma.$transaction(async (tx) => {
     await tx.session.updateMany({
       where: { userId: id, revokedAt: null },
       data: { revokedAt: new Date(), revokedReason: 'account_deleted' },
     })
+    // The address is released below, so the Google identity is too: left
+    // linked, it would keep pointing at this closed row, and "Continue with
+    // Google" would refuse that person for good instead of starting afresh.
+    await tx.oAuthAccount.deleteMany({ where: { userId: id } })
     const updated = await tx.user.update({
       where: { id },
       data: {
@@ -420,9 +555,53 @@ export async function deleteUser(id: string) {
       },
       select: { id: true, deletedAt: true },
     })
-    await syncTesterArchivedState(tx, id, UserStatus.ARCHIVED)
+    await syncTesterProfileState(tx, id, UserStatus.ARCHIVED)
     return updated
   })
+}
+
+/**
+ * A team keeps an owner (owner decision, round 9): the only owner of an
+ * organisation that still has other members cannot be closed, suspended, or
+ * moved off the customer side by a role change, or nobody on the customer
+ * side could invite or promote anyone again. Alone on the team, they can.
+ * Closed accounts, and rows left on testers or staff (which grant nothing,
+ * see relations.ts), count as neither owners nor members.
+ */
+async function assertNotLastOwnerOfATeam(userId: string, self: boolean): Promise<void> {
+  const owned = await prisma.organisationMember.findMany({
+    where: {
+      userId,
+      orgRole: OrgMemberRole.OWNER,
+      user: { deletedAt: null, role: { in: [...CUSTOMER_SIDE_ROLES] } },
+      organisation: { deletedAt: null },
+    },
+    select: {
+      organisation: {
+        select: {
+          name: true,
+          members: {
+            where: {
+              userId: { not: userId },
+              user: { deletedAt: null, role: { in: [...CUSTOMER_SIDE_ROLES] } },
+            },
+            select: { orgRole: true },
+          },
+        },
+      },
+    },
+  })
+  const stuck = owned.find(
+    ({ organisation: { members } }) =>
+      members.length > 0 && !members.some((m) => m.orgRole === OrgMemberRole.OWNER),
+  )
+  if (!stuck) return
+  const name = stuck.organisation.name
+  throw new ConflictError(
+    self
+      ? `You are the only owner of ${name}, which has other members. Make one of them an owner before you close your account.`
+      : `This person is the only owner of ${name}, which has other members. Make one of them an owner first.`,
+  )
 }
 
 async function assertNotLastAdmin(excludingUserId: string): Promise<void> {
@@ -454,7 +633,12 @@ export async function listPermissionCatalogue(grantableTo?: Role) {
     select: { id: true, code: true, group: true, label: true, description: true },
   })
   // Fall back to the in-code catalogue if the table has not been seeded yet.
-  const catalogue = permissions.length > 0 ? permissions : PERMISSION_CATALOGUE
+  // A row whose code left the catalogue (tester.write) is not offered: the
+  // table is never pruned automatically (see syncPermissionCatalogue).
+  const catalogue =
+    permissions.length > 0
+      ? permissions.filter((permission) => CATALOGUE_CODES.has(permission.code))
+      : PERMISSION_CATALOGUE
   return grantableTo
     ? catalogue.filter((permission) => isGrantable(grantableTo, permission.code))
     : catalogue
@@ -512,6 +696,9 @@ export async function setUserPermissions(
       codes,
       current.map((grant) => grant.code),
     )
+    // An AI Studio-only save leaves the back-office codes, the scope among
+    // them, as they are.
+    if (user.role === Role.SUB_ADMIN && scope !== 'ai_studio') assertKeepsScope(actor, codes)
   }
 
   const outside = codes.filter((code) => !inScope(scope, code))
@@ -548,7 +735,8 @@ async function grantPermissions(
   if (codes.length === 0) return
 
   const permissions = await tx.permission.findMany({
-    where: { code: { in: codes } },
+    // Only codes still in the catalogue: a retired code's row may still exist.
+    where: { code: { in: codes.filter((code) => CATALOGUE_CODES.has(code)) } },
     select: { id: true, code: true },
   })
 

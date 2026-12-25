@@ -101,9 +101,11 @@ export async function saveContentAction(formData: FormData): Promise<void> {
 export async function saveSeoAction(formData: FormData): Promise<void> {
   const id = formTrimmed(formData, 'id')
 
+  // Sent blank too: `|| undefined` dropped a cleared box from the PATCH, so an
+  // override once set could never be removed. The API stores a blank as null.
   const body = {
-    seoTitle: formTrimmed(formData, 'seoTitle') || undefined,
-    seoDescription: formTrimmed(formData, 'seoDescription') || undefined,
+    seoTitle: formTrimmed(formData, 'seoTitle'),
+    seoDescription: formTrimmed(formData, 'seoDescription'),
   }
 
   let post: PostResponse
@@ -164,7 +166,14 @@ export async function schedulePostAction(formData: FormData): Promise<void> {
       body: { scheduledAt },
     })
   } catch (err) {
-    const code = err instanceof ApiError && err.status === 400 ? 'not_ready' : 'failed'
+    // A time already past is its own 400; it used to say the post lacked a
+    // category or image, beside a form that only enables with both present.
+    const code =
+      err instanceof ApiError && err.status === 400
+        ? err.message.includes('in the future')
+          ? 'schedule_past'
+          : 'not_ready'
+        : 'failed'
     redirectWithNotice(id, code)
   }
 
