@@ -7,8 +7,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { REPO_ROOT } from "../../../src/config.js";
-import { agentReportFileName, findingNext, renderAgentReportHtml } from "../../../src/platform/reports/agent-report-html.js";
+import { agentReportFileName, renderAgentReportHtml } from "../../../src/platform/reports/agent-report-html.js";
 import { apiDetailHtml } from "../../../src/platform/reports/api-report.js";
+import { findingNext } from "../../../src/platform/reports/writing.js";
 import type { ApiOutcome, ApiTestRow } from "../../../src/platform/agent-outcomes/api.js";
 import { JOB, sampleReport } from "../../fixtures/agent-report-sample.js";
 

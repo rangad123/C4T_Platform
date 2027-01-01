@@ -8,7 +8,7 @@ import { ACCESS_FAILURE_PREFIX } from "../engine/identity/access.js";
 import { INPUT_FAILURE_PREFIX } from "../engine/inputs/checks.js";
 import { VISION_FAILURE_PREFIX } from "../engine/vision/verdict.js";
 import { PERFORMANCE_FAILURE_PREFIX } from "../engine/performance/checks.js";
-import { LATENCY_FAILURE_PREFIX } from "../engine/performance/latency.js";
+import { LATENCY_FAILURE_PREFIX, SPEED_CHECK_SERVER_ERROR } from "../engine/performance/latency.js";
 import { LOAD_FAILURE_PREFIX } from "../engine/performance/load.js";
 import { SECURITY_FAILURE_PREFIX } from "../engine/security/checks.js";
 import { SEVERITIES, type Severity } from "../engine/validation/severity.js";
@@ -53,6 +53,8 @@ export interface CiTest {
     link?: string;
     /** Set while the test is in quarantine: it still runs and is reported, but its failure decides nothing. */
     quarantine?: { reason: string; expiresAt: string };
+    /** It failed, and a person marked the problem "not a bug" on the platform: the test counts as passed, with their reason here. */
+    notABug?: { reason: string };
     /** Not run: held because a shared part it uses changed after approval. It fails the gate, unlike a first draft. */
     heldBack?: true;
     evidence: EvidenceItem[];
@@ -114,6 +116,7 @@ export function categorize(reason: string | undefined): FindingCategory {
     if (r.includes(SECURITY_FAILURE_PREFIX)) return "security-check";
     if (r.includes(HEALTH_FAILURE_PREFIX)) return "page-health";
     if (r.includes(LOAD_FAILURE_PREFIX)) return "load";
+    if (SPEED_CHECK_SERVER_ERROR.test(r)) return "server-error";
     if (r.includes(PERFORMANCE_FAILURE_PREFIX) || r.includes(LATENCY_FAILURE_PREFIX)) return "performance";
     if (r.includes(INPUT_FAILURE_PREFIX)) return "input-handling";
     if (r.includes(CONTRACT_FAILURE_PREFIX)) return "api-contract";
@@ -162,6 +165,9 @@ export function nothingRan(tests: CiTest[], failOnFailedValidation = true): stri
     return `No tests were executed. (${held ?? "Mobile tests need an emulator and are skipped by this command."})`;
 }
 
+/** Tests that count as passed because a person marked what they found "not a bug": said in every output, never hidden. */
+export const notABugTests = (tests: CiTest[]): CiTest[] => tests.filter((t) => t.outcome === "passed" && t.notABug);
+
 /** A quarantined test that did not pass: reported, but it decides nothing. */
 export const isQuarantinedFailure = (t: CiTest): boolean => Boolean(t.quarantine) && (t.outcome === "finding" || t.outcome === "failed");
 
@@ -193,6 +199,7 @@ interface ApiTestSummary {
     severity: { severity: Severity; basis: string } | null;
     attempts: number;
     quarantine?: { reason: string; expiresAt: string };
+    notABug?: { reason: string };
 }
 interface ApiTestDetail {
     executions: Array<{ jobId?: string | null; status?: string; error?: string | null; durationMs: number | null; steps: Array<{ index: number; title: string; status: string }>; artifacts: Array<{ id: string; kind: string }> }>;
@@ -237,7 +244,7 @@ export async function collectTests(client: ApiClient, projectId: string, opts: C
     const madeHere = new Set((await client.json<Array<{ id: string }>>("GET", `/projects/${projectId}/tests?jobId=${encodeURIComponent(opts.jobId)}`)).map((t) => t.id));
     const out: CiTest[] = [];
     for (const s of summaries) {
-        const outcome: TestOutcome = s.validationStatus === "VALIDATED" ? "passed" : s.validationStatus === "NEEDS_REVIEW" ? "finding" : s.validationStatus === "FAILED_VALIDATION" ? "failed" : "not_run";
+        const outcome: TestOutcome = s.validationStatus === "VALIDATED" ? "passed" : s.validationStatus === "NEEDS_REVIEW" ? (s.notABug ? "passed" : "finding") : s.validationStatus === "FAILED_VALIDATION" ? "failed" : "not_run";
         const test: CiTest = {
             id: s.id,
             testId: s.testId,
@@ -253,6 +260,7 @@ export async function collectTests(client: ApiClient, projectId: string, opts: C
             attempts: s.attempts,
             evidence: [],
             ...(opts.platformUrl ? { link: `${opts.platformUrl.replace(/\/+$/, "")}/#/tests/${s.id}` } : {}),
+            ...(s.notABug ? { notABug: { reason: s.notABug.reason } } : {}),
             ...(s.quarantine ? { quarantine: { reason: s.quarantine.reason, expiresAt: s.quarantine.expiresAt } } : {}),
         };
         // A test case this analysis wrote is left for a person to run (orchestrator runsTestCases): said so, not "not run in this run".

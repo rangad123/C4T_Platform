@@ -35,7 +35,6 @@ export interface SectionBuilder<T, I extends EvidenceSource = EvidenceSource> {
     sections(o: T, ev: I): ReportSection[];
     findings(o: T, ev: I): ReportFinding[];
     limitations(o: T, ev: I): Claim[];
-    metrics(o: T): Record<string, number>;
     verdict(o: T): Verdict;
     /** Its findings are already one per problem: no patterns are looked for among them. */
     grouped?: boolean;
@@ -137,7 +136,6 @@ export async function composeAgentReport<I extends EvidenceSource>(ctx: AgentOut
     const runIds = runRefs.map((r) => r.id);
 
     const headlineLine = module.headline(outcome);
-    const metrics = builder?.metrics(outcome) ?? {};
     // The problems the outcome itself holds: the floor of what the report lists, whatever the builder does (RQ-F: completeness).
     const numberOf = (jobId: string) => covered.find((c) => c.job.id === jobId)?.number;
     const floor = fallbackFindings(ctx.agentId, outcome, scope.runs.map((r) => r.jobId), numberOf);
@@ -165,7 +163,6 @@ export async function composeAgentReport<I extends EvidenceSource>(ctx: AgentOut
         generatedAt: (opts.now ?? new Date()).toISOString(),
         scope,
         summary: { headline: "", verdict, claims: [], author: "rules" },
-        metrics,
         sections: nothing ? [] : [scopeSection(scope, covered[0]?.job, runIds, checked), ...folded.sections],
         findings,
         recommendations: [...folded.recommendations, ...findingRecommendations(findings)],
@@ -409,7 +406,6 @@ function notStartedReport(ctx: AgentOutcomeCtx, job: JobRow, number: number, now
         generatedAt: now.toISOString(),
         scope,
         summary: { headline: `Not tested: ${why}`, verdict: "not-run", claims: [notTested], author: "rules" },
-        metrics: {},
         sections: [],
         findings: [],
         recommendations: [],
@@ -596,7 +592,7 @@ function tidy(r: AgentReport): void {
         .filter((s) => !seenIds.has(s.id) && (seenIds.add(s.id), true))
         .map((s, i) => ({ s, i }))
         .sort((a, b) => (KIND_ORDER[a.s.kind] ?? 6) - (KIND_ORDER[b.s.kind] ?? 6) || a.i - b.i)
-        .map(({ s }) => ({ ...s, ...(s.findings ? { findings: s.findings.filter((id) => r.findings.some((f) => f.id === id)) } : {}) }));
+        .map(({ s }) => ({ ...s }));
     // One copy of each sentence in the report's prose. The summary keeps its own (it is read alone); after it, the first place a
     // sentence comes in reading order (sections, limitations, recommendations) keeps it, and later copies are dropped. A finding's own
     // facts are deduped within that finding only: two findings can rest on the same words ("/basics: 1 element, first html") and each
@@ -611,27 +607,12 @@ function tidy(r: AgentReport): void {
     // A next step cut from the list goes back onto the findings it was for, so no finding is left without one.
     for (const { findingIds, ...rec } of recs.slice(10))
         for (const f of r.findings) if (findingIds?.includes(f.id) && !f.recommendation && !r.recommendations.some((c) => c.findingIds?.includes(f.id))) f.recommendation = rec;
-    // A finding is listed in one section: the first that names it.
-    const listed = new Set<string>();
-    for (const s of r.sections) if (s.findings) s.findings = s.findings.filter((id) => !listed.has(id) && (listed.add(id), true));
     // A table with no rows (a clean run's "problems by kind") is only its headers: left out, the section's sentence says it.
     for (const s of r.sections) if (s.table && !s.table.rows.length) delete s.table;
     // A problem several runs saw is one row: rows that read the same are one, with the evidence of each.
     for (const s of r.sections) if (s.kind === "findings" && s.table) s.table = { ...s.table, rows: sameRowsOnce(s.table.rows) };
     for (const s of r.sections) if (s.kind !== "scope" && s.title === SCOPE_TITLE) s.title = `${SCOPE_TITLE}, in detail`;
-    r.sections = r.sections.filter((s) => s.claims.length || s.table || s.findings?.length);
-    // Every finding is in some section: one the builder left unplaced goes into a "Findings" section.
-    const placed = new Set(r.sections.flatMap((s) => s.findings ?? []));
-    const loose = r.findings.filter((f) => !placed.has(f.id)).map((f) => f.id);
-    if (loose.length) {
-        const sec: ReportSection = { id: "findings", kind: "findings", title: "Findings", claims: [], findings: loose };
-        const existing = r.sections.find((s) => s.id === "findings");
-        if (existing) existing.findings = [...(existing.findings ?? []), ...loose];
-        else {
-            const after = r.sections.findIndex((s) => (KIND_ORDER[s.kind] ?? 6) > KIND_ORDER.findings!);
-            r.sections.splice(after < 0 ? r.sections.length : after, 0, sec);
-        }
-    }
+    r.sections = r.sections.filter((s) => s.claims.length || s.table);
 }
 
 type Rows = NonNullable<ReportSection["table"]>["rows"];

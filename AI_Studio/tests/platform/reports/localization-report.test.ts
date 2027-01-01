@@ -68,7 +68,6 @@ describe("the Localization report", () => {
         expect(cov.claims[0]!.text).toBe("2 pages checked in 2 languages: en and de. en is the baseline the others are compared with.");
         const rows = Object.fromEntries(cov.table!.rows.map((row) => [row.cells.page, row.cells]));
         expect(rows["/about"]).toMatchObject({ checked: "de, en", review: 1 });
-        expect(r.metrics).toMatchObject({ pages: 2, locales: 2, findingsToReview: 2 });
         expect(r.limitations.map((c) => c.text).join(" ")).toContain("not as a failed check");
         // The key findings are the whole list: no second table of them, and no patterns among findings that are already one per problem.
         expect(r.sections.filter((x) => x.claims.length || x.table).map((x) => x.id)).toEqual(["scope", "l10n-coverage"]);
@@ -93,7 +92,8 @@ describe("the Localization report", () => {
         partial.scan.config.locales = ["en", "de", "fr"];
         partial.verdict.exitCode = 2;
         partial.scan.errors = ["http://127.0.0.1:4100/fr/: HTTP 404", "http://127.0.0.1:4100/fr/about: HTTP 404"];
-        partial.findings = [];
+        // A long page read only in part: said in the same limitation, in plain words, without the engine's own.
+        partial.findings = [{ ...partial.findings[0], subcategory: "not-checked", actual: "leak-budget", description: "The text-leak check ran out of its in-page time budget: 638 text node(s) were not checked." }];
         const { pid, runs } = await seedL10nReports(platform, "fr not opened", [partial]);
         const r = await report(runs[0]!, pid);
         expect(r.summary.verdict).toBe("incomplete");
@@ -101,8 +101,9 @@ describe("the Localization report", () => {
         expect(r.summary.claims.map((c) => c.text)).toEqual(["Nothing to review, 2 pages in 2 languages."]);
         expect(r.sections.find((x) => x.id === "scope")!.claims[0]!.text).toContain("checked 2 pages in 2 languages (en and de)");
         expect(r.sections.find((x) => x.id === "l10n-coverage")!.claims[0]!.text).toBe("2 pages checked in 2 languages: en and de. en is the baseline the others are compared with.");
-        expect(r.metrics.locales).toBe(2);
         expect(r.limitations.map((c) => c.text).join("\n")).toContain("What went wrong: http://127.0.0.1:4100/fr/: HTTP 404");
+        expect(r.limitations.filter((c) => c.text.includes("1 long page was only read in part."))).toHaveLength(1);
+        expect(JSON.stringify(r)).not.toContain("text-leak");
     });
 
     it("only one language really checked: said, though two were chosen", async () => {

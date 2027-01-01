@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import type { AccessibilityOutcome } from "../../../src/platform/agent-outcomes/accessibility.js";
+import { problemsOf } from "../../../src/platform/agent-outcomes/api-problems.js";
 import { inWords, type ApiOutcome, type ApiTestRow } from "../../../src/platform/agent-outcomes/api.js";
 import type { PerformanceOutcome } from "../../../src/platform/agent-outcomes/performance.js";
 import type { ResponsiveOutcome } from "../../../src/platform/agent-outcomes/responsive-ui.js";
@@ -12,10 +13,12 @@ import { statedExpectation } from "../../../src/platform/agent-outcomes/security
 import type { UxOutcome } from "../../../src/platform/agent-outcomes/ux.js";
 import type { CaseOutcome } from "../../../src/platform/cases/outcome-types.js";
 import type { Claim, EvidenceRef, ReportSection } from "../../../src/platform/reports/agent-report.js";
+import { apiDetailHtml } from "../../../src/platform/reports/api-report.js";
 import { rulesSummary } from "../../../src/platform/reports/compose.js";
 import type { EvidenceIndex } from "../../../src/platform/reports/evidence.js";
+import { fallbackFindings } from "../../../src/platform/reports/fallback.js";
 import { REPORT_SECTIONS } from "../../../src/platform/reports/sections/index.js";
-import { splitProblem } from "../../../src/platform/reports/sections/security.js";
+import { splitProblem } from "../../../src/platform/agent-outcomes/security-words.js";
 import { addressIn, endpointIn, firstLine } from "../../../src/platform/reports/sections/util.js";
 import { SIGNED_IN_401_REASON } from "../../../src/engine/evidence/failure-facts.js";
 
@@ -95,7 +98,6 @@ describe("Test Case Generation", () => {
         expect(r.section("tcg-traceability")!.table!.rows[0]!.cells).toEqual({ ref: "R3", title: "Refunds within 30 days" });
         expect(r.section("tcg-case-gaps")!.table!.rows.map((x) => x.cells.id)).toEqual(["TC-003"]);
         expect(r.b.verdict(o)).toBe("problems-found");
-        expect(r.b.metrics(o)).toMatchObject({ cases: 3, nodesWithoutCases: 1, boundaryCases: 1, invalidCases: 1, linkedCases: 2, uncoveredRequirements: 1, incompleteCases: 1 });
         expect(r.findings).toEqual([]);
     });
     it("says which test cases may be the same, and counts them all; nothing when none are", () => {
@@ -129,7 +131,6 @@ describe("Test Case Generation", () => {
         const r = build("test-generation", t);
         expect(r.text).toContain("3 of 4 pages and requirement areas have at least one test case (75%). Pages that differ only by a number or a query");
         expect(r.text).toContain("No test case covers /help.");
-        expect(r.b.metrics(t)).toMatchObject({ nodesWithoutCases: 1 });
         expect(r.section("tcg-coverage")!.table!.rows.filter((x) => x.tone === "warn").map((x) => x.cells.node)).toEqual(["/help"]);
     });
 });
@@ -166,7 +167,37 @@ describe("API", () => {
         expect(r.text).toContain("Why API-002 failed: Expected HTTP 401, got 200");
         expect(r.text).not.toMatch(/expect\(received\)|automatic repair/);
         expect(r.b.verdict(o)).toBe("problems-found");
-        expect(r.b.metrics(o)).toMatchObject({ endpoints: 4, endpointsFailing: 3, verifiedFindings: 1, contractDiffers: 1, serverErrors: 1 });
+    });
+    it("two verified findings with one cause on one call are one problem, as on the page, with the evidence and test of each", () => {
+        const fail = (n: number) => row({ testId: `q${n}`, testKey: `API-03${n}`, title: `POST /items: refuses bad input ${n}`, method: "POST", path: "/items", expectedStatus: "400", result: "fail", answered: [201], got: 201, contract: "not-checked", checks: ["validation"], evidence: { request: { method: "POST", path: "/items", query: null, body: `{"n":${n}}` }, response: { statuses: [201], reason: "Expected 400, got 201" } } });
+        const found = (n: number, severity: string) => ({ ...o.findings[0]!, id: `g${n}`, testId: `q${n}`, endpoint: "POST /items", title: `POST /items accepts bad input ${n}`, severity, expected: `HTTP 400 for input ${n}`, observed: "HTTP 201", reproduced: { same: n, of: 3 } });
+        const tests = [fail(1), fail(2), row({ testId: "other", testKey: "API-039", method: "GET", path: "/broken", result: "fail", answered: [500], got: 500, contract: "not-checked" })];
+        const findings = [found(1, "low"), found(2, "high"), { ...found(3, "medium"), testId: "other", endpoint: "GET /broken", title: "GET /broken answers 500" }];
+        const two: ApiOutcome = { ...o, tests, findings, problems: problemsOf(tests, findings) };
+        const r = build("api", two);
+        expect(r.findings).toHaveLength(two.problems!.length);
+        const f = r.findings.find((x) => x.testIds)!;
+        expect(f).toMatchObject({ id: "g2", findingId: "g2", severity: "high", verified: true, title: two.problems!.find((p) => p.testIds.length === 2)!.title, affected: ["POST /items"], testIds: ["q2", "q1"], reproduction: null });
+        expect(f.confidenceBasis).toBe("API-032: 2 of 3 attempts failed the same way; API-031: 1 of 3 attempts failed the same way");
+        expect(f.evidence).toEqual(expect.arrayContaining(["finding:g1", "finding:g2", "test:q1", "test:q2", "res:q1:0", "res:q2:0"]));
+        expect(f.claims.map((c) => c.text)).toEqual(expect.arrayContaining(["Expected: HTTP 400 for input 1", "Expected: HTTP 400 for input 2"]));
+        // The floor the composer adds missed problems from finds each of them covered, and the appendix links both tests to the one finding.
+        const floor = fallbackFindings("api", two, [RUN], () => 1).findings;
+        expect(floor.every((x) => r.findings.some((y) => y.testId === x.testId || y.testIds?.includes(x.testId!)))).toBe(true);
+        const html = apiDetailHtml(two, r);
+        expect(html.match(/<a href="#f-1">Finding 1<\/a>/g)).toHaveLength(2);
+        expect(html).not.toContain("Verified findings");
+    });
+    it("says once why the test account was not signed in and what to do, when the run kept the reason", () => {
+        const signInWhy = "The sign-in page has a captcha, which a test cannot solve.";
+        const t401 = (n: number, why?: string) => ({ ...row({ testId: `w${n}`, testKey: `API-04${n}`, path: `/w${n}`, result: "fail", answered: [401], got: 401, couldNotValidate: true, signIn: "never" }), ...(why ? { signInWhy: why } : {}) });
+        const said = (tests: ApiTestRow[]) => build("api", { ...o, tests, findings: [] }).limitations.map((c) => c.text).filter((x) => x.startsWith("API-041 and API-042"));
+        const tests = [t401(1, signInWhy), t401(2, signInWhy)];
+        // The next step is the one the page gives.
+        const fix = problemsOf(tests, []).find((p) => p.kind === "sign-in")!.fix;
+        expect(said(tests)).toEqual([`API-041 and API-042 were answered as not signed in, so they say nothing about the application. ${signInWhy} ${fix}`]);
+        // A run that kept no reason: the general advice.
+        expect(said([t401(1), t401(2)])).toEqual([expect.stringContaining("Check that this sign-in works and that the API accepts its session")]);
     });
     it("names each failed check by its test, and says the signed-in-401 advice once, under limitations (RQ-G)", () => {
         const reason = SIGNED_IN_401_REASON;
@@ -263,7 +294,7 @@ describe("Security", () => {
         expect(r.findings.map((f) => [f.id, f.verified])).toEqual([["f2", true], ["check:s1", false], ["check:s3", false]]);
         expect(r.findings[1]!.recommendation!.text).toBe("Add a Content-Security-Policy header (start with default-src 'self').");
         expect(r.findings[0]!.recommendation!.text).toContain("Enforce the access rule on the server for GET /api/orders/ord-1001");
-        expect(r.section("security-risks")!.table!.rows.map((x) => x.cells.where)).toEqual(["/", "GET /api/profile"]);
+        expect(r.section("security-risks")!.table!.rows.map((x) => x.cells.where)).toEqual(["GET /api/orders/ord-1001", "/", "GET /api/profile"]);
         // A finding is named by what is wrong, never by the check's passing sentence.
         expect(r.findings.slice(1).map((f) => f.title)).toEqual(["The browser is not told which scripts may run", "GET /api/profile returns a password"]);
         expect(r.text).toContain("1 problem is not verified yet");
@@ -369,7 +400,6 @@ describe("UX", () => {
         expect(r.text).toContain("Broken links on / and /about: 2 in all");
         expect(r.text).toContain("AI screen review was off");
         expect(r.text).toContain("do not follow a journey");
-        expect(r.b.metrics(o)).toMatchObject({ brokenLinks: 2, scriptErrors: 1 });
         // The same link on both pages is one thing to fix, as the agent's page says.
         const twice = build("ux", { ...o, pages: [page("/", "u1", [links("/old")]), page("/about", "u2", [links("/old")])] });
         expect(twice.text).toContain("Broken links on / and /about: 2 in all, 1 different");
@@ -393,6 +423,12 @@ describe("Performance", () => {
         expect(r.limitations.map((c) => c.text)).toContainEqual(expect.stringMatching(/not from real visitors: .*Responsiveness to taps and typing \(INP\) needs real visitors, so Total Blocking Time \(TBT\) stands in for it/));
         expect(r.b.verdict(o)).toBe("problems-found");
         expect(r.findings[1]!.impact!.text).toMatch(/^Visitors wait in front of an unfinished page/);
+    });
+    it("a call that answered with a server error is said to have failed, never to be slow", () => {
+        const call = (endpoint: string, note: string, p95: number) => ({ testId: endpoint, endpoint, verdict: "over" as const, note, jobId: RUN, metrics: [{ metric: "p95", value: p95, unit: "ms", budget: 1000 }] });
+        const r = build("performance", { ...o, pages: [], calls: [call("GET /broken", "1 problem: this endpoint fails instead of answering (HTTP 500)", 20), call("GET /slow", "1 measurement is over budget for this endpoint", 1200)] } as PerformanceOutcome);
+        expect(r.section("perf-calls")!.claims.map((c) => c.text)).toEqual(["1 call of 2 was over its time budget: GET /slow; 1 call of 2 answered with a server error: GET /broken."]);
+        expect(r.findings.map((f) => [f.id, f.severityBasis])).toEqual([["perf:call-error", "a server error (5xx)"], ["perf:call", "how far the worst one is over its target"]]);
     });
     it("a layout shift over its budget is said as content that moves, not as a wait (MM-LIVE B15)", () => {
         const cls = { ...page("/", "p3", 900, 40, "over"), metrics: [{ metric: "cls", value: 0.123, unit: "", budget: 0.1 }] };

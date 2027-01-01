@@ -8,9 +8,9 @@ import { XLSX_CONTENT_TYPE } from "../../shared/xlsx.js";
 import type { RouteCtx } from "../routes/types.js";
 
 /**
- * The outcome of a Test Case Generation project (founder 2026-11-19, PLAN.md "Outcome contract"; built in case-outcome.ts):
+ * The outcome of a Test Case Generation project (founder 2026-11-19, PLAN.md "Outcome contract"; built in cases/outcome.ts):
  *
- *   GET /api/projects/:id/outcome            → CaseOutcome (case-outcome-types.ts); caseAgent false and empty lists for other projects
+ *   GET /api/projects/:id/outcome            → CaseOutcome (cases/outcome-types.ts); caseAgent false and empty lists for other projects
  *   GET /api/projects/:id/outcome?run=<job>  → the same shape for one run: what that run found (case-run-outcome.ts), 404 for a run that is not one of the project's
  *   GET /api/projects/:id/outcome?counts=1   → CaseOutcomeCounts: the runs and two counts, for the Projects row
  *   GET /api/projects/:id/outcome/workbook   → the three-sheet workbook (case-workbook.ts), as `<project name> test cases.xlsx`

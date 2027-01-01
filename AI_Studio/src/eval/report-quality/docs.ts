@@ -129,7 +129,6 @@ export interface AgentReportLike {
     agentId: string;
     title: string;
     summary: { headline: string; verdict: string; claims: ClaimLike[] };
-    metrics: Record<string, number>;
     sections: Array<{ id: string; title: string; claims: ClaimLike[]; table?: { rows: Array<{ cells: Record<string, string | number | null>; evidence?: string[] }>; note?: string } }>;
     findings: Array<{ id: string; title: string; stateLabel: string | null; verified: boolean; claims: ClaimLike[]; impact: ClaimLike | null; recommendation: ClaimLike | null; evidence: string[]; testId?: string; findingId?: string; affected: string[] }>;
     recommendations: ClaimLike[];
@@ -198,7 +197,6 @@ export function fromAgentReport(r: AgentReportLike, m: DocMeta, storedStateLabel
         const label = f.findingId && storedStateLabel?.(f.findingId);
         if (f.findingId && label && f.stateLabel !== label) labelMismatches.push(`${f.findingId.slice(0, 8)}: report ${f.stateLabel}, store ${label}`);
     }
-    const metricFig = (k: string, counted: number) => (typeof r.metrics[k] === "number" ? [{ name: `metrics.${k}`, stated: r.metrics[k]!, counted }] : []);
     return {
         ...m,
         text,
@@ -207,7 +205,7 @@ export function fromAgentReport(r: AgentReportLike, m: DocMeta, storedStateLabel
         labelMismatches,
         headline: r.summary.headline || null,
         saysClean: r.summary.verdict === "no-problems-found" || CLEAN_HEADLINE.test(r.summary.headline),
-        figures: metricFig("findings", r.findings.length),
+        figures: [],
         citable: r.evidence.map((e) => e.id),
         uncited: claims.filter(({ c }) => (c.kind === "fact" || c.kind === "observation") && !c.evidence.length).map(({ at, c }) => `${at}: ${c.text}`),
         // A finding's affected page is a page with a problem (what a page-based outcome's `§page:` marks say).

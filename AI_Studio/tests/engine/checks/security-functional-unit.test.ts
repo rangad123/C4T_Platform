@@ -10,7 +10,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../../../src/config.js";
 import { confirmShapeHits, RATE_LIMIT_MAX_ATTEMPTS, SENSITIVE_READS_MAX, rateLimitSpec, readAnswers, sensitiveFieldSpecs, sensitiveFields, sensitiveShapes, statedSignInLimit, storedInjectionSpec } from "../../../src/engine/security/functional.js";
 import { loadDriftRuntime } from "../../../src/engine/contracts/drift.js";
-import type { Step } from "../../../src/engine/spec/schema.js";
+import { apiGenerator } from "../../../src/engine/generators/api.js";
+import { HELD_HELPER_SOURCE } from "../../../src/engine/security/checks.js";
+import { TestSpecSchema, type Step } from "../../../src/engine/spec/schema.js";
 import type { CapturedCall } from "../../../src/engine/web/correlation.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
 import { IdentityStore } from "../../../src/platform/environments/identity-store.js";
@@ -57,6 +59,24 @@ describe("sensitive fields in captured answers", () => {
         expect(specs[0]!.source).toEqual({ origin: "security-check", requirements: ["8.6"] });
         expect(specs[0]!.steps.at(-1)).toEqual(expect.objectContaining({ action: "assertResponse", check: "jsonType", path: "password", expected: "undefined", source: "8.6" }));
         expect(sensitiveFieldSpecs([{ method: "GET", path: "/api/me", fields: ["password"], status: 200, shape: "object" }])[0]!.source).toEqual({ origin: "security-check" });
+    });
+    it("a leaked field counts as fixed when it is gone, empty or fully masked, never while any of the value is there", () => {
+        const [spec] = sensitiveFieldSpecs([{ method: "GET", path: "/api/users", fields: ["0.password"], status: 200, shape: "array" }]);
+        const script = apiGenerator.render(TestSpecSchema.parse({ ...spec, testId: "API-001" }), { baseUrl: "http://shop.test" } as never).content;
+        expect(script).toContain('expect(heldType(last.json, ["0","password"])).toBe("undefined");');
+        const held = new Function(`${HELD_HELPER_SOURCE}\nreturn heldType;`)() as (v: unknown, path: string[]) => string;
+        const user = (password: unknown) => held([{ password }], ["0", "password"]);
+        for (const fixed of [undefined, null, "", "  ", "********", "••••••", true]) expect(user(fixed), String(fixed)).toBe("undefined");
+        for (const leaked of ["hunter2", "****ter2", "h*****2", "[hidden]", "$2b$10$abc", { hash: "x" }, ["hunter2"], 482913]) expect(user(leaked), JSON.stringify(leaked)).not.toBe("undefined");
+        // The records may come in another order the second time: one record that still holds it is enough.
+        expect(held([{ password: null }, { password: "hunter2" }], ["0", "password"])).toBe("string");
+        expect(held({ user: { name: "A" } }, ["user", "password"])).toBe("undefined");
+    });
+    it("a field a person wants absent stays strict: null is not absent", () => {
+        const spec = TestSpecSchema.parse({ testId: "API-001", title: "No notes", kind: "api", source: { origin: "manual" }, steps: [{ action: "request", method: "GET", path: "/a", auth: "default" }, { action: "assertResponse", check: "jsonType", path: "notes", expected: "undefined" }] });
+        const script = apiGenerator.render(spec, { baseUrl: "http://shop.test" } as never).content;
+        expect(script).toContain('expect(typeOf(at(last.json, "notes"))).toBe("undefined");');
+        expect(script).not.toContain("heldType");
     });
     it("the API tests' own GET answers, as their scripts report them (field names and types only), give the same check (bench-seeded-4)", () => {
         // The exact shape helper the generated API scripts carry: BS-20's answer of GET /api/profile.

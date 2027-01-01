@@ -16,6 +16,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { mapLimit, throwIfAborted, type EngineContext } from "../context.js";
 import { LEVEL_SETTINGS } from "../levels.js";
+import { handOverLine } from "../identity/role-differences.js";
 import { notesBlock, type SiteNote } from "../memory/notes.js";
 import { classifyLlmError } from "../llm/errors.js";
 import { inFence, SITE_FENCE, SITE_FENCE_RULE } from "../llm/page-fence.js";
@@ -36,7 +37,9 @@ import { STATING_SOURCES, type AppModel as IntelModel, type Rule, type RuleStatu
 import type { ObjectiveField, ObjectiveModel } from "../explore/objectives.js";
 
 // No objective: only the objective stage (explore/**) sets one, so a model cannot make its own expected result look stated (author.ts statedSource).
-export const PlanSchema = z.object({ scenarios: z.array(ScenarioSchema.omit({ scenarioId: true, objective: true })) });
+// handOver is asked for only when the project has accounts to hand over between (PlanOptions.handOver): every other call stays as it was.
+export const HandOverPlanSchema = z.object({ scenarios: z.array(ScenarioSchema.omit({ scenarioId: true, objective: true })) });
+export const PlanSchema = z.object({ scenarios: z.array(ScenarioSchema.omit({ scenarioId: true, objective: true, handOver: true })) });
 
 export interface PlanOptions {
     maxScenarios: number;
@@ -53,6 +56,8 @@ export interface PlanOptions {
     digestElementsPerPage?: number;
     /** Names of the project's test accounts, when there are several. */
     roles?: string[];
+    /** The test accounts a scenario may hand over between (identity/role-differences.ts handOverAccounts): two people or more, or absent. */
+    handOver?: string[];
     /** Plain sentences about a partial plan (a reached AI limit, a failed batch) are added here. */
     warnings?: string[];
     /** What differs between the test accounts (../identity/role-differences.ts): planned as role scenarios in a call of their own. */
@@ -242,7 +247,7 @@ const PLANNING_USE = " Plan scenarios that check the rules where the needed page
  * data: what the application merely did, or what was guessed about it, is never an expected outcome.
  * Undefined when nothing usable is left, so the prompt stays as it was.
  */
-export function knowledgeBlock(k: Pick<AppKnowledge, "rules" | "workflows"> | undefined, use = PLANNING_USE): string | undefined {
+export function knowledgeBlock(k: Pick<AppKnowledge, "rules" | "workflows"> | undefined, use = PLANNING_USE, /** Who takes part in each workflow is said too (hand-overs). */ people = false): string | undefined {
     const rules = usableRules(k?.rules ?? []).slice(0, MAX_PROMPT_RULES);
     // An API document's chains (POST /api/register -> GET /api/products ...) run as API tests; in a UI plan they name nothing to click
     // and, listed first, would take every place of the cap from the workflows the documents state (as objectives.ts fromWorkflows).
@@ -254,7 +259,8 @@ export function knowledgeBlock(k: Pick<AppKnowledge, "rules" | "workflows"> | un
             const steps = [...w.steps].sort((a, b) => a.order - b.order).map((x) => knowledgeText(x.action));
             const post = w.postconditions.length ? `; afterwards: ${w.postconditions.map(knowledgeText).join(", ")}` : "";
             const pre = w.preconditions.length ? `; before: ${w.preconditions.map(knowledgeText).join(", ")}` : "";
-            return `- workflow ${knowledgeText(w.name)}: steps ${steps.join(" -> ")}${pre}${post}`;
+            const by = people && w.roles?.length ? `; done by: ${w.roles.slice(0, 10).map(knowledgeText).join(", ")}` : "";
+            return `- workflow ${knowledgeText(w.name)}: steps ${steps.join(" -> ")}${by}${pre}${post}`;
         }),
     ];
     return `Known rules and workflows of this application:\n${KNOWLEDGE_RULE}${use}\n${KNOWLEDGE_OPEN}\n${lines.join("\n")}\n${KNOWLEDGE_CLOSE}`;
@@ -431,7 +437,7 @@ const SUMMARY_CHARS = 30_000;
 const DETAIL_CHARS = 80_000;
 const COVERED_CHARS = 12_000;
 
-type Planned = z.infer<typeof PlanSchema>["scenarios"][number];
+type Planned = z.infer<typeof HandOverPlanSchema>["scenarios"][number];
 
 /**
  * A page's address without its query, except the parameter that picks the page on an app routed by query: /search?q=shoes is /search,
@@ -610,8 +616,10 @@ ${model.authentication.required ? "" : "- No login form was detected; do not pla
         opts.roles && opts.roles.length > 1
             ? `- Test accounts: ${opts.roles.join(", ")}. What each may reach is checked separately; where the UI shows the signed-in account role-dependent content (menus, disabled actions, "not allowed" messages), plan scenarios that assert it.\n`
             : ""
-    }${model.pages.some((p: RolePage) => p.reachedBy?.length) ? `- A page marked "reached only by" opens only for those test accounts: a scenario on it sets "role" to one of them and requiresAuth=true.\n` : ""}${opts.testData ? `${testDataPlanningRule(opts.testData)}\n` : ""}${opts.writtenCases ? `${WRITTEN_CASE_RULE}\n` : ""}`;
+    }${model.pages.some((p: RolePage) => p.reachedBy?.length) ? `- A page marked "reached only by" opens only for those test accounts: a scenario on it sets "role" to one of them and requiresAuth=true.\n` : ""}${opts.handOver ? `${handOverRule(opts.handOver)}\n` : ""}${opts.testData ? `${testDataPlanningRule(opts.testData)}\n` : ""}${opts.writtenCases ? `${WRITTEN_CASE_RULE}\n` : ""}`;
 }
+
+const handOverRule = (names: string[]): string => `- Hand-overs between people: when a flow has one person act after another (one submits and another approves, one assigns and another completes), plan it as ONE scenario and fill "handOver" with who does what, in order, each "account" one of ${names.map((n) => JSON.stringify(n)).join(", ")}${names.includes("main") ? ' ("main" is the project\'s own sign-in)' : ""}. End with the person who should see the result checking it (the employee sees "Approved"). Leave "role" out and start on the first person's page. These accounts can sign in, whatever is said above. Only when the accounts' names, or the pages they reach, fit the people of the flow: otherwise leave "handOver" out.`;
 
 /** Sheet items 31-33: a plan-only run's scenarios are the written test cases people read and export. */
 const WRITTEN_CASE_RULE = `- Each scenario is also a written test case for a person: in "caseSteps" write 2 to 10 clear steps in order, each with what should happen.
@@ -627,7 +635,7 @@ export async function planScenarios(ctx: EngineContext, crawled: AppModel, opts:
     const onlyBy = new Map(rolePages.map((p) => [urlPatternOf(bare(p.path)), p.reachedBy!]));
     const elements = opts.digestElementsPerPage ?? LEVEL_SETTINGS.thorough.digestElementsPerPage;
     const notes = notesBlock(opts.notes, model.pages);
-    const knowledge = knowledgeBlock(opts.knowledge);
+    const knowledge = knowledgeBlock(opts.knowledge, undefined, Boolean(opts.handOver));
     const summary = `${appSummary(model)}${opts.memory ? `\n\n${opts.memory}` : ""}${notes ? `\n\n${notes}` : ""}${knowledge ? `\n\n${knowledge}` : ""}`;
     const max = opts.maxScenarios;
     const reqs = opts.requirements ?? [];
@@ -703,18 +711,26 @@ export async function planScenarios(ctx: EngineContext, crawled: AppModel, opts:
     const titles = new Set<string>();
     const intents = new Set<string>();
     let vague = 0;
+    /** A hand-over the accounts fit: each one known, two people or more, and no part on a page its account did not reach. */
+    const handsOver = (s: Planned): boolean =>
+        new Set(s.handOver?.map((p) => p.account)).size > 1 &&
+        s.handOver!.every((p) => opts.handOver?.includes(p.account) && !rolePages.some((r) => !r.reachedBy!.includes(p.account) && namesPath(p.does.toLowerCase(), bare(r.path).toLowerCase())));
     const accept = (list: Planned[]): number => {
         let added = 0;
         for (const reply of list) {
             // An objective in the model's reply is dropped whatever let it through: only the objective stage (explore/**) sets one.
             const raw: Planned = { ...reply };
             delete (raw as { objective?: unknown }).objective;
+            // A hand-over signs each account in itself; one that does not fit the accounts is planned as a test of one account.
+            const parts = handsOver(raw) ? raw.handOver! : undefined;
+            if (parts) Object.assign(raw, { role: undefined, requiresAuth: true, preconditions: [...raw.preconditions, handOverLine(parts)] });
+            else delete raw.handOver;
             // Only the project's own account names count as a role; anything else is the project's account.
             const named = raw.role && !roleNames.has(raw.role) ? { ...raw, role: undefined } : raw;
             // A scenario that starts on a page only some test accounts reached, and names no account, is signed in as one of them.
-            const reached = named.role ? undefined : onlyBy.get(urlPatternOf(bare(named.startPath)));
+            const reached = named.role || parts ? undefined : onlyBy.get(urlPatternOf(bare(named.startPath)));
             const s = reached ? { ...named, role: reached[0], requiresAuth: true } : named;
-            if (opts.hasCredentials === false && s.requiresAuth && !s.role) continue;
+            if (opts.hasCredentials === false && s.requiresAuth && !s.role && !parts) continue;
             const t = s.title.trim().toLowerCase();
             const k = intentKey(s);
             if (titles.has(t) || intents.has(k)) continue;
@@ -736,6 +752,7 @@ export async function planScenarios(ctx: EngineContext, crawled: AppModel, opts:
         }
         return added;
     };
+    const schema = opts.handOver ? HandOverPlanSchema : PlanSchema;
     let stopped = false;
     /** Test ideas the AI's answers had in a form that could not be used (dropped one by one, the rest kept), and halves of split calls that failed. */
     let dropped = 0;
@@ -749,7 +766,7 @@ export async function planScenarios(ctx: EngineContext, crawled: AppModel, opts:
             // Every planning prompt starts with the same summary: sent as the shared prefix, the provider's prompt cache serves it to the next call.
             const res = await ctx.llm.object({
                 system: planningSystem(opts.allowPurchases === true),
-                schema: PlanSchema,
+                schema,
                 // A written test case (steps and data) is about three times a scenario's size.
                 maxOutputTokens: opts.writtenCases ? Math.min(32_000, 2_000 + 1_000 * c.quota) : Math.min(16_000, 2_000 + 320 * c.quota),
                 purpose: "planning",

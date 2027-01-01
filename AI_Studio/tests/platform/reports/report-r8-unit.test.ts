@@ -9,11 +9,11 @@ import type { AgentOutcomeCtx, AgentOutcomeModule } from "../../../src/platform/
 import { outcome as performanceOutcome } from "../../../src/platform/agent-outcomes/performance.js";
 import type { JobRow } from "../../../src/platform/repo.js";
 import type { EvidenceRef } from "../../../src/platform/reports/agent-report.js";
-import { findingNext } from "../../../src/platform/reports/agent-report-html.js";
 import { analyse } from "../../../src/platform/reports/analysis.js";
 import { composeAgentReport } from "../../../src/platform/reports/compose.js";
 import type { EvidenceIndex } from "../../../src/platform/reports/evidence.js";
 import { REPORT_SECTIONS } from "../../../src/platform/reports/sections/index.js";
+import { findingNext } from "../../../src/platform/reports/writing.js";
 import { renderHtml, renderMarkdown, renderSarif } from "../../../src/cli/render.js";
 import { summarize, type CiReport, type CiTest } from "../../../src/cli/model.js";
 

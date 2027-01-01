@@ -1,4 +1,4 @@
-import { hasPermission, requirePermission } from '@/lib/auth/session'
+import { hasPermission, requirePermission, requireUser } from '@/lib/auth/session'
 import { DetailShell } from '@/components/admin/DetailShell'
 import { serverFetchOrNull } from '@/lib/api/server'
 import { Panel } from '@/components/admin/Panel'
@@ -228,10 +228,10 @@ export default async function CatalogPage({
 }: {
   searchParams: Promise<{ all?: string; error?: string; section?: string }>
 }) {
-  const viewer = await requirePermission('tester.read')
   // Every add and retire needs catalog.write; without it the forms were offered
-  // and each one was refused.
-  const canWrite = hasPermission(viewer, 'catalog.write')
+  // and each one was refused. Whoever may edit the lists may open them too.
+  const canWrite = hasPermission(await requireUser(), 'catalog.write')
+  if (!canWrite) await requirePermission('tester.read')
   const params = await searchParams
   const showAll = params.all === 'true'
   const section = resolveSection(SECTIONS, params.section)

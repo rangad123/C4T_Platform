@@ -77,15 +77,15 @@ export type CleanPlan = { register: true; signupPath: string } | { register: fal
 
 /** Whether a replay of `steps` can run on a newly registered account, is clean already (signed out), or must use the shared account (why). */
 export function cleanReplayPlan(p: { steps: readonly Step[]; roleAccount: boolean; dataChanges: boolean; signupPath?: string; startingIds?: ReadonlySet<string> }): CleanPlan {
+    const shared = (why: string): CleanPlan => ({ register: false, clean: false, why: `on the shared test account (${why}), so not checked on clean state` });
+    // Its other accounts work with the project's own one ("main"), as it was written (orchestrator.ts writes a hand-off on it).
+    if (p.steps.some((s) => s.action === "continueAs")) return shared("it switches between the project's test accounts, which a new account is not one of");
     if (!usesTestAccount(p.steps))
         // A new account cannot stand in for the token an API request sends: it acts as the project's test account, and says so.
         return sendsApiAuth(p.steps)
             ? { register: false, clean: true, why: "as the project's test account (its API requests send the project's token or sign-in)", testAccount: true }
             : { register: false, clean: true, why: "signed out in a fresh browser" };
-    const shared = (why: string): CleanPlan => ({ register: false, clean: false, why: `on the shared test account (${why}), so not checked on clean state` });
     if (p.roleAccount) return shared("it signs in as a named test account, whose rights a new account would not have");
-    // Its other accounts work with the project's own one ("main"), as it was written (orchestrator.ts writes a hand-off on it).
-    if (p.steps.some((s) => s.action === "continueAs")) return shared("it switches between the project's test accounts, which a new account is not one of");
     if (!p.dataChanges) return shared("the project does not allow tests that change data, so no account is registered for the replay");
     if (!p.signupPath) return shared("the application has no sign-up page the exploration found");
     const own = ownRecordIn(JSON.stringify(p.steps), p.startingIds);

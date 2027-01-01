@@ -42,13 +42,14 @@ export default async function TesterTimesheetsPage({
   await requireRole(['TESTER'])
   const { notice, detail } = await searchParams
 
-  const [assignments, entries] = await Promise.all([
+  const [assignments, entries, me] = await Promise.all([
     // Only the rows time can be logged on, so an older live row is not cut off
     // by the default page of 20 newest rows.
     serverFetchOrNull<readonly Assignment[]>('projects/my-assignments', {
       query: { status: 'ACCEPTED,ACTIVE', limit: 100 },
     }),
     loadList<TimesheetRow>('timesheets', { page: 1, limit: 100 }),
+    serverFetchOrNull<{ status: string }>('testers/me'),
   ])
   const working = (assignments ?? []).filter(
     (a) => a.project !== null && ['ACCEPTED', 'ACTIVE'].includes(a.status),
@@ -100,7 +101,14 @@ export default async function TesterTimesheetsPage({
     >
       <Notice code={notice} notices={workflowNotices(NOTICES, detail)} />
 
-      <Panel title="Log time">
+      <Panel
+        title="Log time"
+        description={
+          me && me.status !== 'ACTIVE'
+            ? 'Your tester profile is not active, so you can only correct days you already logged. To ask about your profile, contact support.'
+            : undefined
+        }
+      >
         {assignments === null ? (
           <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
             Your builds could not be loaded. Refresh in a moment.

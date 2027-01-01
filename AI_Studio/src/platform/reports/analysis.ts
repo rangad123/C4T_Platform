@@ -60,7 +60,10 @@ const THEME_RULES: Array<[Exclude<Theme, "rule">, RegExp]> = [
 /** The kinds of defect a finding's own words show (several at once: a validation check that got a 500 is both). */
 export function themesOf(f: ReportFinding): Theme[] {
     const words = wordsOf(f);
-    const out = THEME_RULES.filter(([, re]) => re.test(words)).map(([t]) => t);
+    const said = (k: "expected" | "actual") => (f.fields?.[k] ?? []).join(" ");
+    // A call that should have worked and was refused is open to nobody it should not be.
+    const refused = /\b2\d\d\b/.test(said("expected")) && !/\b4\d\d\b/.test(said("expected")) && /\b40[13]\b/.test(said("actual"));
+    const out = THEME_RULES.filter(([t, re]) => re.test(words) && !(refused && (t === "role" || t === "access"))).map(([t]) => t);
     // A call answered without credentials is open to anyone, not a wrong input that was accepted.
     if (/\bwithout credentials\b/i.test(f.title)) return out.filter((t) => t !== "validation");
     // "Refused" in an access, session, concurrency or stored-data check is that check's own expectation, not an input rule; a role check
@@ -385,14 +388,12 @@ export function analyse(r: AgentReport): Analysis {
                 rows,
                 note: "A pattern is two or more findings of this report that share a resource, a kind of defect or a rule. The likely causes are hypotheses from that, not confirmed causes.",
             },
-            findings: uniqIds(patterns.flatMap((p) => p.members.map((m) => m.id))),
         });
     const across = acrossRuns(r, refs);
     if (across) sections.push(across);
     return { sections, recommendations, findingImpact };
 }
 
-const uniqIds = (ids: string[]) => [...new Set(ids)];
 const bySeverity = (a: ReportFinding, b: ReportFinding) => (a.severity ? SEV_RANK[a.severity] : 4) - (b.severity ? SEV_RANK[b.severity] : 4);
 const worstWord = (fs: readonly ReportFinding[]) => (["critical", "high", "medium", "low"] as const)[worst(fs)] ?? "not rated";
 const label = (t: Theme) =>

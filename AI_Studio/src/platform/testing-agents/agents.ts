@@ -17,6 +17,7 @@ import type { JobOptions, Repo } from "../repo.js";
 import type { Row } from "../db/db.js";
 import type { Sql } from "../db/sql.js";
 import { HttpError } from "../http/http-error.js";
+import { AGENT_IDS, type AgentId } from "./agent-ids.js";
 import { ruleBasedRun } from "./rule-based.js";
 import { projectSetupOf, type ProjectPlatform } from "../projects/setup.js";
 import { z } from "zod";
@@ -50,8 +51,7 @@ CREATE TABLE project_agent_settings (
 );
 `;
 
-export const AGENT_IDS = ["api", "accessibility", "security", "chatbot", "responsive-ui", "localization", "ux", "performance", "test-generation"] as const;
-export type AgentId = (typeof AGENT_IDS)[number];
+export { AGENT_IDS, type AgentId };
 
 /** The switches of an exploration that agents own. `functionalTests` and `apiTests` (the "api" target) are not body switches of their own. */
 export const AGENT_SWITCHES = ["functionalTests", "inputChecks", "apiTests", "contractChecks", "accessibility", "securityChecks", "accessChecks", "visual", "variants", "healthChecks", "visionChecks", "performanceChecks", "loadChecks", "localizationChecks"] as const;

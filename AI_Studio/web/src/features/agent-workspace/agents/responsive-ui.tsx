@@ -1,13 +1,14 @@
 import { ArrowLeft, MonitorSmartphone, Sparkles, ThumbsUp } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
-import { api, artifactUrl, type Job } from "../../../api";
+import { api, type Job } from "../../../api";
 import { Modal } from "../../../components/Modal";
 import { RunProgress } from "../RunStatus";
 import { BadgeKey } from "../../../components/Tooltip";
 import { Badge, Button, Callout, Disclosure, EmptyState, ErrorState, ListSkeleton } from "../../../components/ui";
 import { useHere } from "../../auth/project-access";
 import type { Tone } from "../../../lib/labels";
-import { describeApiError, isActive } from "../../../lib/labels";
+import { describeApiError, isActive, SEVERITY } from "../../../lib/labels";
+import { cap } from "../../../lib/format";
 import { useFetch, useOnFinish } from "../../../lib/hooks";
 import { routes } from "../../../lib/router";
 import type { AgentInputs } from "../../requirements/AgentInputs";
@@ -27,13 +28,12 @@ import {
     type NotStarted,
     type ResponsiveFindingRow,
     type ResponsiveOutcome,
-    type Sev,
     type Unchecked,
     type UncheckedCause,
 } from "../../../../../src/platform/agent-outcomes/responsive-ui-words.js";
 import type { AgentView } from "../registry";
 import { RunAgentLink } from "../Preflight";
-import { plural, ResultCard, ResultGroup, ResultList, type ResultRow } from "../Results";
+import { Fold, plural, ResultCard, ResultGroup, ResultList, Shot, type ResultRow } from "../Results";
 
 const ID = "responsive-ui";
 
@@ -95,8 +95,6 @@ const CAUSE: Record<UncheckedCause, { label: string; title: (pages: string, n: n
     },
 };
 const size = (v: { width: number; height: number }) => `${v.width} × ${v.height}`;
-const SEV_TONE: Record<Sev, Tone> = { critical: "danger", high: "danger", medium: "warning", low: "neutral" };
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const word = (c: GridCell) => (c.cause && !c.measured ? { label: CAUSE[c.cause].label, tone: "neutral" as Tone, help: `Not checked: ${CAUSE[c.cause].short}.` } : c.cause ? STATUS.checked : STATUS[c.status]);
 
 /** Over all runs, when the newest did not start: the page says that and why above, so here only what to do and what the results are from. */
@@ -196,15 +194,6 @@ function ApprovePicture({ testId, onDone }: { testId: string; onDone: () => void
     );
 }
 
-const thumb = { display: "block", width: 160, maxWidth: "100%", height: 100, objectFit: "cover", objectPosition: "top", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-sm)" } as const;
-
-function Shot({ id, alt }: { id: string; alt: string }) {
-    return (
-        <a href={artifactUrl(id)} target="_blank" rel="noreferrer" aria-label={`Open ${alt}`}>
-            <img src={artifactUrl(id)} alt={alt} loading="lazy" width={160} height={100} style={thumb} />
-        </a>
-    );
-}
 /** Pictures side by side, each with what it shows under it. */
 function Shots({ items }: { items: Array<{ id: string; caption: string; alt: string }> }) {
     if (!items.length) return null;
@@ -312,7 +301,7 @@ function problemRow(p: LayoutProblem, o: ResponsiveOutcome, label: (id: string) 
         id: p.id,
         title: p.title,
         where,
-        badge: f.dismissed ? undefined : { tone: SEV_TONE[p.severity ?? "medium"], label: cap(p.severity ?? "medium") },
+        badge: f.dismissed ? undefined : SEVERITY[p.severity ?? "medium"],
         what: f.dismissed ?? f.impact,
         fix: f.dismissed ? undefined : f.remediation,
         extra: (
@@ -485,13 +474,9 @@ function OutcomeBody({ projectId, run }: { projectId: string; run?: string }) {
                     rows={changedPages(o).map((c) => changedRow(c, label, write ? reload : undefined))}
                 />
                 <ResultGroup title="Not fully checked" testId="responsive-unchecked" rowTestId="responsive-unchecked-row" rows={unchecked.pages.map(uncheckedRow)} />
-                {dismissed.length > 0 && (
-                    <div data-testid="responsive-dismissed">
-                        <Disclosure label={`Marked not a bug (${dismissed.length})`}>
-                            <ResultList rows={dismissed} testId="responsive-dismissed-row" />
-                        </Disclosure>
-                    </div>
-                )}
+                <Fold label="Marked not a bug" count={dismissed.length} testId="responsive-dismissed">
+                    <ResultList rows={dismissed} testId="responsive-dismissed-row" />
+                </Fold>
             </ResultCard>
             <section className="card card-pad" data-testid="responsive-grid">
                 <Disclosure label={`Pages at each size (${o.pages.length})`}>

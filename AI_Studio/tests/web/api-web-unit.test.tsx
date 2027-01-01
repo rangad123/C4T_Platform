@@ -5,12 +5,9 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
+import { answers } from "../fixtures/web-screen.js";
 
-const answers = new Map<string, unknown>();
-vi.mock("../../web/src/lib/hooks.js", () => ({
-    useFetch: (path: string | null) => ({ data: path === null ? undefined : answers.get(path), error: undefined, loading: false, reload: async () => {} }),
-    useOnFinish: () => {},
-}));
+vi.mock("../../web/src/lib/hooks.js", () => import("../fixtures/web-screen.js"));
 const { view } = await import("../../web/src/features/agent-workspace/agents/api.js");
 
 const test = (id: string, path: string, result: string, over: object = {}) => ({ testId: id, testKey: id, title: `GET ${path}: succeeds with a valid request`, method: "GET", path, expectedStatus: "2xx", contract: "not-checked", contractNote: null, result, evidence: null, ...over });
@@ -41,6 +38,7 @@ it("one row per problem, then what passed and what was not tested in folds that 
 it("a sign-in that did not work is said once, above the problems, with where to correct it", () => {
     const out = html({ title: "Not fully tested: the sign-in did not work", summary: { tests: 2, passed: 0, failed: 2, notRun: 0 }, tests: [test("a", "/a", "fail"), test("b", "/b", "fail")], problems: [problem("sign-in", "sign-in", "The test account was not signed in (2 calls answered 401)", ["a", "b"])] });
     expect(out.split("The test account was not signed in")).toHaveLength(2);
+    expect(out).toContain("Fix. <a");
     expect(out).toContain("Settings → Sign-in");
     expect(out).not.toContain("To fix");
     expect(out).not.toContain("What passed");

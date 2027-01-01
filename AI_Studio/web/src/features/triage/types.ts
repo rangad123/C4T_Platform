@@ -199,7 +199,7 @@ export interface Run {
 }
 export interface TriageSummary {
     tiles: { total: number; critical: number; high: number; medium: number; low: number; duplicates: number; awaitingApproval: number };
-    insights: { fixNow: number; duplicates: number; invalid: number; deferred: number; awaiting: number };
+    insights: { invalid: number };
     tabs: Record<Exclude<TriageTab, "high" | "medium">, number>;
     newOrChanged: number;
     /** Bugs not verified, closed, not a bug or a duplicate: what "Re-analyse all bugs" analyses. */

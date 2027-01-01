@@ -81,7 +81,7 @@ The server is the source of truth. Every change to a task is a conditional `UPDA
 | `failed` | failed | a result with `ok: false`, or the server gives up on the task | server |
 | `cancelled` | cancelled | a person's cancel, the job stopping, or the job ending without it | server |
 | `timed_out` | failed | a deadline passed (section 7) | server |
-| `lost_connection` | failed | the runner stopped answering and no offer is left | server: `sweep` |
+| `lost_connection` | failed | the runner stopped answering and no offer is left (an exploration: 10 minutes after its lease) | server: `sweep` |
 
 Rules (built):
 - Within one attempt a phase only moves forward, in the order of the table. Nothing leaves a terminal phase (`completed`, `rejected`, `failed`, `cancelled`, `timed_out`, `lost_connection`).
@@ -133,6 +133,7 @@ The task waits in the queue. When the owner's runner is online and able but ever
 - **A late result:** a runner that was offline past the lease and then posts its finished `ok: true` result is accepted while the task is still queued with that same attempt (no runner took it again), and only from a runner of the task's owner (`AgentService.result`, `AgentStore.finish`). The work is kept and not run a second time. A late `ok: false` kept no work: it is refused (404) and the task stays queued for a runner to run it. *Built.*
 - **On the agent:** a heartbeat that fails is retried with the next one, and its lines are kept for it; after 3 failures in a row it logs a warning and the run continues (`task-runner.ts`). A heartbeat answered 404, 409 or 410 means the platform has given the task up: the agent stops the run and does not send a result. *Built.*
 - **Short blips** (shorter than the lease) do not interrupt the run. *Built.*
+- **An exploration** is never put back in the queue (its browser is on that computer). After its lease the task keeps its runner and its attempt for 10 minutes more (`EXPLORE_AWAY_MS`): the run says the runner is not answering (`explore_runner_silent`), the runner's next heartbeat renews the lease (`explore_runner_back`), and only then does `sweep` fail it. A cancelled one ends as soon as its lease is over. The runner sends its calls again for 15 minutes (`EXPLORE_RETRY_MS`, `src/agent/explore-transport.ts`). *Built.*
 
 ### Cancel
 1. The person presses Stop: `cancel_requested` is set on the job (`repo.ts`).
@@ -196,7 +197,7 @@ A failing test is a verdict, recorded exactly as for a local run: status, failur
 
 | Rule | What it does | Runs from | Status |
 |---|---|---|---|
-| `sweep()` | requeues running tasks whose lease ran out (offers left); fails them after the last offer; fails tasks queued for 30 min; cancels tasks whose job has ended (`agent-store.ts`) | runner polls (at most every 5 s, `SWEEP_EVERY_MS`), each executor watch tick (1 s), the scheduler | Built |
+| `sweep()` | requeues running tasks whose lease ran out (offers left); fails them after the last offer, an exploration 10 minutes after its lease; fails tasks queued for 30 min; cancels tasks whose job has ended (`agent-store.ts`) | runner polls (at most every 5 s, `SWEEP_EVERY_MS`), each executor watch tick (1 s), the scheduler | Built |
 | `reclaimStaleJobs()` | re-queues jobs whose worker lease ran out, up to 3 attempts (`repo.ts`) | worker start and every worker loop | Built; cancels the old attempt's tasks first |
 | `pruneTasks` | deletes finished tasks, their payloads and `_agent/<task>` files after 24 h (`agent-store.ts`) | the scheduler tick only (`schedule-services.ts`) | Built; in `runners` mode it rides on the scheduler in the API process, or on its own timer when the scheduler is off |
 | Shutdown | stops the running job honestly and puts its tests back (`ops/shutdown.ts`) | SIGTERM / SIGINT | Built |
@@ -219,6 +220,7 @@ A failing test is a verdict, recorded exactly as for a local run: status, failur
 | Runner poll (long poll) | 25 s (1–55) | `AGENT_POLL_SECONDS` | `agent-services.ts` |
 | Task heartbeat | 10 s (1–30) | `AGENT_HEARTBEAT_SECONDS` | |
 | Task lease | 60 s (2–600), renewed by each heartbeat | `AGENT_LEASE_SECONDS` | |
+| Wait for an exploration's runner after its lease | 10 min | constant `EXPLORE_AWAY_MS` | `agent-protocol/schema.ts` |
 | No capable runner grace | 90 s (0–1800) | `AGENT_NO_AGENT_GRACE_SECONDS` | |
 | Executor watch tick | 1 s (20 ms–5 s) | `AGENT_WATCH_MS` | |
 | Online window (runner counts as online) | 45 s since last seen | constant `ONLINE_MS` | `agent-store.ts` |

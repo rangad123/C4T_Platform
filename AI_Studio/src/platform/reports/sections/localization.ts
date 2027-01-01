@@ -5,22 +5,14 @@
  * limitation, never as "nothing found".
  */
 import { DETECTORS } from "../../../../vendor/l10n-engine/packages/report/src/catalogue.ts";
-import { checkedLocales, toReview, type L10nFindingRow, type LocalizationOutcome } from "../../agent-outcomes/localization.js";
-import { claim, type Claim, type ReportFinding, type ReportSection, type Severity } from "../agent-report.js";
+import { L10N_SEVERITY, checkedLocales, isProblem, type L10nFindingRow, type LocalizationOutcome } from "../../agent-outcomes/localization.js";
+import { claim, type Claim, type ReportFinding, type ReportSection } from "../agent-report.js";
 import type { EvidenceIndex } from "../evidence.js";
 import type { AgentSectionBuilder } from "./index.js";
 import { cited, counted, ids, listed } from "./util.js";
 
-const SEVERITY: Record<L10nFindingRow["severity"], Severity> = { critical: "critical", major: "high", minor: "medium", info: "low" };
 const WORDS: Record<L10nFindingRow["severity"], string> = { critical: "Critical", major: "Major", minor: "Minor", info: "Info" };
 
-/**
- * The engine's line for a review candidate (vendor/l10n-engine/packages/report/src/verdict.ts REVIEW_CONFIDENCE, not imported: that file
- * loads the engine's core): a finding it is less than this sure of never fails its build, so the report lists it as one to consider.
- */
-const REVIEW_CONFIDENCE = 0.5;
-/** A problem: sure enough, one a reader sees, and not one the source language shows too (owner 2026-12-25, r9 q29: that one is to consider, not a translation problem). */
-const isProblem = (f: L10nFindingRow) => f.confidence >= REVIEW_CONFIDENCE && !f.sourceToo && !f.quiet;
 const pagesOf = (f: L10nFindingRow) => f.where.map((w) => w.page).filter((x): x is string => Boolean(x));
 
 /** The engine's own words for a check (its catalogue), by detector id without its version; undefined when it has none. */
@@ -64,7 +56,7 @@ function findingOf(f: L10nFindingRow, ev: EvidenceIndex): ReportFinding {
     return {
         id: f.id,
         title: f.title,
-        severity: SEVERITY[f.severity],
+        severity: L10N_SEVERITY[f.severity],
         severityLabel: WORDS[f.severity],
         severityBasis: `Set by the localization check ${checkInfo(f.detector)?.title ?? f.detector.split("@")[0]}`,
         impact: null,
@@ -113,13 +105,6 @@ export const localizationSections: AgentSectionBuilder<LocalizationOutcome> = {
         if (o.pages.length) out.push(claim("recommendation", "Treat every finding as something to look at, not as a failed check: the checks measure the page, they do not judge the translation.", [], "rules"));
         return out;
     },
-    metrics: (o) => ({
-        pages: o.pages.length,
-        locales: checkedLocales(o).length,
-        findingsToReview: toReview(o).length,
-        screenshots: o.findings.reduce((n, f) => n + f.shots.length, 0),
-        notes: o.notes.length,
-    }),
     verdict: (o) => {
         if (!o.runs) return "not-run";
         // A finding the checks are less than half sure of, or one the source language shows too, is one to consider, not a problem (compose.ts verdictOf reads the same).

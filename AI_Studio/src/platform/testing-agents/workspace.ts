@@ -4,13 +4,15 @@
  * which runs are an agent's and what its status is. Code and mixed projects, and agent projects with no choice saved, have no Workspace.
  */
 import { isPreflightBlocked } from "../../engine/preflight/types.js";
-import { L10N_REPORT_KIND } from "../agent-outcomes/localization.js";
+import { DETAILS_EXPIRED } from "../../engine/retention/rules.js";
+import type { Unresolved } from "../agent-outcomes/types.js";
 import { isCaseRun, runStatusOf } from "../cases/outcome.js";
 import { projectSetupOf } from "../projects/setup.js";
 import type { Db, Row } from "../db/db.js";
 import { TERMINAL_STATES, type JobRow } from "../repo.js";
 import type { Sql } from "../db/sql.js";
 import { agentsMatching, type AgentId, type TestingAgentStore } from "./agents.js";
+import { isResultsNote } from "./rule-based.js";
 
 export type AgentStatus = "not-run" | "running" | "done" | "stopped" | "failed" | "needs-input" | "not-started";
 
@@ -45,16 +47,32 @@ export function agentStatusOf(newest: Pick<JobRow, "status" | "error" | "cancelR
     return s === "completed" ? "done" : s === "stopped" ? "stopped" : "failed";
 }
 
-/** An agent's newest run as the Projects page says it: how it ended, and how many of its checks did not pass (`run_summaries`). */
+/**
+ * Whether an agent needs attention, for the Workspace and the Projects list alike: its newest run failed, did not start or misses an
+ * input, its outcome leaves something (`left`), or its newest run ended partly for a reason the outcome does not hold. A stopped run is
+ * marked for the problems it kept only: a person chose to leave the rest unchecked.
+ */
+export function needsAttention(status: AgentStatus, newest: Pick<JobRow, "status" | "error"> | undefined, left: Unresolved): boolean {
+    if (!newest || status === "running") return false;
+    if (status === "stopped") return left === "problems";
+    return status !== "done" || left !== null || endedPartly(newest);
+}
+/** The newest run ended partly, and not because of its tests' results: no outcome holds that. */
+const endedPartly = (newest: Pick<JobRow, "status" | "error">): boolean => newest.status === "PARTIALLY_COMPLETED" && newest.error !== DETAILS_EXPIRED && !isResultsNote(newest.error);
+
+/** The card's line: the outcome's, and what marks the agent when that line alone says nothing is left. */
+export function cardLine(status: AgentStatus, newest: Pick<JobRow, "status" | "error"> | undefined, { headline, left }: CardResult): string | null {
+    if (status !== "done" || left || !newest || !endedPartly(newest)) return headline;
+    return headline ? `${headline}, part of the last run could not be done` : "Part of the last run could not be done";
+}
+
+/** An agent's newest run, for the Projects page; what it found is the Workspace's answer. */
 export interface ListedRun {
     /** Null: a run that names no agent (a project without the Workspace). */
     agentId: string | null;
+    jobId: string;
     status: string;
     error: string | null;
-    /** Checks with a result, and those that found a problem or gave no clear result; null for a run that counts none (Localization, test cases). */
-    checks: { total: number; found: number; unclear: number } | null;
-    /** It saved something a person can read: a failed run may have. */
-    saved: boolean;
 }
 
 /** The newest run of each agent of the listed projects, by project, newest first: one query for the whole page. */
@@ -62,20 +80,16 @@ export function listedRuns(db: Db, projectIds: readonly string[]): Map<string, L
     const out = new Map<string, ListedRun[]>();
     if (!projectIds.length) return out;
     const rows = db.all<Row>(
-        `SELECT g.project_id, g.agent_id, g.status, g.error, s.total, s.needs_review, s.failed,
-                CASE WHEN g.status = 'FAILED' AND EXISTS (SELECT 1 FROM artifacts a WHERE a.job_id = g.id AND a.kind = ? AND a.pruned_at IS NULL) THEN 1 ELSE 0 END AS report
+        `SELECT g.project_id, g.id, g.agent_id, g.status, g.error
            FROM (SELECT id, project_id, status, error, created_at, ${db.dialect.jsonText("options_json", "agentId")} AS agent_id,
                         ROW_NUMBER() OVER (PARTITION BY project_id, ${db.dialect.jsonText("options_json", "agentId")} ORDER BY created_at DESC, ${db.dialect.insertionOrder()} DESC) AS rn
                    FROM generation_jobs WHERE project_id IN (${projectIds.map(() => "?").join(",")})) AS g
-           LEFT JOIN run_summaries s ON s.job_id = g.id
           WHERE g.rn = 1
           ORDER BY g.created_at DESC`,
-        L10N_REPORT_KIND,
         ...projectIds,
     );
     for (const r of rows) {
-        const checks = Number(r.total ?? 0) ? { total: Number(r.total), found: Number(r.needs_review), unclear: Number(r.failed) } : null;
-        const run = { agentId: (r.agent_id as string | null) ?? null, status: String(r.status), error: (r.error as string | null) ?? null, checks, saved: Boolean(checks || Number(r.report)) };
+        const run = { agentId: (r.agent_id as string | null) ?? null, jobId: String(r.id), status: String(r.status), error: (r.error as string | null) ?? null };
         out.set(String(r.project_id), [...(out.get(String(r.project_id)) ?? []), run]);
     }
     return out;
@@ -102,31 +116,38 @@ export async function resultsStamp(sql: Sql, projectId: string, going: readonly 
     return Object.values(r ?? {}).join("|");
 }
 
-/** Each card's headline, by project and agent, with what it was worked out from (small, in-process; oldest dropped first). */
-const headlines = new Map<string, { key: string; at: number; headline: string | null }>();
-const HEADLINES_MAX = 500;
-// shortcut: two changes in the same millisecond with the same counts can hide from the stamp; this bounds that to a minute.
-const HEADLINE_MAX_AGE_MS = 60_000;
+/** What a card says of its agent's outcome. */
+export interface CardResult {
+    headline: string | null;
+    left: Unresolved;
+}
+
+/** Each card's result, by project and agent, with what it was worked out from (small, in-process; oldest dropped first). */
+const results = new Map<string, { key: string; at: number; result: CardResult }>();
+const RESULTS_MAX = 5000;
+// shortcut: two changes in the same millisecond with the same counts can hide from the stamp; this bounds that. Long enough that the
+// Projects list, which asks for every project's results, does not work them all out again on each visit.
+const RESULT_MAX_AGE_MS = 10 * 60_000;
 
 /**
- * A card's headline, worked out again only when it can have changed (M6): while one of the agent's runs is going (its results change
+ * A card's result, worked out again only when it can have changed (M6): while one of the agent's runs is going (its results change
  * by the second), or when its runs or the project's other saved results changed since (`stamp`, resultsStamp).
  */
-export async function headlineOf(projectId: string, agentId: AgentId, runs: readonly JobRow[], stamp: string, compute: () => Promise<string | null>): Promise<string | null> {
+export async function cardResultOf(projectId: string, agentId: AgentId, runs: readonly JobRow[], stamp: string, compute: () => Promise<CardResult>): Promise<CardResult> {
     const id = `${projectId}:${agentId}`;
     if (runs.some((j) => !TERMINAL_STATES.includes(j.status))) {
-        headlines.delete(id);
+        results.delete(id);
         return compute();
     }
     const key = `${stamp}#${runs.map((j) => `${j.id}:${j.status}:${j.updatedAt}`).join(",")}`;
-    const hit = headlines.get(id);
-    headlines.delete(id);
-    if (hit && hit.key === key && Date.now() - hit.at < HEADLINE_MAX_AGE_MS) {
-        headlines.set(id, hit);
-        return hit.headline;
+    const hit = results.get(id);
+    results.delete(id);
+    if (hit && hit.key === key && Date.now() - hit.at < RESULT_MAX_AGE_MS) {
+        results.set(id, hit);
+        return hit.result;
     }
-    const headline = await compute();
-    if (headlines.size >= HEADLINES_MAX) headlines.delete(headlines.keys().next().value!);
-    headlines.set(id, { key, at: Date.now(), headline });
-    return headline;
+    const result = await compute();
+    if (results.size >= RESULTS_MAX) results.delete(results.keys().next().value!);
+    results.set(id, { key, at: Date.now(), result });
+    return result;
 }

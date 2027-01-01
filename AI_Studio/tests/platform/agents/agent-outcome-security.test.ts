@@ -257,6 +257,7 @@ describe("the Security Testing Agent's outcome", () => {
         // The newer run: both pass now.
         const newer = (await repo.createJob(hp, appId, { ...DEFAULT_JOB_OPTIONS, agentId: "security" } as never)).id;
         exec(ids2.cors, newer, "passed", "2026-11-21T10:00:00.000Z", []);
+        repo.updateTest(ids2.cors, { reason: "Signed in as the default account\nWorth knowing: / sends Allow-Origin * together with Allow-Credentials." });
         exec(ids2.tls, newer, "passed", "2026-11-21T10:00:01.000Z", []);
         // A list check the validator judged a problem by another rule: the newest run's page keeps the validator's verdict.
         const list = spec("WEB-001", "Another account's orders stay closed", [{ action: "request", method: "GET", path: "/api/orders" }, { action: "assertResponse", check: "status", expected: 403 }]);
@@ -275,6 +276,9 @@ describe("the Security Testing Agent's outcome", () => {
         expect(old["API-002"].reason).toContain("ECONNREFUSED");
         const now = await result(`?run=${newer}`);
         expect([now["API-001"].result, now["API-002"].result]).toEqual(["passed", "passed"]);
+        // What a passing check found worth knowing is shown with it, and is no problem.
+        expect(now["API-001"]).toMatchObject({ reason: "Worth knowing: / sends Allow-Origin * together with Allow-Credentials.", problems: [], severity: null });
+        expect(now["API-002"].reason).toBeNull();
         expect(now["WEB-001"]).toMatchObject({ result: "problem", reason: "Another account's orders were listed." });
         const all = await result("");
         expect([all["API-001"].result, all["API-002"].result]).toEqual(["passed", "passed"]);
@@ -458,6 +462,35 @@ describe("the Security Testing Agent's outcome", () => {
         const report = (await call(`/api/projects/${hp}/workspace/security/report?format=json`)).body;
         expect(report.findings.map((f: any) => f.title).sort()).toEqual(["Anyone can open /admin without signing in", "Anyone can see the list of files in a folder", "The server tells visitors its software version"]);
         expect(JSON.stringify(report.findings.map((f: any) => f.affected))).not.toContain("/files/");
+    });
+
+    it("ends a not a bug when the same check, run again, finds another problem", async () => {
+        const repo = platform.repo;
+        const hp = repo.createProject({ name: "Judged headers", platforms: ["web"], testingModes: ["agent"] }).id as string;
+        await testingAgentsOf(platform).set(hp, ["security"] as never, "test");
+        const appId = repo.createApplication(hp, "http://127.0.0.1:6538", { ...DEFAULT_JOB_OPTIONS });
+        const j = (await repo.createJob(hp, appId, { ...DEFAULT_JOB_OPTIONS, agentId: "security" } as never)).id;
+        const id = repo.insertTest({ projectId: hp, suiteId: repo.getOrCreateSuite(hp, "General", "general"), jobId: j, spec: headers, framework: "playwright-api", validationStatus: "NEEDS_REVIEW", meta: { security: true } });
+        const [referrer, csp] = ["- [low] Referrer-Policy is missing or unsafe. Add it.", "- [medium] Content-Security-Policy is missing. Add it."];
+        const ran = (startedAt: string, ...lines: string[]) => {
+            const error = [`Security check failed: ${lines.length} header(s)`, ...lines].join("\n");
+            repo.addExecution({ testId: id, scriptId: null, jobId: j, attempt: 1, status: "failed", durationMs: 1, error, startedAt, steps: [] });
+            repo.updateTest(id, { validationStatus: "NEEDS_REVIEW", reason: error });
+            return error;
+        };
+        const shown = async () => (await call(`/api/projects/${hp}/workspace/security/outcome`)).body;
+        const store = new CandidateFindingStore(platform.sql);
+        const error = ran("2026-12-01T10:00:00.000Z", referrer);
+        repo.setJobStatus(j, "COMPLETED");
+        const { finding } = await store.upsert({ projectId: hp, jobId: j, testId: id, finding: executionFinding({ id, title: headers.title, spec: headers }, failed(error)) });
+        await store.transition(hp, finding.id, { to: "not_a_bug", by: "person", actor: { label: "Asha" }, reason: "Set by the proxy." });
+        await new Promise((r) => setTimeout(r, 5));
+        ran("2026-12-02T10:00:00.000Z", referrer);
+        expect((await shown()).checks[0]).toMatchObject({ result: "problem", dismissed: "A person marked this not a bug: Set by the proxy." });
+        ran("2026-12-03T10:00:00.000Z", referrer, csp);
+        const o = await shown();
+        expect(o.checks[0].dismissed ?? null).toBeNull();
+        expect(o.counts).toMatchObject({ medium: 1, low: 1 });
     });
 });
 

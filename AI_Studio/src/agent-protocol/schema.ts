@@ -36,6 +36,12 @@ export const AGENT_TOKEN_PREFIX = "aitg_";
 /** A file name that is safe on every operating system and cannot climb out of a directory. */
 export const SafeName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/, "unsafe file name");
 
+/**
+ * How long an exploration waits for a runner whose lease ran out (agent-store.ts `sweep`): it cannot move to another computer, so a short
+ * network loss must not end it. The runner sends its calls again for longer than this (agent/explore-transport.ts).
+ */
+export const EXPLORE_AWAY_MS = 10 * 60_000;
+
 const Line = z.string().max(300);
 
 // ── capabilities (what the machine can run) ─────────────────────────────────
@@ -744,6 +750,9 @@ export const DeviceTask = z.object({
     realPhone: z.boolean().optional(),
     /** Additive: on a real phone, remove the app at the end if this session installed it (a person's own computer). */
     removeInstalledApp: z.boolean().optional(),
+    /** Additive: how the project starts every phone test, done on each `restart` (a phone repair). An older runner ignores both and restarts plainly. */
+    cleanStart: z.boolean().optional(),
+    grantPermissions: z.array(z.string().max(200)).max(100).optional(),
 });
 export type DeviceTask = z.infer<typeof DeviceTask>;
 

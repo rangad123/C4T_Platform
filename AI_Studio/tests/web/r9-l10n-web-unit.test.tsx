@@ -12,16 +12,9 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { answers } from "../fixtures/web-screen.js";
 
-/** What each address the screens read answers in a test: data, an error, or still loading (absent). */
-const answers = new Map<string, { data?: unknown; error?: Error }>();
-vi.mock("../../web/src/lib/hooks.js", () => ({
-    useFetch: (path: string | null) => {
-        const a = path === null ? undefined : [...answers].find(([k]) => path.startsWith(k))?.[1];
-        return { data: a?.data, error: a?.error, loading: path !== null && !a, reload: async () => {} };
-    },
-    useOnFinish: () => {},
-}));
+vi.mock("../../web/src/lib/hooks.js", () => import("../fixtures/web-screen.js"));
 const { treePhases } = await import("../../web/src/features/explore/explore-tree.js");
 const { failedStage, jobLabel, phaseText } = await import("../../web/src/lib/labels.js");
 const { jobHelp } = await import("../../web/src/lib/help.js");
@@ -56,7 +49,7 @@ describe("l10nfix-2: a Localization run's steps and words", () => {
 
     it("its status words name no test suite", () => {
         const done = { status: "COMPLETED", error: null, mode: "generate", agentId: "localization" } as const;
-        expect(jobLabel(done).label).toBe("Completed, nothing to review");
+        expect(jobLabel(done).label).toBe("Completed, no problems found");
         // While it checks the pages (its validation step), not "Running tests".
         expect(jobLabel({ ...done, status: "VALIDATING" }).label).toBe("Checking each page in each language");
         expect(jobHelp(done)).not.toMatch(/test/i);
@@ -72,9 +65,9 @@ describe("l10nfix-4: How much to explore, for a rule-based agent", () => {
     beforeEach(() => answers.clear());
     const settingsOf = (agentId: string, keys: string[]) => {
         answers.clear();
-        answers.set(`/projects/p1/workspace/${agentId}/settings`, { data: { keys, settings: {} } });
-        answers.set("/projects/p1/ai-model", { data: { selected: null, choices: [] } });
-        answers.set("/projects/p1", { data: { id: "p1", name: "Shop", application: null, access: { projectAdmin: true, permissions: ["ai_studio.project.settings"] } } });
+        answers.set(`/projects/p1/workspace/${agentId}/settings`, { keys, settings: {} });
+        answers.set("/projects/p1/ai-model", { selected: null, choices: [] });
+        answers.set("/projects/p1", { id: "p1", name: "Shop", application: null, access: { projectAdmin: true, permissions: ["ai_studio.project.settings"] } });
         return text(createElement(AgentDefaults, { projectId: "p1", agentId }));
     };
 
@@ -107,8 +100,8 @@ describe("l10nfix-7: one row across languages", () => {
     beforeEach(() => answers.clear());
     const row = (over: Record<string, unknown>) => ({ id: "f1", jobId: "j1", title: 'Text is cut off. "Bluesky (@firefox.com)"', detector: "checks/overflow@1", category: "layout", severity: "major", confidence: 1, confidenceLabel: "high", page: "/de/", route: "/", where: [{ page: "/de/", route: "/" }], locale: "de", locales: ["de"], sourceToo: false, quiet: false, what: "The box is too small for its text.", fix: "Allow wrapping.", examples: [], element: ".bluesky", expected: "fits", actual: "cut off", evidence: [], steps: [], shots: [], missingShots: 0, ...over });
     const outcome = (findings: unknown[]) => {
-        answers.set("/projects/p1/workspace/localization/runs", { data: [] });
-        answers.set("/projects/p1/workspace/localization/outcome", { data: { runs: 1, locales: ["en-US", "de", "fr"], baselineLocale: "en-US", pages: [], findings, notes: [] } });
+        answers.set("/projects/p1/workspace/localization/runs", []);
+        answers.set("/projects/p1/workspace/localization/outcome", { runs: 1, locales: ["en-US", "de", "fr"], baselineLocale: "en-US", pages: [], findings, notes: [] });
         return text(createElement(view.Outcome, { projectId: "p1" }));
     };
 

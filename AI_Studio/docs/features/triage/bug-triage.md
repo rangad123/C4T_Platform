@@ -122,6 +122,8 @@ not analysed yet says "Not checked yet. AI triage looks for duplicates when it a
      nothing; next to another fact it counts.
    * **Bare HTTP status:** an error signature that is only an HTTP status ("http 500") is shared by unrelated bugs. On its own it makes
      the pair related; with the same endpoint or page as well, likely; never exact.
+   * **Bare error name:** the same error name without its message ("NullPointerException") also only makes the pair related on its own.
+     Next to any other shared fact except a component it counts as a full error signature.
 3. **AI comparison** (`ai.ts`, `ai-merge.ts`): the non-exact matches and up to 10 of the closest other bugs (by meaning) go to the AI.
    * The AI can raise a pair: never to exact (an AI "exact" becomes likely, at most 89%); a related pair at most 60%.
    * It lowers a pair in one case. A rule-made likely duplicate that rests only on the same page, steps or component becomes related

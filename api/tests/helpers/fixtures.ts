@@ -241,7 +241,8 @@ export async function seedWorld(): Promise<World> {
         buildId: buildA,
         testerId: testerActive.id,
         status: AssignmentStatus.ACTIVE,
-        respondedAt: new Date(),
+        // Long enough ago that the tests can log time for a fixed day.
+        respondedAt: new Date('2026-01-01'),
       },
       {
         projectId: projectA.id,

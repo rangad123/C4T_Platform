@@ -214,7 +214,7 @@ export function setupItems(f: SetupFacts): SetupItem[] {
     if (f.caseAgent) return items;
     items.push(
         !f.runsHere
-            ? { key: "runner", ok: false, text: "Tests are switched off on this server, so no run starts here. Tests you make are kept." }
+            ? { key: "runs-off", ok: false, text: "Tests are switched off on this server, so no run starts here. Tests you make are kept." }
             : r.runOn === "platform"
             ? { key: "runner", ok: true, text: "Tests run on this server." }
             : { key: "runner", ok: r.online > 0, text: r.online > 0 ? `Tests run on a runner (${r.online} online).` : "No runner is online for this project. Start one, or choose another." },

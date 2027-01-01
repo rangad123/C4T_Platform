@@ -198,7 +198,7 @@ describe("PostgreSQL baseline", () => {
                 const before = text.slice(0, m.index);
                 // The query's own table. With an alias (`insertionOrder("e")`): the table it names, perhaps lines or a constant earlier. In a
                 // window (`OVER (... ORDER BY`): the next one named. Else the first one named on its line, or the nearest one above.
-                const line = before.slice(before.lastIndexOf("\n") + 1);
+                const line = before.slice(before.lastIndexOf("\n") + 1).replace(/\$\{[^}]*\}/g, "");
                 const named = /\b(?:FROM|UPDATE)\s+(\w+)/i;
                 const table = m[1]
                     ? ([...before.matchAll(new RegExp(String.raw`\b(?:FROM|JOIN|UPDATE)\s+(\w+)\s+(?:AS\s+)?${m[1]}\b`, "gi"))].at(-1)?.[1] ?? m[1])

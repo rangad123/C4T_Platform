@@ -4,28 +4,19 @@
  * step. Findings: the verified access problems with their reproduction, then each problem the rule-based checks found (rule-based
  * facts: they need no replay), as the page lists them, then access problems not verified yet. A problem a person marked "not a bug" is listed in limitations, never as a finding.
  */
-import { checkOfFinding, isStateful, splitProblem, type SecurityArea, type SecurityCheckItem, type SecurityFindingItem, type SecurityOutcome, type Severity } from "../../agent-outcomes/security.js";
+import { AREA_TITLE, areaWords, checkOfFinding, isStateful, notListed, splitProblem, type SecurityArea, type SecurityCheckItem, type SecurityFindingItem, type SecurityOutcome, type Severity } from "../../agent-outcomes/security-words.js";
 import { claim, type Claim, type ReportFinding, type ReportSection } from "../agent-report.js";
-import { SEVERITIES } from "../../../engine/validation/severity.js";
+import { SEVERITIES, severityRank } from "../../../engine/validation/severity.js";
 import type { EvidenceIndex } from "../evidence.js";
 import type { AgentSectionBuilder } from "./index.js";
 import { addressIn, cited, clip, counted, firstLine, ids, listed } from "./util.js";
 
-const AREA: Record<SecurityArea, string> = {
-    access: "Access control",
-    headers: "Browser headers, cookies, CORS and HTTPS",
-    exposure: "Exposed files and server details",
-    behaviour: "Application behaviour (secrets in answers, stored markup, sign-in limits)",
-};
-const AREA_WORDS: Record<SecurityArea, string> = { access: "access control", headers: "browser headers, cookies, CORS and HTTPS", exposure: "exposed files and server details", behaviour: "application behaviour" };
-export { splitProblem };
 /** What an access or behaviour check touched: its requests, else the address the check names, else the one in its title. */
 const surfaces = (c: Pick<SecurityCheckItem, "requested" | "title"> & { where?: string[] }) =>
     c.requested.length ? c.requested : c.where?.length ? c.where : [addressIn(c.title)].filter((x): x is string => Boolean(x));
 /** Problems that depend on the data and accounts: verified by replay, never counted from the message alone. */
 const stateful = (c: Pick<SecurityCheckItem, "area">) => isStateful(c.area);
 const RULE_FACT = "Rule-based fact";
-const rank = (s: Severity | null) => (s ? SEVERITIES.indexOf(s) : SEVERITIES.length);
 
 // Named by what the check looks at: its test key ("API-013") is an internal id, and reads as an API test on a security check.
 const checkRef = (ev: EvidenceIndex, c: SecurityCheckItem) => (c.jobId ? ev.test({ testId: c.testId, jobId: c.jobId, label: `Security check: ${clip(c.title, 120)}` }) : undefined);
@@ -35,16 +26,17 @@ const findingRef = (ev: EvidenceIndex, f: { id: string; firstJobId?: string | nu
     ev.finding({ id: f.id, testId, firstJobId: f.firstJobId ?? null, lastJobId: f.lastJobId ?? null }, `Finding: ${clip(title, 120)}`);
 
 const counting = (c: SecurityCheckItem) => c.result === "problem" && !c.dismissed;
+const severityOf = (f: SecurityFindingItem) => ((SEVERITIES as readonly string[]).includes(f.severity ?? "") ? (f.severity as Severity) : null);
 
 function areas(o: SecurityOutcome, ev: EvidenceIndex): ReportSection {
-    const present = (Object.keys(AREA) as SecurityArea[]).filter((a) => o.checks.some((c) => c.area === a));
+    const present = (Object.keys(AREA_TITLE) as SecurityArea[]).filter((a) => o.checks.some((c) => c.area === a));
     const problems = o.checks.filter(counting);
     // Every check is in one of the counts, so they add up to the total (a dismissed problem and a check that did not run included).
     const dismissed = o.checks.filter((c) => c.result === "problem" && c.dismissed).length;
     const notRun = o.checks.filter((c) => c.result === "not-run").length;
     const claims = cited(
         "fact",
-        `${counted(o.checks.length, "check")} over ${listed(present.map((a) => AREA_WORDS[a]))}: ${o.checks.filter((c) => c.result === "passed").length} passed, ${problems.length} found a problem, ${o.checks.filter((c) => c.result === "could-not-check").length} could not check${dismissed ? `, ${dismissed} dismissed by a person` : ""}${notRun ? `, ${notRun} not run` : ""}${o.findings.length ? `; ${counted(o.findings.length, "verified finding")}` : ""}.`,
+        `${counted(o.checks.length, "check")} over ${listed(present.map(areaWords))}: ${o.checks.filter((c) => c.result === "passed").length} passed, ${problems.length} found a problem, ${o.checks.filter((c) => c.result === "could-not-check").length} could not check${dismissed ? `, ${dismissed} dismissed by a person` : ""}${notRun ? `, ${notRun} not run` : ""}${o.findings.length ? `; ${counted(o.findings.length, "verified finding")}` : ""}.`,
         ids(o.checks.map((c) => checkRef(ev, c))),
     );
     return {
@@ -53,11 +45,11 @@ function areas(o: SecurityOutcome, ev: EvidenceIndex): ReportSection {
         title: "What was checked",
         claims,
         table: {
-            columns: [{ key: "area", label: "Area" }, { key: "checks", label: "Checks", align: "right" }, { key: "passed", label: "Passed", align: "right" }, { key: "problems", label: "Problems", align: "right" }, { key: "notChecked", label: "Could not check", align: "right" }],
+            columns: [{ key: "area", label: "Area" }, { key: "checks", label: "Checks", align: "right" }, { key: "passed", label: "Passed", align: "right" }, { key: "problems", label: "Problems", align: "right" }, { key: "notChecked", label: "Could not check", align: "right" }, ...(dismissed ? [{ key: "dismissed", label: "Dismissed", align: "right" as const }] : []), ...(notRun ? [{ key: "notRun", label: "Not run", align: "right" as const }] : [])],
             rows: present.map((a) => {
                 const cs = o.checks.filter((c) => c.area === a);
                 return {
-                    cells: { area: AREA[a], checks: cs.length, passed: cs.filter((c) => c.result === "passed").length, problems: cs.filter(counting).length, notChecked: cs.filter((c) => c.result === "could-not-check").length },
+                    cells: { area: AREA_TITLE[a], checks: cs.length, passed: cs.filter((c) => c.result === "passed").length, problems: cs.filter(counting).length, notChecked: cs.filter((c) => c.result === "could-not-check").length, ...(dismissed ? { dismissed: cs.filter((c) => c.result === "problem" && c.dismissed).length } : {}), ...(notRun ? { notRun: cs.filter((c) => c.result === "not-run").length } : {}) },
                     tone: cs.some(counting) ? ("bad" as const) : undefined,
                 };
             }),
@@ -66,25 +58,31 @@ function areas(o: SecurityOutcome, ev: EvidenceIndex): ReportSection {
 }
 
 function risks(o: SecurityOutcome, ev: EvidenceIndex): ReportSection | null {
+    const row = (c: SecurityCheckItem, n: number, severity: Severity | null, what: string, where: string[]) => ({ severity, what, where, state: stateful(c) ? (c.finding?.label ?? "Not verified yet") : RULE_FACT, evidence: ids(problemRef(ev, c, n, what), checkRef(ev, c)), seen: requestRefs(ev, c) });
     const rows = o.checks.filter(counting).flatMap((c) =>
-        stateful(c)
-            ? [{ c, severity: c.severity, what: firstLine(c.reason, 300) || c.title, where: surfaces(c), n: 0 }]
-            : c.problems.map((x, n) => ({ c, severity: x.severity, what: splitProblem(x.text).what, where: x.where, n })),
+        stateful(c) ? [row(c, 0, c.severity, firstLine(c.reason, 300) || c.title, surfaces(c))] : c.problems.map((x, n) => row(c, n, x.severity, splitProblem(x.text).what, x.where)),
     );
+    // A verified finding whose check is no problem in the newest result is still listed under the findings, so it has its row here too.
+    const told = new Set<SecurityCheckItem>();
+    for (const f of o.findings) {
+        const c = checkOfFinding(o, f);
+        if (c && counting(c) && !told.has(c)) told.add(c);
+        else rows.push({ severity: severityOf(f), what: firstLine(f.observed, 300) || f.title, where: surfaces(c ?? { requested: [], title: f.title }), state: f.label, evidence: ids(findingRef(ev, f, f.testId, f.title), c && checkRef(ev, c)), seen: c ? requestRefs(ev, c) : [] });
+    }
     if (!rows.length) return null;
-    rows.sort((a, b) => rank(a.severity) - rank(b.severity));
+    rows.sort((a, b) => severityRank(a.severity) - severityRank(b.severity));
     const touched = [...new Set(rows.flatMap((r) => r.where))];
     return {
         id: "security-risks",
         kind: "findings",
         title: "Problems by risk and affected surface",
-        claims: touched.length ? cited("fact", `The problems were seen on ${listed(touched, 6)}.`, ids(rows.flatMap((r) => requestRefs(ev, r.c)))) : [],
+        claims: touched.length ? cited("fact", `The problems were seen on ${listed(touched, 6)}.`, ids(rows.flatMap((r) => r.seen))) : [],
         table: {
             // The safe fix is each finding's next step under What to do next: said there once, not again in this table.
             columns: [{ key: "severity", label: "Severity" }, { key: "what", label: "Problem" }, { key: "where", label: "Affected" }, { key: "state", label: "Verified" }],
             rows: rows.map((r) => ({
-                cells: { severity: r.severity, what: r.what, where: r.where.slice(0, 3).join(", ") || "Not stated by the check", state: stateful(r.c) ? (r.c.finding?.label ?? "Not verified yet") : RULE_FACT },
-                evidence: ids(problemRef(ev, r.c, r.n, r.what), checkRef(ev, r.c)),
+                cells: { severity: r.severity, what: r.what, where: r.where.slice(0, 3).join(", ") || "Not stated by the check", state: r.state },
+                evidence: r.evidence,
                 tone: r.severity === "critical" || r.severity === "high" ? ("bad" as const) : ("warn" as const),
             })),
         },
@@ -94,7 +92,7 @@ function risks(o: SecurityOutcome, ev: EvidenceIndex): ReportSection | null {
 function verifiedFinding(f: SecurityFindingItem, o: SecurityOutcome, ev: EvidenceIndex): ReportFinding {
     const c = checkOfFinding(o, f);
     const refs = ids(findingRef(ev, f, f.testId, f.title), c && checkRef(ev, c), c ? requestRefs(ev, c) : []);
-    const sev = (SEVERITIES as readonly string[]).includes(f.severity ?? "") ? (f.severity as Severity) : null;
+    const sev = severityOf(f);
     return {
         id: f.id,
         title: f.title,
@@ -121,9 +119,9 @@ function verifiedFinding(f: SecurityFindingItem, o: SecurityOutcome, ev: Evidenc
     };
 }
 
-/** The check's message lists five problems at most and ends "- ...and N more" (engine/security/checks.ts secFail): said, never dropped. */
+/** The problems the check's message counts and does not list: said, never dropped. */
 const cutClaim = (c: SecurityCheckItem, refs: string[]): Claim[] => {
-    const more = Number(/^- \.\.\.and (\d+) more$/m.exec(c.reason ?? "")?.[1] ?? 0);
+    const more = notListed(c);
     return more ? cited("fact", `The check found ${counted(more, "more problem")} than it lists; once these are fixed, run it again to see ${more === 1 ? "it" : "them"}.`, refs) : [];
 };
 
@@ -199,7 +197,7 @@ export const securitySections: AgentSectionBuilder<SecurityOutcome> = {
         const shown = new Set(o.findings.map((f) => checkOfFinding(o, f)?.testId));
         const open = o.checks.filter((c) => counting(c) && !shown.has(c.testId));
         const rule = open.filter((c) => !stateful(c)).flatMap((c) => ruleFindings(c, ev));
-        return [...verified, ...rule.sort((a, b) => rank(a.severity) - rank(b.severity)), ...open.filter(stateful).map((c) => unverifiedFinding(c, ev))];
+        return [...verified, ...rule.sort((a, b) => severityRank(a.severity) - severityRank(b.severity)), ...open.filter(stateful).map((c) => unverifiedFinding(c, ev))];
     },
     limitations: (o, ev) => {
         const out: Claim[] = [];
@@ -213,17 +211,5 @@ export const securitySections: AgentSectionBuilder<SecurityOutcome> = {
         if (o.counts.notVerified) out.push(...cited("fact", `${counted(o.counts.notVerified, "problem")} ${o.counts.notVerified === 1 ? "is" : "are"} not verified yet: replays decide whether ${o.counts.notVerified === 1 ? "it is" : "they are"} real.`, ids(o.checks.filter((c) => counting(c) && stateful(c) && !c.finding?.verified).map((c) => checkRef(ev, c)))));
         return out;
     },
-    metrics: (o) => ({
-        checks: o.checks.length,
-        passed: o.checks.filter((c) => c.result === "passed").length,
-        problemChecks: o.checks.filter(counting).length,
-        couldNotCheck: o.checks.filter((c) => c.result === "could-not-check").length,
-        verifiedFindings: o.findings.length,
-        critical: o.counts.critical,
-        high: o.counts.high,
-        medium: o.counts.medium,
-        low: o.counts.low,
-        notVerified: o.counts.notVerified,
-    }),
     verdict: (o) => (!o.runs ? "not-run" : o.checks.some(counting) || o.findings.length ? "problems-found" : !o.checks.length || o.checks.some((c) => c.result !== "passed") ? "incomplete" : "no-problems-found"),
 };

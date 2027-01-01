@@ -884,10 +884,11 @@ async function runJobAs(deps: RunnerDeps, job: JobRow, owner: string): Promise<v
             // The application understanding is brought up to date from what this exploration saw (app-analysis.ts), under this job's lease,
             // cancel and time limit, with its model client. Its failure is a warning: the exploration itself still counts.
             // A job made from a stored plan explores nothing: there is nothing new for the analysis to read.
+            // A rule-based agent's run ends without asking the AI: what the crawl saw is updated, the rest waits for the next run that reads with AI.
             if ((o.mode ?? "generate") === "generate" && !o.fromPlan && !abort.signal.aborted) {
                 await sink.writes.flush();
                 try {
-                    const a = await analyseAfterExploration({ db: repo.db, sql: repo.db.sql, repo, config, store }, job.projectId, { ...(o.understandingBaseline ? { noAi: "the baseline run reads no rules." } : ai.blocked ? { noAi: ai.blocked } : { llm }), signal: abort.signal, createdBy: aiOwnerOfJob(o) });
+                    const a = await analyseAfterExploration({ db: repo.db, sql: repo.db.sql, repo, config, store }, job.projectId, { ...(o.understandingBaseline ? { noAi: "the baseline run reads no rules." } : ruleBasedRun(o.agentId, o.visionChecks) ? { leaveAi: true } : ai.blocked ? { noAi: ai.blocked } : { llm }), signal: abort.signal, createdBy: aiOwnerOfJob(o) });
                     if (a.error) emit({ stage: "orchestration", kind: "analysis_failed", level: "warn", message: a.error });
                     // A source that could not be read (in full) is said, whatever else was updated: its rules are missing from what follows.
                     for (const f of a.result?.failed.slice(0, 10) ?? []) emit({ stage: "orchestration", kind: "analysis_source_failed", level: "warn", message: `The ${f.kind} source ${f.ref.slice(0, 200)} was not read in full: ${f.error}` });

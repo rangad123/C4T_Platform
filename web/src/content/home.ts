@@ -529,7 +529,7 @@ export const HOME_CARDS = {
   },
   trust: {
     title: 'Enterprise-ready by default.',
-    description: 'Access control and data residency, evidenced.',
+    description: 'Access control and data residency.',
     action: { label: 'Read about our security', href: '/company/trust' },
   },
 } as const

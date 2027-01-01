@@ -19,7 +19,6 @@ export function sampleReport(over: Partial<AgentReport> = {}): AgentReport {
                 { id: "c2", kind: "hypothesis", text: "The order total is probably left out when the cart is empty <b>.", evidence: ["req:t1:1"], author: "ai", basis: "3 of 3 attempts failed the same way" },
             ],
         },
-        metrics: { tests: 3, passed: 2, failed: 1, notRun: 0 },
         sections: [
             { id: "scope", kind: "scope", title: "Objective and scope", claims: [{ id: "c3", kind: "fact", text: "Run 2 covered 3 endpoints.", evidence: ["run:" + JOB], author: "rules" }] },
             {
@@ -40,7 +39,6 @@ export function sampleReport(over: Partial<AgentReport> = {}): AgentReport {
                     note: "Answered: the status the run saw.",
                 },
             },
-            { id: "findings", kind: "findings", title: "Findings", claims: [], findings: ["f1"] },
             { id: "appendix-calls", kind: "appendix", title: "Every call", claims: [{ id: "c4", kind: "observation", text: "GET /health answered 200.", evidence: ["req:t2:1"], author: "rules" }] },
         ],
         findings: [

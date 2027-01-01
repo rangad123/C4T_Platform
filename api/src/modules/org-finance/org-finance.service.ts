@@ -23,7 +23,7 @@ import { nextReference } from '../../lib/reference.js'
 type Db = Prisma.TransactionClient
 
 /** Serialises every wallet move on one organisation, for the rest of the DB transaction. */
-async function lockWallet(db: Db, organisationId: string): Promise<void> {
+export async function lockWallet(db: Db, organisationId: string): Promise<void> {
   await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`org-wallet:${organisationId}`}))`
 }
 
@@ -148,10 +148,12 @@ export async function topUp(recordedById: string, organisationId: string, input:
       },
       select: walletRowSelect,
     })
-    await db.organisation.update({
-      where: { id: org.id },
+    // Archived since the read above: money must not land in a wallet nobody can open.
+    const moved = await db.organisation.updateMany({
+      where: { id: org.id, deletedAt: null },
       data: { walletBalanceMinor: { increment: input.amountMinor } },
     })
+    if (moved.count !== 1) throw new NotFoundError('Organisation')
     return { replayed: false, transaction: created }
   })
 }

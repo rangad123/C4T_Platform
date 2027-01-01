@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import { Button } from '@/components/ds/core/Button'
 import { SubmitButton } from '@/components/ds/core/SubmitButton'
 import { Icon } from '@/components/ds/core/Icon'
 import { verifyEmailAction } from '@/lib/auth/actions'
@@ -23,11 +24,24 @@ const ERROR_MESSAGES: Record<string, string> = {
 export default async function VerifyEmailForm({
   searchParams,
 }: {
-  searchParams?: Promise<{ token?: string; error?: string }>
+  searchParams?: Promise<{ token?: string; error?: string; verified?: string }>
 } = {}) {
-  const params = searchParams ? await searchParams : { token: undefined, error: undefined }
+  const params = (await searchParams) ?? {}
   const token = params.token ?? ''
   const error = params.error
+
+  if (params.verified) {
+    return (
+      <>
+        <h1 className="c4t-heading-lg" style={{ marginBottom: 'var(--space-6)' }}>
+          Your email is verified
+        </h1>
+        <Button href="/app" variant="primary" size="lg" fullWidth iconRight="arrow-right">
+          Continue
+        </Button>
+      </>
+    )
+  }
 
   return (
     <>

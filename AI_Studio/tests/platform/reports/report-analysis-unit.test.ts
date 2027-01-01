@@ -41,7 +41,6 @@ function report(findings: ReportFinding[], evidence: EvidenceRef[], runs = [{ jo
         generatedAt: "2026-11-28T00:00:00Z",
         scope: { projectName: "Bench Shop", application: "http://localhost:4300", runs, single: runs.length === 1, objective: "Check that accounts cannot reach each other's records." },
         summary: { headline: "4 access problems found", verdict: "problems-found", claims: [], author: "rules" },
-        metrics: { findings: findings.length },
         sections: [],
         findings,
         recommendations: [],
@@ -193,6 +192,9 @@ describe("reading a finding", () => {
     it("a refused simultaneous request is a concurrency finding, not a validation one; a role check is not an ownership check", () => {
         expect(themesOf(finding("x", "Concurrency: one of 3 succeeds; the others are refused with the documented HTTP 409 on POST /api/orders"))).toEqual(["concurrency"]);
         expect(themesOf(finding("y", "A signed-in “manager” user can call GET /api/admin/users (HTTP 200)"))).toEqual(["role"]);
+        // The same address, refused to an account that should have got in: no function is open to anybody.
+        expect(themesOf(finding("w", "GET /api/admin/users answers", { fields: { expected: ["HTTP 200"], actual: ["HTTP 403"] } }))).not.toContain("role");
+        expect(themesOf(finding("v", "GET /api/admin/users answers", { fields: { expected: ["HTTP 403"], actual: ["HTTP 200"] } }))).toContain("role");
         expect(themesOf(finding("z", "Answered with the documented HTTP 400 on PUT /api/profile (got 500, expected 400)"))).toEqual(["server-error", "validation"]);
     });
 });

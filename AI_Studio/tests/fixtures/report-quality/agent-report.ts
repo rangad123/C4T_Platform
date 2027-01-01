@@ -28,7 +28,6 @@ export const apiReport = {
         ],
         author: "rules" as const,
     },
-    metrics: { tests: 2, passed: 0, failed: 2, findings: 2 },
     sections: [
         {
             id: "api-endpoints",

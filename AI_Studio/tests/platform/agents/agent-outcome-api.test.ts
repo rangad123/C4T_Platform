@@ -376,12 +376,20 @@ describe("the test account was not signed in", () => {
             await add(++k, p, { tag: "auth", expected: "4xx", auth: "none", status: "VALIDATED" });
         }
         recordObservations(platform.db, { projectId: project, jobId: run, responses: ["/api/admin/users", "/api/cart/items", "/api/orders"].map((path) => ({ method: "GET", path, status: 401, obs: null })) });
+        expect((await get(`/api/projects/${project}/workspace/api/outcome`)).body.problems[0].what).toMatch(/^We could not tell why\./);
+        // What the run kept says why: the exploration's sign-in failure on the job, then an event of its checks, which is surer.
+        platform.repo.db.run("UPDATE generation_jobs SET progress_json = ? WHERE id = ?", JSON.stringify({ ...platform.repo.getJob(run)!.progress, signInFailed: "This page has a captcha at /login-4711; use a saved session." }), run);
+        const seen = (await get(`/api/projects/${project}/workspace/api/outcome`)).body;
+        expect(seen.problems[0].what).toMatch(/^The sign-in page has a captcha/);
+        expect(JSON.stringify(seen)).not.toContain("login-4711");
+        platform.repo.addEvent(run, { stage: "validation", kind: "api_token_refused", level: "warn", message: "refused" } as never);
         const o = (await get(`/api/projects/${project}/workspace/api/outcome`)).body;
+        expect(o.problems[0].what).toMatch(/^The API did not accept the saved API token/);
         expect(o.problems.map((p: any) => [p.kind, p.title])).toEqual([["sign-in", "The test account was not signed in (3 calls answered 401)"]]);
         expect(o.headline).toBe("Not fully tested: the sign-in did not work. 3 of 6 checks passed");
         const report = (await get(`/api/projects/${project}/workspace/api/report?run=${run}&format=json`)).body;
         expect(report.findings).toEqual([]);
-        expect(JSON.stringify(report.limitations)).toContain("got 401 (not signed in)");
+        expect(JSON.stringify(report.limitations)).toMatch(/answered as not signed in.*The API did not accept the saved API token/);
     });
 
     it("the report lists the failures of one call for one reason as one finding, like the page", async () => {

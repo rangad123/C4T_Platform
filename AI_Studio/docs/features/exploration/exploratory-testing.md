@@ -119,7 +119,9 @@ An operator that does not run is listed with its reason, never left out silently
   clears the browser's session and signs that account in (from its saved sign-in when it has one). A workflow whose source names the
   people who take part tells the writer who does what. The project's own sign-in is offered as the account "main" (a test account
   cannot take that name), so the own sign-in plus one test account is enough, and the writer can switch back to it (**Continue as the
-  test account "main"**).
+  test account "main"**). The tests planned from the pages do the same when the project allows tests that change data and two people or
+  more can sign in: the plan says which account does which step, the accounts are used one after another in one browser window, and a
+  test that could not sign one of them in says so instead of blaming the application.
 - **"no page for a later step"**: direct address needs a workflow step on a different page than the first one.
 - **"no input classes"**: no value of the field fits the operator.
 

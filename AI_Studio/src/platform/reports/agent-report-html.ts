@@ -8,7 +8,7 @@
  * Colours and type follow the Crowd4Test tokens (web/src/styles/tokens.css values, copied: the file must stand alone).
  */
 import type { AgentReport, Claim, EvidenceRef, ReportFinding, ReportSection, ReportTable } from "./agent-report.js";
-import { cap, esc, listWords, normalise, sentence, when } from "./writing.js";
+import { cap, esc, findingNext, howSure, listWords, meaning, normalise, sentence, when } from "./writing.js";
 
 /** An anchor id from a section id: letters, digits and dashes only. */
 const anchor = (id: string) => `s-${id.replace(/[^a-zA-Z0-9-]+/g, "-")}`;
@@ -22,22 +22,6 @@ export function scopeText(r: AgentReport): string {
     if (r.scope.single && runs[0]) return `Run ${runs[0].number}, started ${when(runs[0].startedAt)}`;
     return runs.length ? `All runs (${runs.length})` : "No runs yet";
 }
-
-/** A finding's next steps: its own recommendation, else the report's recommendations that list it in `findingIds` (compose.ts, analysis.ts). */
-export function findingNext(r: Pick<AgentReport, "recommendations">, f: ReportFinding): Claim[] {
-    return f.recommendation ? [f.recommendation] : r.recommendations.filter((c) => c.findingIds?.includes(f.id));
-}
-
-/** How sure the problem is and why, in words (as the web's AgentReportView). */
-const howSure = (f: ReportFinding) => {
-    // A basis that only restates the replay count ("3 of 3 attempts failed the same way") is the Repeated line: said once.
-    const basis = f.reproduction?.of && f.confidenceBasis?.includes(`${f.reproduction.same} of ${f.reproduction.of}`) ? null : f.confidenceBasis;
-    const state = f.verified ? (f.stateLabel ?? "Confirmed") : f.stateLabel;
-    return [state, !f.verified && !f.ruleBased ? "Not confirmed by a repeat yet" : null, basis ?? (f.ruleBased ? "A fixed rule's result, so it needs no repeat" : null)].filter((x): x is string => Boolean(x)).map(sentence).join(" ");
-};
-
-/** What the problem is and means: the agent's own sentence on its impact; an impact that is only likely stands behind what was seen. */
-export const meaning = (f: ReportFinding): Claim[] => (f.impact && f.impact.kind !== "hypothesis" ? [f.impact] : [...f.claims, ...(f.impact ? [f.impact] : [])]);
 
 export interface AgentReportHtmlOptions {
     /** Extra trusted HTML (already escaped by its renderer) placed after the agent's sections, e.g. the API agent's full test table. */

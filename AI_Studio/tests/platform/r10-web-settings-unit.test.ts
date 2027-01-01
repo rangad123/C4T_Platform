@@ -59,6 +59,24 @@ describe("test accounts and their saved sign-ins", () => {
         const left = platform.db.all<{ account: string }>("SELECT account FROM saved_sessions WHERE project_id = ? ORDER BY account", id).map((r) => r.account);
         expect(left).toEqual(["main", "user"]);
     });
+
+    it("forgets the main account's saved sign-in when its user name changes, on either page that saves it", async () => {
+        const id = platform.repo.createProject({ name: "Main account", platforms: ["web"], testingModes: ["agent"] }).id as string;
+        platform.repo.createApplication(id, "https://shop.example.com", {});
+        /** Whether the session saved for the main account is still there after this save. */
+        const kept = async (page: "sign-in" | "agent-inputs", body: unknown) => {
+            platform.db.run("DELETE FROM saved_sessions WHERE project_id = ?", id);
+            platform.db.run("INSERT INTO saved_sessions (project_id, account, state_enc, app_url, check_url, saved_at, how) VALUES (?,?,?,?,?,?,?)", id, "main", "x", "https://shop.example.com", "https://shop.example.com/", new Date().toISOString(), "browser");
+            expect((await call("PUT", `/api/projects/${id}/${page}`, body)).status).toBe(200);
+            return platform.db.all("SELECT account FROM saved_sessions WHERE project_id = ?", id).length === 1;
+        };
+        expect(await kept("sign-in", { username: "ann@example.com", password: "pw-main-1" })).toBe(true); // the first user name: the session may be theirs
+        expect(await kept("sign-in", { username: " ann@example.com ", password: "pw-main-2" })).toBe(true);
+        expect(await kept("sign-in", { username: "bea@example.com" })).toBe(false);
+        expect(await kept("agent-inputs", { password: "pw-main-3" })).toBe(true);
+        expect(await kept("agent-inputs", { username: "cat@example.com" })).toBe(false);
+        expect(await kept("sign-in", { clear: ["all"] })).toBe(false);
+    });
 });
 
 describe("changing a shared integration", () => {

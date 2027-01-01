@@ -233,9 +233,10 @@ export class AppAnalysis {
 
     /**
      * Runs one analysis for a project. `llm` reads text for rules; without it `noAi` is the sentence saying why (the person's key problem).
+     * `leaveAi` (a fixed-rule agent's run): what only the AI reads stays as it was last read, without a sentence, for the next run that has one.
      * Throws only for a fault of the platform itself (database, object store); a source that cannot be read fails with its sentence.
      */
-    async run(projectId: string, inputs: AnalysisInputs, o: { llm?: LlmClient; noAi?: string; signal?: AbortSignal; createdBy?: string | null } = {}): Promise<AnalysisResult> {
+    async run(projectId: string, inputs: AnalysisInputs, o: { llm?: LlmClient; noAi?: string; leaveAi?: boolean; signal?: AbortSignal; createdBy?: string | null } = {}): Promise<AnalysisResult> {
         const now = this.now();
         const secrets = [...new Set(inputs.secrets ?? [])];
         const rows = await this.intel.sources(projectId);
@@ -266,12 +267,14 @@ export class AppAnalysis {
             oldRunner = e.model.pages.length > 0 && e.model.pages.some((p) => p.discovery !== 2);
             deterministic.push({ kind: "exploration", ref: crawl.source.ref, fingerprint: crawl.source.fingerprint, ai: false, process: async () => crawl });
             const pages = crawl.model.pages;
-            const docs = new Map(pages.map((p) => [p.path, fingerprintJson(pageDocument(p))]));
+            const docsOf = (of: typeof pages) => new Map(of.map((p) => [p.path, fingerprintJson(pageDocument(p))]));
+            const docs = docsOf(pages);
             const before = previous.get(keyOf("exploration", crawl.source.ref));
-            // Pages whose text was read by an older processor are read again.
+            // Only the crawl the AI last read says which pages it knows: a run without AI, or whose reading failed, kept a newer one. Pages
+            // whose text was read by an older processor are read again too (the tag).
             const pagesRow = rowOf.get(keyOf("exploration", pagesRefOf(e.ref)));
-            const current = !pagesRow || this.tag(pagesRow.fingerprint) === pagesRow.fingerprint;
-            const unchanged = new Set(before && current && this.d.sourceReuse !== false ? before.model.pages.filter((p) => docs.get(p.path) === fingerprintJson(pageDocument(p))).map((p) => p.path) : []);
+            const wasRead = before && pagesRow?.fingerprint === this.tag(fingerprintJson([...docsOf(before.model.pages)].sort()));
+            const unchanged = new Set(before && wasRead && this.d.sourceReuse !== false ? before.model.pages.filter((p) => docs.get(p.path) === fingerprintJson(pageDocument(p))).map((p) => p.path) : []);
             const ref = pagesRefOf(e.ref);
             ai.push((known) => ({
                 kind: "exploration",
@@ -337,7 +340,8 @@ export class AppAnalysis {
             const row = rowOf.get(keyOf("repository", ref));
             const index = row ? await this.readIndex(projectId, row.id) : undefined;
             const last = previous.get(keyOf("repository", ref));
-            if (this.d.sourceReuse !== false && row && row.fingerprint === this.tag(fp) && row.status === "processed" && index && last && index.every((x) => previous.has(keyOf(x.kind, x.ref)))) {
+            // Left for the next run with AI (`leaveAi`) also at a new commit: read now, a changed document would lose its rules.
+            if (row && (o.leaveAi || (this.d.sourceReuse !== false && row.fingerprint === this.tag(fp) && row.status === "processed")) && index && last && index.every((x) => previous.has(keyOf(x.kind, x.ref)))) {
                 unchangedRepos.push({ row, fragment: last, entries: index });
                 continue;
             }
@@ -439,9 +443,9 @@ export class AppAnalysis {
                 return u.carried;
             }
             if (u.ai && !o.llm) {
-                const sentence = `Rules were not read from documents, tests or pages: ${o.noAi ?? "no AI key is available."}`;
-                if (last) return { ...last, notes: [...new Set([...last.notes, sentence])].slice(0, 50) };
-                const stub: ModelFragment = { source: { kind: u.kind, ref: u.ref, fingerprint: "", status: "connected" }, model: emptyModel(), rules: [], notes: [sentence] };
+                const why = o.leaveAi ? [] : [`Rules were not read from documents, tests or pages: ${o.noAi ?? "no AI key is available."}`];
+                if (last) return { ...last, notes: [...new Set([...last.notes, ...why])].slice(0, 50) };
+                const stub: ModelFragment = { source: { kind: u.kind, ref: u.ref, fingerprint: "", status: "connected" }, model: emptyModel(), rules: [], notes: why };
                 if (!row) processed.push({ unit: u, fragment: stub });
                 return stub;
             }
@@ -891,7 +895,7 @@ async function explorationWillAnalyse(sql: Sql, projectId: string): Promise<bool
 export async function analyseAfterExploration(
     p: { db: object; sql: Sql; repo: Platform["repo"]; config: Platform["config"]; store: ObjectStore },
     projectId: string,
-    o: { llm?: LlmClient; noAi?: string; signal: AbortSignal; createdBy?: string | null; now?: () => string; fetchText?: (url: string, signal?: AbortSignal) => Promise<string>; pollMs?: number },
+    o: { llm?: LlmClient; noAi?: string; leaveAi?: boolean; signal: AbortSignal; createdBy?: string | null; now?: () => string; fetchText?: (url: string, signal?: AbortSignal) => Promise<string>; pollMs?: number },
 ): Promise<{ result?: AnalysisResult; error?: string }> {
     const before = of(running, p.db).get(projectId);
     if (before) {
@@ -906,7 +910,7 @@ export async function analyseAfterExploration(
         0,
         async (signal) => {
             const inputs = await gatherAnalysisInputs({ db: p.repo.db, sql: p.sql, repo: p.repo, config: p.config }, projectId, { signal, fetchText: o.fetchText });
-            return new AppAnalysis({ sql: p.sql, store: p.store, now, sourceReuse: sourceReuseOn(p.config) }).run(projectId, inputs, { ...(o.llm ? { llm: o.llm } : { noAi: o.noAi }), signal, createdBy: o.createdBy ?? null });
+            return new AppAnalysis({ sql: p.sql, store: p.store, now, sourceReuse: sourceReuseOn(p.config) }).run(projectId, inputs, { ...(o.llm ? { llm: o.llm } : { noAi: o.noAi, leaveAi: o.leaveAi }), signal, createdBy: o.createdBy ?? null });
         },
         now,
     );

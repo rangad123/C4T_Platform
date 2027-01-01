@@ -214,7 +214,7 @@ Read straight from the environment, outside the config schema, so tests (and unu
 |---|---|---|---|
 | `AGENT_POLL_SECONDS` | `agentLimits`, `src/platform/runners/agent-services.ts` | 25 | How long an idle runner's poll is held |
 | `AGENT_HEARTBEAT_SECONDS` | same | 10 | How often a runner beats during a task |
-| `AGENT_LEASE_SECONDS` | same | 60 | A task's lease; a runner that stops beating loses it |
+| `AGENT_LEASE_SECONDS` | same | 60 | A task's lease; a runner that stops beating loses it (an exploration waits 10 minutes more for it) |
 | `AGENT_ACCEPT_SECONDS` | same | 30 | Protocol 2: time to accept a task it was handed |
 | `AGENT_NO_AGENT_GRACE_SECONDS` | same | 90 | A person's queued run with no runner able to take it fails after this |
 | `AGENT_WATCH_MS` | same | 1000 | How often the executor looks at its task |

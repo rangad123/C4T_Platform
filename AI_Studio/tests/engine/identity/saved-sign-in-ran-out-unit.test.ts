@@ -15,6 +15,8 @@ import { classify } from "../../../src/engine/findings/classify.js";
 import { FindingViewSchema } from "../../../src/engine/findings/view.js";
 import { TestSpecSchema, type TestSpec } from "../../../src/engine/spec/schema.js";
 import type { ScriptRun } from "../../../src/engine/validation/runner.js";
+import { A11Y_FAILURE_PREFIX } from "../../../src/engine/a11y/audit.js";
+import { HEALTH_FAILURE_PREFIX } from "../../../src/engine/health/checks.js";
 import { classifyFailedRun } from "../../../src/engine/validation/validator.js";
 import { attemptOf } from "../../../src/platform/findings/adapters.js";
 
@@ -105,5 +107,41 @@ describe("signing in again between tests", () => {
         expect(extras.signedIn({ content: s })).toBe(false);
         expect(extras.content({ content: s })).toBe(s);
         await extras.end();
+    });
+});
+
+describe("a check that finished on a page with a captcha", () => {
+    const audit = (check: string, error: string, ev: Record<string, unknown>) => {
+        const s = spec([{ action: "navigate", url: "/contact" }, { action: "assert", check }]);
+        const run = failed(ev);
+        run.steps[1]!.error = `Error: ${error}`;
+        return classifyFailedRun(s, run);
+    };
+    const captcha = { kind: "reCAPTCHA", w: 304, h: 78, inForm: true, form: "contact", fields: true, path: "/contact" };
+    const answered = (status: number) => ({ requests: [{ t: 1, step: 1, method: "GET", type: "document", path: "/contact", status }] });
+    const a11y = `${A11Y_FAILURE_PREFIX} 1 rule\n- [critical] label: a field has no label`;
+    const health = `${HEALTH_FAILURE_PREFIX} 1 JavaScript error was reported on this page\n- [medium] Uncaught error: boom`;
+
+    it("keeps what it found when the captcha sits in the site's own form", () => {
+        expect(audit("a11y", a11y, { captcha, ...answered(200) })).toEqual({ status: "NEEDS_REVIEW", reason: expect.stringContaining("a field has no label") });
+        expect(audit("noConsoleErrors", health, { captcha, ...answered(200) })).toEqual({ status: "NEEDS_REVIEW", reason: expect.stringContaining("Uncaught error: boom") });
+    });
+
+    it("says captcha when the page may be a challenge page, and when the check did not finish", () => {
+        const stopped = { status: "NEEDS_REVIEW", reason: expect.stringMatching(/^This page has a captcha/) };
+        expect(audit("a11y", a11y, { captcha: { ...captcha, fields: false }, ...answered(200) })).toEqual(stopped);
+        expect(audit("a11y", a11y, { captcha: { ...captcha, fields: undefined }, ...answered(200) })).toEqual(stopped); // an older script
+        expect(audit("a11y", a11y, { captcha, ...answered(403) })).toEqual(stopped);
+        expect(audit("a11y", "page.evaluate: Target closed", { captcha, ...answered(200) })).toEqual(stopped);
+        expect(audit("visible", "expect(locator).toBeVisible() failed", { captcha, ...answered(200) })).toEqual(stopped);
+    });
+
+    it("the saved sign-in having run out still comes first: the sign-in page is not the page the check was for", () => {
+        expect(audit("a11y", a11y, { captcha: { ...captcha, path: "/login" }, savedSignIn: true, signInForm: "/login" })?.reason).toMatch(/^The saved sign-in ran out/);
+    });
+
+    it("the stored evidence keeps whether the form has fields", () => {
+        const stored = sanitizeEvidence({ v: 1, durationMs: 1, counts: { requests: 0, requestsKept: 0, console: 0, consoleKept: 0 }, steps: [], requests: [], console: [], captcha });
+        expect(stored?.captcha?.fields).toBe(true);
     });
 });

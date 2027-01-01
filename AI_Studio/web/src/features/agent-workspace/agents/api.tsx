@@ -135,7 +135,7 @@ function rowOf(p: ApiProblem, o: ApiOutcome, projectId: string): ResultRow {
         fix:
             p.kind === "sign-in" ? (
                 <>
-                    Check the test account in <a href={routes.projectSettings(projectId, "signin")}>Settings → Sign-in</a>, or save a new API token in <a href={agentInputsHref(projectId)}>What the agents need</a>, then run the agent again.
+                    {p.fix} <a href={routes.projectSettings(projectId, "signin")}>Open Settings → Sign-in</a>
                 </>
             ) : p.kind === "dismissed" ? undefined : (
                 p.fix

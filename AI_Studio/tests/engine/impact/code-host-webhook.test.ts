@@ -294,6 +294,30 @@ describe("pull request feedback", () => {
         expect(gh.comments.get(12)?.map((c) => c.body)).toEqual([expect.stringContaining("WEB-001")]);
     });
 
+    it("passes that check, with the person's reason in the comment, when the run's only problem was marked not a bug", async () => {
+        const head = "3".repeat(40);
+        const at = new Date().toISOString();
+        platform.db.run("INSERT INTO pr_events (id, project_id, delivery_id, event, action, pr, head_sha, queued, received_at) VALUES (?,?,?,?,?,?,?,?,?)", "ev-run-nab", ids.A, "d-run-nab", "pull_request", "opened", 13, head, "impact", at);
+        const appId = platform.repo.createApplication(ids.A!, "http://127.0.0.1:5591", { ...DEFAULT_JOB_OPTIONS }) as string;
+        const spec = TestSpecSchema.parse({ testId: "WEB-002", title: "Cart banner", kind: "web", category: "Cart", steps: [{ action: "navigate", url: "/cart" }] });
+        const testId = platform.repo.insertTest({ projectId: ids.A!, suiteId: platform.repo.getOrCreateSuite(ids.A!, "Cart", "cart"), jobId: null, spec, framework: "playwright", validationStatus: "NEEDS_REVIEW" });
+        const job = await platform.repo.createJob(ids.A!, appId, { ...DEFAULT_JOB_OPTIONS, mode: "validate", testIds: [testId], trigger: "deploy", deploy: { commit: head } });
+        platform.repo.addExecution({ testId, scriptId: null, jobId: job.id, attempt: 1, status: "failed", durationMs: 1, startedAt: at, steps: [] });
+        platform.db.run(
+            "INSERT INTO candidate_findings (id, project_id, test_id, fingerprint, status, confidence, capture, finding_json, first_seen_at, last_seen_at, created_at, updated_at, state) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "nab", ids.A, testId, "fp-nab", "candidate", "high", "captured", "{}", at, at, at, at, "not_a_bug",
+        );
+        const answered = new Date(Date.now() + 1_000).toISOString();
+        platform.db.run("INSERT INTO finding_events (id, project_id, finding_id, seq, at, actor, by_kind, from_state, to_state, reason) VALUES (?,?,?,?,?,?,?,?,?,?)", "nab-1", ids.A, "nab", 1, answered, "Tester", "person", "candidate", "not_a_bug", "The banner is a demo.");
+        platform.repo.setJobStatus(job.id, "PARTIALLY_COMPLETED");
+        const services = getScheduleServices(platform);
+        await services.onJobFinished(platform.repo.getJob(job.id)!);
+        await services.flush();
+        const checks = gh.requests.filter((r) => r.url === "/repos/acme/shop/check-runs" && r.body?.head_sha === head);
+        expect(checks.map((c) => c.body.conclusion)).toEqual(["success"]);
+        expect(gh.comments.get(13)?.map((c) => c.body)).toEqual([expect.stringContaining("The banner is a demo.")]);
+    });
+
     it("refuses a head commit that is not a commit id before sending anything", async () => {
         const before = gh.requests.length;
         expect(await postPrFeedback(store, ids.A!, { pr: 7, headSha: "../../x", report: report(true) })).toHaveProperty("skipped");

@@ -2,88 +2,33 @@ import { ArrowLeft, ShieldCheck, ShieldOff, Sparkles } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 import type { Job } from "../../../api";
 import { RunProgress } from "../RunStatus";
-import { Callout, Disclosure, EmptyState, ErrorState, ListSkeleton } from "../../../components/ui";
-import type { Tone } from "../../../lib/labels";
-import { isActive } from "../../../lib/labels";
+import { Callout, EmptyState, ErrorState, ListSkeleton } from "../../../components/ui";
+import { isActive, SEVERITY } from "../../../lib/labels";
 import { useFetch, useOnFinish } from "../../../lib/hooks";
 import { routes } from "../../../lib/router";
 import { useCan } from "../../auth/permissions";
+import { AREA_TITLE, areaWords, checkOfFinding, isStateful, notListed, splitProblem, type SecurityArea, type SecurityCheckItem, type SecurityFindingItem, type SecurityOutcome, type Severity } from "../../../../../src/platform/agent-outcomes/security-words.js";
 import { agentInputsHref, type AgentInputs } from "../../requirements/AgentInputs";
 import { sec } from "../../security/security";
 import type { AgentView } from "../registry";
 import { RunAgentLink } from "../Preflight";
-import { plural, ResultCard, ResultGroup, ResultList, type ResultRow } from "../Results";
+import { Fold, plural, ResultCard, ResultGroup, ResultList, type ResultRow } from "../Results";
 
 const ID = "security";
 
 /** GET /api/projects/:id/workspace/security/outcome (src/platform/agent-outcomes/security.ts). */
-type Area = "access" | "headers" | "exposure" | "behaviour";
-type Severity = "critical" | "high" | "medium" | "low";
-interface Problem {
-    /** Null: worth knowing, no hole. */
-    severity: Severity | null;
-    title: string;
-    /** The check's own sentence, then its fix. */
-    text: string;
-    where: string[];
-}
-interface Check {
-    testId: string;
-    title: string;
-    area: Area;
-    /** An access check of an API call, or of a page (every other check reads the site's answers). */
-    layer: "api" | "web";
-    result: "passed" | "problem" | "could-not-check" | "not-run";
-    reason: string | null;
-    finding: { id: string; label: string; verified: boolean } | null;
-    severity: Severity | null;
-    /** What a fixed rule found; empty for an access or behaviour check, whose failure is `problemTitle`. */
-    problems: Problem[];
-    problemTitle: string | null;
-    where: string[];
-    requested: string[];
-    steps?: string[];
-    jobId: string | null;
-    /** Why the newest run could not check it again: its result is an older run's. */
-    notAgain: string | null;
-    /** A person marked it not a bug: listed, never counted. */
-    dismissed: string | null;
-}
-interface Finding {
-    id: string;
-    testId: string;
-    title: string;
-    area: Area;
-    label: string;
-    severity: string | null;
-    expected: string;
-    observed: string;
-    steps: string[];
-    reproduced: { same: number; of: number };
-}
-interface Outcome {
-    runs: number;
-    checks: Check[];
-    findings: Finding[];
-}
+type Outcome = Pick<SecurityOutcome, "runs" | "checks" | "findings">;
 
-const AREAS: Array<{ id: Area; title: string; what: string }> = [
-    { id: "access", title: "Access control", what: "Pages and API calls meant for one account stay closed to lesser accounts and visitors." },
-    { id: "headers", title: "Headers, cookies and HTTPS", what: "Browser protection headers, session cookie flags, cross-origin access and the certificate." },
-    { id: "exposure", title: "Exposed files and server details", what: "Secret files, backups, version banners and folder listings that should not be public." },
-    { id: "behaviour", title: "Application behaviour", what: "A sign-in secret in an API answer and a stated sign-in limit: checks made from what the application did." },
-];
-const SEVERITY: Record<Severity, { label: string; tone: Tone }> = {
-    critical: { label: "Critical", tone: "danger" },
-    high: { label: "High", tone: "danger" },
-    medium: { label: "Medium", tone: "warning" },
-    low: { label: "Low", tone: "neutral" },
+/** What each area covers, in the page's order. */
+const AREA_WHAT: Record<SecurityArea, string> = {
+    access: "Pages and API calls meant for one account stay closed to lesser accounts and visitors.",
+    headers: "Browser protection headers, session cookie flags, cross-origin access and the certificate.",
+    exposure: "Secret files, backups, version banners and folder listings that should not be public.",
+    behaviour: "A sign-in secret in an API answer and a stated sign-in limit: checks made from what the application did.",
 };
+const AREAS = Object.keys(AREA_WHAT) as SecurityArea[];
 const ORDER = Object.keys(SEVERITY);
 const LIST = { listStyle: "none", margin: 0, padding: 0 } as const;
-const areaTitle = (a: Area) => AREAS.find((x) => x.id === a)!.title;
-/** Access and behaviour problems depend on the accounts and the data: they count once the same check fails again. */
-const stateful = (c: Check) => c.area === "access" || c.area === "behaviour";
 const sevOf = (s: string | null) => (s && s in SEVERITY ? (s as Severity) : null);
 const line = (...parts: Array<string | false | null>) => parts.filter(Boolean).join(" · ");
 
@@ -110,16 +55,16 @@ const Steps = ({ steps }: { steps: string[] }) => (
 );
 
 /** A check's problems, one row each. `seenIn`: the link to the run it was seen in. */
-function rowsOf(c: Check, seenIn: (c: Check) => ReactNode, f?: Finding): Row[] {
+function rowsOf(c: SecurityCheckItem, seenIn: (c: SecurityCheckItem) => ReactNode, f?: SecurityFindingItem): Row[] {
     const older = c.notAgain && "from an older run";
-    if (stateful(c)) {
+    if (isStateful(c.area)) {
         const { what, fix } = said(c.reason);
         return [
             row(
                 {
                     id: c.testId,
                     title: c.problemTitle ?? c.title,
-                    where: line(areaTitle(c.area), ...c.where, older),
+                    where: line(AREA_TITLE[c.area], ...c.where, older),
                     what: what || f?.observed,
                     fix: fix ?? (c.area === "access" ? "Refuse it on the server for this account or visitor. If it is meant to be open, mark it not a bug." : f && `Change the application so that this is true: ${f.expected}`),
                     details: (
@@ -135,14 +80,14 @@ function rowsOf(c: Check, seenIn: (c: Check) => ReactNode, f?: Finding): Row[] {
         ];
     }
     return c.problems.map((p, n) => {
-        const [what = "", ...fix] = p.text.split(/(?<=\.)\s+(?=[A-Z])/);
+        const { what, fix } = splitProblem(p.text);
         return row(
             {
                 id: `${c.testId}-${n}`,
                 title: p.title,
-                where: line(areaTitle(c.area), p.where.join(", "), older),
+                where: line(AREA_TITLE[c.area], p.where.join(", "), older),
                 what,
-                fix: fix.join(" ") || undefined,
+                fix,
                 details: (
                     <>
                         <span>A fixed rule read this from the server’s answer, so it needs no second look.</span>
@@ -164,7 +109,7 @@ function rowsOf(c: Check, seenIn: (c: Check) => ReactNode, f?: Finding): Row[] {
 }
 
 /** What a confirmed finding should have done, what it did and how to see it again. */
-const Verified = ({ f }: { f: Finding }) => (
+const Verified = ({ f }: { f: SecurityFindingItem }) => (
     <dl className="ws-inputs" data-testid="security-finding">
         <dt>State</dt>
         <dd>
@@ -224,11 +169,11 @@ function OutcomeBody({ projectId, run }: { projectId: string; run?: string }) {
             </div>
         );
     // The check's own run: on a run's page it is that run, so the title is plain text.
-    const name = (c: Check, text: string) => (run || !c.jobId ? text : <a href={routes.projectAgentRun(projectId, ID, c.jobId)}>{text}</a>);
-    const seenIn = (c: Check) => !run && c.jobId && <span>{name(c, "Open the run it was seen in")}</span>;
-    const findingOf = (c: Check) => o.findings.find((f) => f.id === c.finding?.id || f.testId === c.testId);
+    const name = (c: SecurityCheckItem, text: string) => (run || !c.jobId ? text : <a href={routes.projectAgentRun(projectId, ID, c.jobId)}>{text}</a>);
+    const seenIn = (c: SecurityCheckItem) => !run && c.jobId && <span>{name(c, "Open the run it was seen in")}</span>;
+    const findingOf = (c: SecurityCheckItem) => o.findings.find((f) => checkOfFinding(o, f) === c);
     const found = o.checks.filter((c) => c.result === "problem" && !c.dismissed);
-    const toConfirm = found.filter((c) => stateful(c) && !c.finding?.verified);
+    const toConfirm = found.filter((c) => isStateful(c.area) && !c.finding?.verified);
     // A confirmed finding whose check passes now stays open until someone marks it fixed (the headline says it too).
     const stillOpen = o.findings.filter((f) => !found.some((c) => findingOf(c) === f));
     const fix = worstFirst([
@@ -238,7 +183,7 @@ function OutcomeBody({ projectId, run }: { projectId: string; run?: string }) {
                 {
                     id: f.id,
                     title: f.title,
-                    where: line(areaTitle(f.area), "not seen in the newest check"),
+                    where: line(AREA_TITLE[f.area], "not seen in the newest check"),
                     what: f.observed,
                     fix: "It was confirmed before and its check does not fail now. Mark it fixed if it is, and it leaves this list.",
                     details: <Verified f={f} />,
@@ -252,8 +197,7 @@ function OutcomeBody({ projectId, run }: { projectId: string; run?: string }) {
     const passed = o.checks.filter((c) => c.result === "passed");
     const noResult = o.checks.filter((c) => c.result === "could-not-check" || c.result === "not-run");
     const again = o.checks.filter((c) => c.notAgain);
-    // A check's message lists five problems at most and says how many more there are (engine/security/checks.ts secFail).
-    const more = found.reduce((n, c) => n + Number(/^- \.\.\.and (\d+) more$/m.exec(c.reason ?? "")?.[1] ?? 0), 0);
+    const more = found.reduce((n, c) => n + notListed(c), 0);
     const noAccounts = roles.data?.roles.length === 0 && !o.checks.some((c) => c.area === "access");
     const title = fix.length ? `${plural(fix.length, "thing")} to fix` : confirm.length ? "Nothing confirmed to fix" : noResult.length === o.checks.length ? "No results yet" : "Nothing to fix";
     return (
@@ -269,7 +213,7 @@ function OutcomeBody({ projectId, run }: { projectId: string; run?: string }) {
                 testId="security-results"
                 title={title}
                 summaryTestId="security-checked"
-                summary={`Checked: ${AREAS.filter((a) => o.checks.some((c) => c.area === a.id && (c.result === "passed" || c.result === "problem"))).map((a) => a.title.toLowerCase().replace("https", "HTTPS")).join("; ") || "nothing yet"}. ${passed.length} of ${plural(o.checks.length, "check")} passed.`}
+                summary={`Checked: ${AREAS.filter((a) => o.checks.some((c) => c.area === a && (c.result === "passed" || c.result === "problem"))).map(areaWords).join("; ") || "nothing yet"}. ${passed.length} of ${plural(o.checks.length, "check")} passed.`}
             >
                 {fix.length > 0 && <ResultList rows={fix} testId="security-problem" />}
                 {more > 0 && (
@@ -285,71 +229,60 @@ function OutcomeBody({ projectId, run }: { projectId: string; run?: string }) {
                 )}
             </ResultCard>
             <section className="card card-pad stack-sm" aria-label="The other checks">
-                {passed.length > 0 && (
-                    <div data-testid="security-passed">
-                        <Disclosure label={`What passed (${passed.length})`}>
-                            <div className="stack">
-                                {AREAS.map((a) => {
-                                    const list = passed.filter((c) => c.area === a.id);
-                                    if (!list.length) return null;
-                                    return (
-                                        <div key={a.id} className="stack-sm" data-testid={`security-area-${a.id}`}>
-                                            <h4 className="t-card" style={{ margin: 0 }}>
-                                                {a.title} ({list.length})
-                                            </h4>
-                                            <p className="t-meta" style={{ margin: 0 }}>
-                                                {a.what}
-                                            </p>
-                                            {(a.id === "access" ? (["web", "api"] as const) : [null]).map((l) => {
-                                                const part = l ? list.filter((c) => c.layer === l) : list;
-                                                if (!part.length) return null;
-                                                return (
-                                                    <Fragment key={l ?? "all"}>
-                                                        {l && (
-                                                            <h5 className="t-meta" style={{ margin: 0, fontWeight: "var(--fw-semibold)" }} data-testid={`security-access-${l}`}>
-                                                                {l === "api" ? "API calls" : "Pages"}
-                                                            </h5>
-                                                        )}
-                                                        <ul style={{ margin: 0, paddingLeft: 20 }}>
-                                                            {part.map((c) => (
-                                                                <li key={c.testId} data-testid="security-check" style={{ overflowWrap: "anywhere" }}>
-                                                                    {name(c, c.title)}
-                                                                </li>
-                                                            ))}
-                                                        </ul>
-                                                    </Fragment>
-                                                );
-                                            })}
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        </Disclosure>
+                <Fold label="What passed" count={passed.length} testId="security-passed">
+                    <div className="stack">
+                        {AREAS.map((a) => {
+                            const list = passed.filter((c) => c.area === a);
+                            if (!list.length) return null;
+                            return (
+                                <div key={a} className="stack-sm" data-testid={`security-area-${a}`}>
+                                    <h4 className="t-card" style={{ margin: 0 }}>
+                                        {AREA_TITLE[a]} ({list.length})
+                                    </h4>
+                                    <p className="t-meta" style={{ margin: 0 }}>
+                                        {AREA_WHAT[a]}
+                                    </p>
+                                    {(a === "access" ? (["web", "api"] as const) : [null]).map((l) => {
+                                        const part = l ? list.filter((c) => c.layer === l) : list;
+                                        if (!part.length) return null;
+                                        return (
+                                            <Fragment key={l ?? "all"}>
+                                                {l && (
+                                                    <h5 className="t-meta" style={{ margin: 0, fontWeight: "var(--fw-semibold)" }} data-testid={`security-access-${l}`}>
+                                                        {l === "api" ? "API calls" : "Pages"}
+                                                    </h5>
+                                                )}
+                                                <ul style={{ margin: 0, paddingLeft: 20 }}>
+                                                    {part.map((c) => (
+                                                        <li key={c.testId} data-testid="security-check" style={{ overflowWrap: "anywhere" }}>
+                                                            {name(c, c.title)}
+                                                            {c.reason && <div className="t-meta" style={{ whiteSpace: "pre-line" }}>{c.reason}</div>}
+                                                        </li>
+                                                    ))}
+                                                </ul>
+                                            </Fragment>
+                                        );
+                                    })}
+                                </div>
+                            );
+                        })}
                     </div>
-                )}
-                {noResult.length + again.length > 0 && (
-                    <div data-testid="security-not-checked">
-                        <Disclosure label={`Not checked (${noResult.length + again.length})`}>
-                            <ul className="stack-sm" style={LIST}>
-                                {[...noResult, ...again].map((c) => (
-                                    <li key={c.testId} style={{ overflowWrap: "anywhere" }}>
-                                        {name(c, c.title)}
-                                        <span className="t-meta" style={{ display: "block", whiteSpace: "pre-line" }}>
-                                            {c.notAgain ? `An older result is shown. The newest run: ${c.notAgain}` : (c.reason ?? "The run ended before this check.")}
-                                        </span>
-                                    </li>
-                                ))}
-                            </ul>
-                        </Disclosure>
-                    </div>
-                )}
-                {dismissed.length > 0 && (
-                    <div data-testid="security-not-a-bug">
-                        <Disclosure label={`Marked not a bug (${dismissed.length})`}>
-                            <ResultList rows={dismissed} />
-                        </Disclosure>
-                    </div>
-                )}
+                </Fold>
+                <Fold label="Not checked" count={noResult.length + again.length} testId="security-not-checked">
+                    <ul className="stack-sm" style={LIST}>
+                        {[...noResult, ...again].map((c) => (
+                            <li key={c.testId} style={{ overflowWrap: "anywhere" }}>
+                                {name(c, c.title)}
+                                <span className="t-meta" style={{ display: "block", whiteSpace: "pre-line" }}>
+                                    {c.notAgain ? `An older result is shown. The newest run: ${c.notAgain}` : (c.reason ?? "The run ended before this check.")}
+                                </span>
+                            </li>
+                        ))}
+                    </ul>
+                </Fold>
+                <Fold label="Marked not a bug" count={dismissed.length} testId="security-not-a-bug">
+                    <ResultList rows={dismissed} />
+                </Fold>
                 {assessment}
             </section>
             {/* What a finished run did is of less interest than what it found. */}

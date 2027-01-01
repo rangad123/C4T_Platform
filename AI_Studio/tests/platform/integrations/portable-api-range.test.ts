@@ -171,6 +171,12 @@ describe("the Playwright APIs generated code uses", () => {
         expect(availableIn("1.43", OLDEST_PLAYWRIGHT)).toBe(false);
     });
 
+    it("lets a script use a newer API only where it asks for it first", () => {
+        const late = (call: string) => newerThan(scanPlaywrightApis(`await page.context().${call};`)).map((u) => u.api);
+        expect(late("setStorageState({})")).toEqual(["setStorageState"]);
+        expect(late("setStorageState?.({})")).toEqual([]);
+    });
+
     it("fails a script that uses an API newer than the oldest version, and one that calls something unknown", () => {
         const s = scanPlaywrightApis(`import { test, expect } from "@playwright/test";
 test("x", async ({ page }) => {

@@ -38,6 +38,7 @@ import { loadList, parsePage } from '@/lib/admin/list'
 import { requireRole } from '@/lib/auth/session'
 import { ApiError } from '@/lib/api/types'
 import { formatDate, formatDateTime, personName, titleCase } from '@/lib/admin/format'
+import { isSuspended, SUSPENDED_MESSAGE, SUSPENDED_NOTICE } from '@/lib/suspended-organisation'
 import { bugHref } from '@/lib/admin/bug-back'
 import {
   ProjectBugFilters,
@@ -133,6 +134,7 @@ function dropZeros(counts: Record<string, number>): Record<string, number> {
 
 const NOTICES: Record<string, NoticeCopy> = {
   ...INVITE_NOTICES,
+  ...SUSPENDED_NOTICE,
   created: {
     tone: 'success',
     message: 'Your project is set up. Testing can begin once it is approved.',
@@ -617,6 +619,9 @@ export default async function CustomerProjectDetailPage({
         'brief-save-failed': { tone: 'error', message: refusal },
         'build-save-failed': { tone: 'error', message: refusal },
         'build-rename-failed': { tone: 'error', message: refusal },
+        'feature-forbidden': { tone: 'error', message: refusal },
+        'field-forbidden': { tone: 'error', message: refusal },
+        'settings-save-failed': { tone: 'error', message: refusal },
       }
     : NOTICES
   const briefModalOpen = edit === 'brief'
@@ -625,6 +630,12 @@ export default async function CustomerProjectDetailPage({
   // "Edit" is offered only before then. Adding a new build stays open.
   const canEditBuild =
     capabilities.canUpdate && (project.status === 'DRAFT' || project.status === 'SUBMITTED')
+  // The feature list and the extra bug questions lock with the build's details; documents do not.
+  const canEditScope = capabilities.canManageMaterials && canEditBuild
+  const lockedNote =
+    capabilities.canManageMaterials && !canEditBuild ? (
+      <Muted>This project can no longer be edited. Contact your account manager.</Muted>
+    ) : null
   const activeBuild = project.builds.find((b) => b.id === activeBuildId)
 
   /**
@@ -875,7 +886,7 @@ export default async function CustomerProjectDetailPage({
       header: 'Action',
       align: 'right',
       render: (row) =>
-        capabilities.canManageMaterials ? (
+        canEditScope ? (
           <form action={removeBugCustomField}>
             <input type="hidden" name="id" value={project.id} />
             <input type="hidden" name="buildId" value={activeBuildId} />
@@ -1088,6 +1099,8 @@ export default async function CustomerProjectDetailPage({
             >
               {!capabilities.canChangeStatus ? (
                 <Muted>You can read this project but not move it.</Muted>
+              ) : transitions.length > 0 && isSuspended(project.organisation) ? (
+                <Muted>{SUSPENDED_MESSAGE}</Muted>
               ) : transitions.length === 0 ? (
                 /*
                   Empty no longer means cancelled. A customer may only submit
@@ -2015,7 +2028,11 @@ export default async function CustomerProjectDetailPage({
       {section === 'features' ? (
         <Panel
           title="Features"
-          description="The tags a bug can be filed against. Delete one and any bug already carrying it just loses the tag — the report stays."
+          description={
+            canEditScope
+              ? 'The tags a bug can be filed against. Delete one and any bug already carrying it just loses the tag — the report stays.'
+              : 'The tags a bug can be filed against.'
+          }
         >
           {!features ? (
             <Muted>Features could not be read.</Muted>
@@ -2031,7 +2048,7 @@ export default async function CustomerProjectDetailPage({
                       {feature._count.bugs} bug{feature._count.bugs === 1 ? '' : 's'}
                     </Caption>
                   </div>
-                  {capabilities.canManageMaterials ? (
+                  {canEditScope ? (
                     <form action={removeFeature}>
                       <input type="hidden" name="id" value={project.id} />
                       <input type="hidden" name="featureId" value={feature.id} />
@@ -2051,7 +2068,8 @@ export default async function CustomerProjectDetailPage({
               ))}
             </ul>
           )}
-          {capabilities.canManageMaterials ? (
+          {lockedNote ? <div style={{ marginTop: 'var(--space-5)' }}>{lockedNote}</div> : null}
+          {canEditScope ? (
             <form
               action={addFeature}
               style={{ display: 'flex', gap: 'var(--space-3)', marginTop: 'var(--space-5)' }}
@@ -2479,9 +2497,10 @@ export default async function CustomerProjectDetailPage({
                 them, or the answers already given.
               </p>
 
-              {/* Not offered when the build could not be read: on or off is unknown. It is a build
-                  edit, which the API refuses a customer once the project is live. */}
-              {capabilities.canManageMaterials && canEditBuild && buildDetail ? (
+              {lockedNote}
+
+              {/* Not offered when the build could not be read: on or off is unknown. */}
+              {canEditScope && buildDetail ? (
                 <form
                   action={setBugCustomization}
                   style={{ display: 'flex', gap: 'var(--space-3)', flexWrap: 'wrap' }}
@@ -2518,7 +2537,11 @@ export default async function CustomerProjectDetailPage({
                 <EmptyState
                   icon="layout-grid"
                   title="No extra fields yet"
-                  description="Add one below and it appears on the bug form for this build."
+                  description={
+                    canEditScope
+                      ? 'Add one below and it appears on the bug form for this build.'
+                      : 'Testers see only the standard bug form on this build.'
+                  }
                 />
               </div>
             ) : (
@@ -2530,7 +2553,7 @@ export default async function CustomerProjectDetailPage({
             )}
           </Panel>
 
-          {capabilities.canManageMaterials ? (
+          {canEditScope ? (
             <Panel title="Add a field" description="It appears on the bug form straight away.">
               <CustomFieldForm
                 action={addBugCustomField}

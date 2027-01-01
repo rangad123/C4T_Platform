@@ -6,20 +6,12 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { sampleReport } from "../fixtures/agent-report-sample.js";
+import { closed } from "../fixtures/web-screen.js";
 import type { AgentReport } from "../../web/src/features/agent-workspace/report/types.js";
 
 vi.mock("../../web/src/features/auth/permissions.js", () => ({ useCan: () => () => true }));
 const { Report } = await import("../../web/src/features/agent-workspace/report/AgentReportView.js");
 const draw = (r = sampleReport()) => renderToStaticMarkup(createElement(Report, { r: r as AgentReport, projectId: "p1" }));
-/** What is on the page before anything is opened: the closed folds keep only their labels. */
-const closed = (html: string) => {
-    let out = html;
-    for (let was = ""; was !== out; ) {
-        was = out;
-        out = out.replace(/<details(?![^>]* open)[^>]*><summary>((?:(?!<details|<\/summary>)[\s\S])*)<\/summary>(?:(?!<details|<\/details>)[\s\S])*<\/details>/g, "$1");
-    }
-    return out.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-};
 
 describe("the report on the page", () => {
     it("closed, it is the result, one line per problem, what was checked and what was not", () => {

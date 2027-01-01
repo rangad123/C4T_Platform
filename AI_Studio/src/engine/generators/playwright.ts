@@ -188,7 +188,8 @@ function renderStep(step: Step, snapshotName: string, index = 0, softMessage?: s
             // Emailed codes and magic links: the platform reads the test mailbox and answers the script (see ../auth/email-step.ts).
             return renderEmailStep(step, L, expr, lit);
         case "continueAs":
-            return `await continueAs(page, BASE_URL, ${lit(step.account)});`;
+            // Each sign-in takes part of the test's time: one that runs out would look like the application's fault.
+            return `test.setTimeout(Math.max(test.info().timeout, 180_000));\n        await continueAs(page, BASE_URL, ${lit(step.account)});`;
         case "clock":
             return renderClock(step);
         case "condition":

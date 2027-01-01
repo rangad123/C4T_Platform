@@ -31,6 +31,7 @@ import { CONDITION_HELP } from "./conditions.js";
 import { foldSpacing, NEEDS_EXPECTED, NEEDS_LOCATOR } from "./checks.js";
 import { nearbyTargets } from "./label-fallback.js";
 import type { RoleLogin } from "../identity/access.js";
+import { handOverGap, handOverLine } from "../identity/role-differences.js";
 import { MAIL_WAIT_MS } from "../auth/email-step.js";
 import type { AppModel, PageModel } from "../understanding/app-model.js";
 import { makeLookAtScreen, VISION_AUTHORING_NOTE } from "../vision/look.js";
@@ -790,6 +791,8 @@ const NOT_PERFORMED = "Not performed:";
 /** A defect reported without the failing check that shows it: pushed back once (row 234), then it is observed only. */
 const NO_FAILING_CHECK_HINT =
     'Not finished: a defect needs the failing check that shows it. Assert the expected result that failed, with source expected:<n> (its number in the scenario\'s list), then call finish(result="defect") again.';
+/** A hand-over reported complete while one person's part is not done signed in as their account. */
+const handOverHint = (part: { account: string; does: string }) => `Not finished: “${part.account}” has not done their part (${part.does}). Call continueAs with account "${part.account}", do and check that part, go on with the parts after it, then call finish again.`;
 const NO_OUTCOME_HINT =
     "Not finished: the test has no assertion on the scenario's expected outcome after the last action. Assert what the user should now observe (text, value, URL or count), not only that the element you used is visible, then call finish again.";
 /** Expected results that no assert cites: pushed back once, then the test stands as written. */
@@ -979,6 +982,9 @@ async function authorScenario(input: AuthorInput): Promise<AuthorOutcome> {
     let outcome: AuthorOutcome | undefined;
     let pushbacks = 0;
     let uncitedPushedBack = false;
+    /** Why the last switch to another test account did not sign in: nothing after it says anything about the application. */
+    let signInTrouble: string | undefined;
+    let switchError = "";
     /** The defect report that was pushed back for its missing failing check (once). */
     let defectPushedBack: AuthorOutcome | undefined;
     /** Something stated a failing check could cite: a usable rule, or an expected result tied to a stated source. */
@@ -1014,6 +1020,7 @@ async function authorScenario(input: AuthorInput): Promise<AuthorOutcome> {
                 return { ok: true };
             } catch (err) {
                 const msg = err instanceof Error ? err.message : String(err);
+                if (step.action === "continueAs") switchError = `${/^Could not sign in/.test(msg) ? "" : `Could not sign in as the test account “${step.account}”: `}${msg.split("\n")[0]!.slice(0, 300)}`;
                 return { ok: false, error: msg.split("\n").slice(0, 4).join(" ").slice(0, 400), full: msg.split(/\n\s*Call log:/)[0]! };
             }
         };
@@ -1394,8 +1401,13 @@ async function authorScenario(input: AuthorInput): Promise<AuthorOutcome> {
                 ? {
                       continueAs: tool({
                           description: `Switch to another of the project's test accounts from here on: this browser's session is cleared and that account signs in (for example submit as one account, then approve as another, then check as the first).${accounts.some((a) => a.name === "main") ? ' "main" is the project\'s own sign-in.' : ""} Records a step.`,
-                          inputSchema: z.object({ account: z.enum(accounts.map((a) => a.name) as [string, ...string[]]), why: z.string().optional() }),
-                          execute: ({ account, why }) => record({ action: "continueAs", account, description: why ?? "" }, "continueAs", { account }),
+                          inputSchema: z.object({ account: z.enum(accounts.map((a) => a.name) as [string, ...string[]]) }),
+                          // Without a description of its own, the step says which account goes on ("Continue as the test account …").
+                          execute: async ({ account }) => {
+                              const r = await record({ action: "continueAs", account, description: "" }, "continueAs", { account });
+                              signInTrouble = r.success || r.error?.startsWith(NOT_PERFORMED) ? undefined : switchError;
+                              return r;
+                          },
                       }),
                   }
                 : {}),
@@ -1432,6 +1444,16 @@ async function authorScenario(input: AuthorInput): Promise<AuthorOutcome> {
                 description: "End the authoring session. A complete test sets up everything it checks with its own steps.",
                 inputSchema: z.object({ result: z.enum(["complete", "defect", "blocked"]), explanation: z.string() }),
                 execute: async ({ result, explanation }) => {
+                    if (signInTrouble) {
+                        outcome = { status: "blocked", steps: [...recorded], testData, explanation: signInTrouble };
+                        return { done: true };
+                    }
+                    const gap = result === "complete" && scenario.handOver ? handOverGap(recorded, scenario.handOver) : undefined;
+                    if (gap && pushbacks < OUTCOME_PUSHBACKS) {
+                        pushbacks++;
+                        input.onAction?.({ tool: "finish", args: { result }, ok: false, observation: handOverHint(gap) });
+                        return { done: false, error: handOverHint(gap) };
+                    }
                     // A complete test must prove the outcome: pushed back (a bounded number of times) and the agent continues.
                     if (result === "complete" && !hasOutcomeAssertion(recorded) && pushbacks < OUTCOME_PUSHBACKS) {
                         pushbacks++;
@@ -1474,14 +1496,15 @@ async function authorScenario(input: AuthorInput): Promise<AuthorOutcome> {
 
         const snapshot = await snapshotFor(9_000);
         const rulesNote = authoringRulesNote(input.rules);
+        const parts = scenario.handOver;
         const prompt = `Scenario ${scenario.scenarioId}: ${scenario.title}
 Description: ${scenario.description}
 Category: ${scenario.category}   Type: ${scenario.type}
-${preconditionsNote(scenario.preconditions)}
+${preconditionsNote(parts ? scenario.preconditions.filter((p) => p !== handOverLine(parts)) : scenario.preconditions)}
 Required data: ${scenario.requiredData.join("; ") || "none"}
 Expected results (assert ALL of them):
 ${scenario.expectedResults.map((e, i) => `  ${i + 1}. ${e}`).join("\n")}
-Test account: ${credentials ? "available as {{credentials.username}} / {{credentials.password}}" : "NOT available"}
+${parts ? `Who does what, in this order (call continueAs before each person's part, the first one too, and never fill a sign-in form yourself):\n${parts.map((p, i) => `  ${i + 1}. ${JSON.stringify(p.account)}: ${p.does}`).join("\n")}\nTest account: signed in with continueAs` : `Test account: ${credentials ? "available as {{credentials.username}} / {{credentials.password}}" : "NOT available"}`}
 ${pageHint(model, scenario)}
 ${notesFor(input.notes, page.url()) ?? ""}${rulesNote ? `\n${rulesNote}` : ""}
 ${input.redo && !resume ? `A previous version of this test was not kept. ${input.redo}\nWrite the test again from the start.\n` : ""}${
@@ -1526,15 +1549,17 @@ ${snapshot}`;
                 steps: recorded,
                 testData,
                 // A last step that called tools means the writer was still at work when the steps ran out; any other ending (a plain reply) is the writer stopping.
-                explanation: pushbacks ? NO_OUTCOME : generated.finishReason === "tool-calls" ? STEP_BUDGET_SPENT : WRITER_STOPPED,
+                explanation: signInTrouble ? signInTrouble : pushbacks ? NO_OUTCOME : generated.finishReason === "tool-calls" ? STEP_BUDGET_SPENT : WRITER_STOPPED,
             };
         const result: AuthorOutcome = observations.length ? { ...base, observations: [...observations] } : base;
         if (result.status === "complete" && !hasOutcomeAssertion(result.steps)) {
             return { ...result, status: "blocked", explanation: NO_OUTCOME };
         }
+        const gap = result.status === "complete" && scenario.handOver ? handOverGap(result.steps, scenario.handOver) : undefined;
+        if (gap) return { ...result, status: "blocked", explanation: `The test never did the part of the test account “${gap.account}” (${gap.does}), so it does not test the hand-over` };
         if (result.status === "complete" || result.status === "defect") {
             // Only a captured defect test may end on a failing check (the captured one, its last step); an observed-only one passed every step while authoring.
-            const pruned = await pruneByReplay(browser, baseUrl, result.steps, credentials, result.status === "complete" || result.capture !== "captured", input.gate, result.status === "defect" ? result.capturedCheck?.observed : undefined);
+            const pruned = await pruneByReplay(browser, baseUrl, result.steps, credentials, result.status === "complete" || result.capture !== "captured", input.gate, result.status === "defect" ? result.capturedCheck?.observed : undefined, steppingAs.accounts?.list);
             if (pruned.dropped > 0) {
                 ctx.emit({
                     stage: "generation",
@@ -1750,6 +1775,8 @@ export async function pruneByReplay(
     gate?: Pick<ActionGate, "replay">,
     /** A captured defect test's failure of its final check, as authoring kept it. */
     capturedObserved?: string,
+    /** The accounts its continueAs steps sign in. */
+    accounts?: readonly RoleLogin[],
 ): Promise<{ steps: Step[]; dropped: number }> {
     if (gate && !gate.replay(steps.length, "the replay that drops stale steps")) return { steps, dropped: 0 };
     const session = await BrowserSession.launch(browser, { startUrl: baseUrl, ...(credentials ? { secrets: [credentials.password] } : {}) });
@@ -1762,7 +1789,7 @@ export async function pruneByReplay(
     try {
         for (const [i, step] of steps.entries()) {
             try {
-                await executeStep(session.page, step, data, baseUrl, 5_000, { near: nearbyTargets(steps, i) });
+                await executeStep(session.page, step, data, baseUrl, 5_000, { near: nearbyTargets(steps, i), ...(accounts ? { accounts: { session, list: accounts } } : {}) });
                 await settle(session.page, 1_500);
                 kept.push(step);
             } catch (e) {
@@ -1797,10 +1824,10 @@ export async function pruneByReplay(
 /**
  * Whether a clean replay may drop step `i` as a leftover when it fails there. A `navigate` the next step acts on is never dropped (C1e's
  * WEB-050 lost `navigate /cart`, and its "Check out" click then failed on the product page); one followed by another navigate, or the
- * last step, is a leftover. Any other failing action may be dropped (the pruned list must still pass its checks).
+ * last step, is a leftover. A switch to another account is never dropped: the steps after it are that account's. Any other failing action may be dropped (the pruned list must still pass its checks).
  */
 export function replayMayDrop(steps: readonly Step[], i: number): boolean {
-    if (steps[i]?.action !== "navigate") return true;
+    if (steps[i]?.action !== "navigate") return steps[i]?.action !== "continueAs";
     const next = steps[i + 1];
     return next === undefined || next.action === "navigate";
 }

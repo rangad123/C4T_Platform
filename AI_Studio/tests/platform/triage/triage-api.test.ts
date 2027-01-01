@@ -133,7 +133,7 @@ describe("the list and the summary", () => {
         const s = await as("t-wren", "GET", `${T(pid)}/summary`);
         expect(s.status).toBe(200);
         expect(s.body.tiles).toEqual({ total: 8, critical: 2, high: 1, medium: 1, low: 2, duplicates: 2, awaitingApproval: 2 });
-        expect(s.body.insights).toEqual({ fixNow: 2, duplicates: 2, invalid: 2, deferred: 2, awaiting: 2 });
+        expect(s.body.insights).toEqual({ invalid: 2 });
         // None of the seeded bugs was analysed by the AI, so none is under Triaged bugs.
         expect(s.body.tabs).toEqual({ all: 9, triaged: 0, needsReview: 2, duplicates: 2, critical: 2, defer: 2 });
         expect(s.body.can).toEqual({ write: true, approve: false, run: false, export: false });
@@ -147,7 +147,6 @@ describe("the list and the summary", () => {
             const s = (await as("t-wren", "GET", `${T(pid)}/summary`)).body;
             const total = async (tab: string) => (await as("t-wren", "GET", `${T(pid)}/bugs?tab=${tab}`)).body.total as number;
             expect(s.tiles).toMatchObject({ critical: 2, low: 2 });
-            expect(s.insights).toMatchObject({ fixNow: 2, deferred: 2 });
             for (const [tab, n] of [["critical", s.tiles.critical], ["high", s.tiles.high], ["medium", s.tiles.medium], ["defer", s.tiles.low], ["needsReview", s.tiles.awaitingApproval], ["duplicates", s.tiles.duplicates]] as const)
                 expect(await total(tab), tab).toBe(n);
         } finally {

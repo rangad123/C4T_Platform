@@ -18,7 +18,7 @@ import { assertAllowedTarget } from "../http/net-guard.js";
 import { assertC4tOwnerMayRun } from "../auth/c4t-service.js";
 import { ignoredNote } from "../../engine/quarantine/rules.js";
 import { passRate } from "../../engine/summary/pass-rate.js";
-import { gateJob } from "../quality/quarantine-service.js";
+import { dismissedInJob, gateJob } from "../quality/quarantine-service.js";
 import { DEFAULT_JOB_OPTIONS, sameAddress, TERMINAL_STATES, type JobOptions, type JobRow } from "../repo.js";
 import { runnableTestIds, startScheduledJob } from "./scheduler.js";
 import { workspaceAgents } from "../testing-agents/workspace.js";
@@ -76,6 +76,8 @@ export interface TriggerStatus {
     failures: Array<{ testId: string; title: string; status: string }>;
     /** Quarantined tests that did not pass. They are left out of `passed`, `failures` and the pass rate. Present only when there are some. */
     quarantined?: Array<{ testId: string; title: string; status: string }>;
+    /** Tests that failed on a problem a person marked not a bug, with their reason: counted as passed. Present only when there are some. */
+    notABug?: Array<{ testId: string; title: string; reason: string }>;
     /** Tests the run was given and did not run (up to 20), once finished, with why: held back for approval, or not runnable. Present only when there are some. */
     notRun?: Array<{ testId: string; title: string; why: string }>;
     commit: string | null;
@@ -137,9 +139,11 @@ export function getTriggerServices(p: Platform, opts: TriggerServiceOptions = {}
         // Failures of quarantined tests do not fail the run: they are listed apart, and the message says so.
         const held = finished && job.status !== "FAILED" ? gateJob(repo, job) : null;
         const heldIds = new Set((held?.held ?? []).map((r) => r.id));
-        if (held && state === "failed" && c.testsFailedValidation + c.testsNeedingReview - held.failed <= 0) state = "passed";
+        // A problem a person marked not a bug counts as passed, as in the JUnit file.
+        const dismissed = state === "failed" ? dismissedInJob(repo, job) : [];
+        if ((held || dismissed.length) && state === "failed" && c.testsFailedValidation + c.testsNeedingReview - (held?.failed ?? 0) - dismissed.length <= 0) state = "passed";
         const counted = held ? total - held.held.length : total;
-        const countedPassed = held ? c.testsValidated - held.passed : c.testsValidated;
+        const countedPassed = (held ? c.testsValidated - held.passed : c.testsValidated) + dismissed.length;
         const quarantined = (held?.held ?? []).filter((r) => r.s !== "p").map((r) => ({ testId: r.key, title: r.title, status: r.s === "r" ? "NEEDS_REVIEW" : "FAILED_VALIDATION" }));
         // A left-out test keeps the status of its last run: it is listed here, never counted as passed or failed.
         const leftOut = finished ? leftOutTests(repo, job) : [];
@@ -154,9 +158,10 @@ export function getTriggerServices(p: Platform, opts: TriggerServiceOptions = {}
             state,
             finished,
             passed: finished ? state === "passed" : null,
-            summary: { total, passed: c.testsValidated, failed: c.testsFailedValidation, needsReview: c.testsNeedingReview, passRate: passRate(countedPassed, counted) },
-            failures: finished ? failuresOf(job, new Set([...heldIds, ...leftOut.map((t) => t.id)])) : [],
+            summary: { total, passed: c.testsValidated + dismissed.length, failed: c.testsFailedValidation, needsReview: Math.max(0, c.testsNeedingReview - dismissed.length), passRate: passRate(countedPassed, counted) },
+            failures: finished ? failuresOf(job, new Set([...heldIds, ...dismissed.map((t) => t.id), ...leftOut.map((t) => t.id)])) : [],
             ...(quarantined.length ? { quarantined } : {}),
+            ...(dismissed.length ? { notABug: dismissed.map((r) => ({ testId: r.key, title: r.title, reason: r.reason })) } : {}),
             ...(notRun.length ? { notRun } : {}),
             commit: run.commit,
             environment: run.environment,

@@ -14,10 +14,12 @@ import { withExpandedSpecs } from "../authoring/block-store.js";
 import { evidenceExpiredMessage } from "../../engine/retention/format.js";
 import { evidenceSentence } from "../runs/evidence-read.js";
 import { projectSlowest } from "../quality/perf-store.js";
+import { quarantineGate } from "../quality/quarantine-store.js";
 import type { Repo } from "../repo.js";
 import { projectCompat } from "../runs/variants-routes.js";
 import type { ArtifactStore } from "../storage/storage.js";
 import { passRate } from "../../engine/summary/pass-rate.js";
+import { notCountedText } from "../../engine/quarantine/rules.js";
 import { isReproduced, reproduction } from "../../engine/findings/classify.js";
 import { rootCause, type RootCause } from "../../engine/findings/root-cause.js";
 import type { FindingView } from "../../engine/findings/view.js";
@@ -25,6 +27,7 @@ import { FINDING_STATES, toReviewReason } from "../../engine/findings/lifecycle.
 import { confidenceScore, label, severityOf } from "../../engine/findings/score.js";
 import { CandidateFindingStore } from "../findings/candidate-finding-store.js";
 import { fromCandidate } from "../findings/adapters.js";
+import { dismissedTests } from "../findings/dismissed.js";
 import { findingAnswers, findingAppUrl, findingRunFiles, VERIFY_BROWSER } from "../findings/report-facts.js";
 import { latestExplanation } from "../findings/explanation-read.js";
 import { buildFindingReport, NEVER_ATTACHED, REPORT_FIELD_LABEL, REPORT_FIELDS, RULE_SOURCE, type FindingReport } from "../issues/content.js";
@@ -76,6 +79,8 @@ export interface ProjectReportData {
     failedTests: Array<{ key: string; title: string; area: string; reason: string; evidence?: string }>;
     /** Failed tests whose finding is not an application defect, or not verified yet: listed apart, not counted. */
     toReview: Array<{ key: string; title: string; area: string; why: string; reason: string }>;
+    /** Tests held in quarantine, listed apart: in no count, finding or area above; absent when none is. */
+    quarantined?: Array<{ key: string; title: string; area: string; status: string; reason: string }>;
     areas: Array<{ name: string; total: number; validated: number; attention: number }>;
     compliance: Array<{ framework: string; covered: number; attention: number; gap: number; total: number }>;
     weak: Array<{ key: string; title: string; reason: string }>;
@@ -97,6 +102,10 @@ export async function gatherReport(repo: Repo, store: ArtifactStore, projectId: 
     if (!project) return undefined;
     // Judged on the steps a test really has, reusable steps included.
     const tests = withExpandedSpecs(repo.db, projectId, repo.listTests(projectId));
+    // A test in quarantine decides nothing, as on the dashboard and the release page.
+    const gate = quarantineGate(repo.db, now.getTime(), projectId);
+    const held = tests.filter((t) => gate.has(t.id));
+    const statusOf = (t: (typeof tests)[number]) => STATUS_TEXT[t.validationStatus] ?? t.validationStatus;
     const quality = assessProjectQuality(tests);
     const compat = projectCompat(repo, projectId);
 
@@ -107,10 +116,9 @@ export async function gatherReport(repo: Repo, store: ArtifactStore, projectId: 
     const toReview: ProjectReportData["toReview"] = [];
     const areas = new Map<string, { name: string; total: number; validated: number; attention: number }>();
     // A finding a person marked "not a bug" is no problem to list or count (as in the agent reports); the test's status stays as it ran.
-    // A test is left out only when none of its other findings (one per failing check) is in another state.
+    // When that still holds: findings/dismissed.ts.
     const all = await new CandidateFindingStore(repo.db.sql).inStates(projectId, FINDING_STATES);
-    const live = new Set(all.flatMap((f) => (f.testId && f.state !== "not_a_bug" ? [f.testId] : [])));
-    const notABug = new Set(all.flatMap((f) => (f.testId && f.state === "not_a_bug" && !live.has(f.testId) ? [f.testId] : [])));
+    const notABug = dismissedTests(repo, projectId, tests);
     const findingsOf = new Map<string, typeof all>();
     for (const f of all) if (f.testId) findingsOf.set(f.testId, [...(findingsOf.get(f.testId) ?? []), f]);
     let dismissed = 0;
@@ -163,6 +171,7 @@ export async function gatherReport(repo: Repo, store: ArtifactStore, projectId: 
     confirmed.sort((a, b) => a.rank - b.rank);
 
     for (const t of tests) {
+        if (gate.has(t.id)) continue;
         const a = areas.get(t.suite) ?? { name: t.suite, total: 0, validated: 0, attention: 0 };
         a.total++;
         const why = t.validationStatus === "NEEDS_REVIEW" ? toReviewReason(findingsOf.get(t.id) ?? []) : undefined;
@@ -227,7 +236,7 @@ export async function gatherReport(repo: Repo, store: ArtifactStore, projectId: 
         projectName: String(project.name),
         application: app ? String(app.url).replace(/^android-app:\/\//, "Android app: ").replace(/^windows-app:\/\/desktop$/, "Windows desktop application") : null,
         generatedAt: now.toISOString(),
-        total: tests.length,
+        total: tests.length - held.length,
         counts,
         // passRate() keeps one decimal: rounding again would show 99.6 as "100% passed" beside a finding.
         passRate: passRate(counts.validated, run),
@@ -238,6 +247,7 @@ export async function gatherReport(repo: Repo, store: ArtifactStore, projectId: 
         confirmed: confirmed.map((c) => c.report),
         failedTests,
         toReview,
+        ...(held.length ? { quarantined: held.map((t) => ({ key: t.testKey, title: t.title, area: t.suite, status: statusOf(t), reason: gate.get(t.id)!.reason })) } : {}),
         areas: [...areas.values()].sort((a, b) => b.attention - a.attention || a.name.localeCompare(b.name)),
         compliance: mapped.map((f) => ({ framework: f.framework, ...f.summary })),
         weak: tests.filter((t) => quality.get(t.id)?.level === "weak").map((t) => ({ key: t.testKey, title: t.title, reason: quality.get(t.id)!.reasons[0] ?? "" })),
@@ -247,7 +257,7 @@ export async function gatherReport(repo: Repo, store: ArtifactStore, projectId: 
         }),
         slowest,
         trend,
-        inventory: tests.map((t) => ({ key: t.testKey, title: t.title, area: t.suite, status: STATUS_TEXT[t.validationStatus] ?? t.validationStatus })),
+        inventory: tests.map((t) => ({ key: t.testKey, title: t.title, area: t.suite, status: `${statusOf(t)}${gate.has(t.id) ? " (in quarantine)" : ""}` })),
     };
 }
 
@@ -269,7 +279,7 @@ export function renderReportHtml(d: ProjectReportData): string {
     const bugs = d.confirmed.length ? `${d.confirmed.length} confirmed bug${d.confirmed.length === 1 ? " is" : "s are"} open; ` : "";
     const rest =
         d.total === 0
-            ? "There are no tests yet."
+            ? d.quarantined ? `${cap(notCountedText(d.quarantined.length))}, and there is no other test.` : "There are no tests yet."
             : d.ran === 0
               ? `${d.total === 1 ? "The test has not" : `None of the ${d.total} tests has`} run yet.`
               : d.counts.needsReview + d.counts.failed === 0
@@ -346,6 +356,7 @@ ${d.confirmed.length ? `<h2>Confirmed bugs (${d.confirmed.length}${d.confirmed.l
 ${d.findings.length ? `<h2>What needs attention (${d.findings.length}${d.findings.length > 15 ? ", most serious 15 shown" : ""})</h2>${findings}` : ""}
 ${d.toReview.length ? `<h2>To review (${d.toReview.length}${d.toReview.length > 15 ? ", first 15 shown" : ""})</h2><p class="meta">Failed tests that are not counted as findings: verification has not shown them to be a defect of the application. Check each against the requirement.</p>${list(d.toReview.slice(0, 15).map((t) => `<li><strong>${esc(t.title)}</strong> <span class="meta">${esc(t.key)} · ${esc(t.area)}</span><br>${esc(t.why)}<br><span class="reason">${esc(t.reason)}</span></li>`))}` : ""}
 ${d.failedTests.length ? `<h2>Tests that could not be validated (${d.failedTests.length}${d.failedTests.length > 15 ? ", first 15 shown" : ""})</h2>${list(d.failedTests.slice(0, 15).map((t) => `<li><strong>${esc(t.title)}</strong> <span class="meta">${esc(t.key)} · ${esc(t.area)}</span><br><span class="reason">${esc(t.reason)}</span>${t.evidence ? `<br><span class="meta">What the page did: ${esc(t.evidence)}</span>` : ""}</li>`))}` : ""}
+${d.quarantined ? `<h2>In quarantine (${d.quarantined.length}${d.quarantined.length > 20 ? ", first 20 shown" : ""})</h2><p class="meta">${esc(notCountedText(d.quarantined.length))} in the results above.</p>${list(d.quarantined.slice(0, 20).map((t) => `<li><strong>${esc(t.title)}</strong> <span class="meta">${esc(t.key)} · ${esc(t.area)} · ${esc(t.status)}</span><br>${esc(t.reason)}</li>`))}` : ""}
 ${d.areas.length ? `<h2>Coverage by area</h2>${table(["Area", "Tests", "Passed", "Need attention"], d.areas.map((a) => [esc(a.name), String(a.total), String(a.validated), String(a.attention)]))}` : ""}
 ${d.compliance.length && d.total ? `<h2>Security control coverage</h2><p class="meta">An indicative mapping of tests to control topics, not a compliance assessment.</p>${table(["Framework", "Covered", "Need attention", "No tests yet"], d.compliance.map((c) => [esc(c.framework), `${c.covered} of ${c.total}`, String(c.attention), String(c.gap)]))}` : ""}
 ${d.compat.length ? `<h2>Browser and screen-size differences (${d.compat.length})</h2>${list(d.compat.map((c) => `<li>${esc(c.title)} <span class="meta">${esc(c.key)}</span> — fails on ${esc(c.failing.join(", "))}</li>`))}` : ""}

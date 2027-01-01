@@ -29,7 +29,7 @@ import { ORGANISATION_STATUSES } from '@/lib/domain/enums'
  * customer has an account can leave it blank and invite the owner afterwards
  * from the detail page's Members panel.
  */
-const STATUSES = ORGANISATION_STATUSES
+const STATUSES = ORGANISATION_STATUSES.filter((status) => status !== 'ARCHIVED')
 const STATUS_OPTIONS = STATUSES.map((value) => ({ value, label: titleCase(value) }))
 
 export default async function NewOrganisationPage({

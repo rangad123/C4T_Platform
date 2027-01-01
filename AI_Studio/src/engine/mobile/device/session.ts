@@ -22,6 +22,7 @@ import { screenshotJpeg } from "./image.js";
 import type { ActResult, DeviceAction, DeviceSession, OpenDeviceOptions, ScreenElement, ScreenSnapshot } from "./types.js";
 import { activityFromWindowDump, isLockedFromWindowDump, keyboardFromInputDump, parseHierarchy, SCREEN_UNREADABLE } from "./uiautomator.js";
 import { Uia2Source } from "./uia2-source.js";
+import { needsPreparation, preparationOf, prepareForTest } from "../state/clean-start.js";
 import { adbKeyboardSelected, encodeForAdbKeyboard } from "../state/unicode.js";
 import { AppMonitor } from "../quality/monitor.js";
 import type { AppHealth } from "./types.js";
@@ -550,6 +551,7 @@ class LocalSession implements DeviceSession {
                 return d.launch(this.opts.appPackage);
             case "restart":
                 await d.forceStop(this.opts.appPackage);
+                if (needsPreparation(this.opts)) await prepareForTest(d, preparationOf(this.opts), this.opts.log);
                 return d.launch(this.opts.appPackage);
             case "wait":
                 return sleep(plan.ms, this.signal);

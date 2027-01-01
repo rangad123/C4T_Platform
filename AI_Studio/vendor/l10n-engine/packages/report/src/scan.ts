@@ -15,13 +15,17 @@ import { createLlmClient, loadLlmConfig, pairsFrom, reviewTranslations, type Dai
 import { ConfigError, resolveConfig, type ScanConfig } from './config.ts';
 import { compare, createBaseline, exitCode, type Baseline } from './verdict.ts';
 import { buildReport, type ScanReport } from './reporters.ts';
-import type { Page, Request } from 'playwright';
+import type { BrowserContext, Page, Request } from 'playwright';
 
 /** One step of a running scan. `message` is a human-readable line (the CLI prints it); the other fields are for progress bars. */
 export interface ScanProgress {
   phase: 'setup' | 'resources' | 'ai-review' | 'static' | 'static-replay' | 'explore' | 'explore-replay' | 'report';
   message?: string; engine?: string; locale?: string; page?: string; done?: number; total?: number;
 }
+
+/** E11: how long a browser may work (ms): `perCheck` for each page it opens, at least `least` and at most `most`, and `page` for one page,
+ *  so a hanging page ends alone. A scan of fixed pages uses two browsers per engine, one after the other: the pages, then their re-check. */
+const LIMITS = { perCheck: 60_000, least: 15 * 60_000, most: 40 * 60_000, page: 5 * 60_000 };
 
 export interface RunScanInput {
   /** The content of an l10n.config.json (config.schema.json); validated before any browser starts. */
@@ -54,6 +58,8 @@ export interface RunScanInput {
   /** Abort: browsers are closed, no new one starts, LLM requests stop; runScan then rejects with the signal's reason. */
   signal?: AbortSignal;
   onProgress?: (e: ScanProgress) => void;
+  /** Test seam: smaller time limits (ms). */
+  limits?: Partial<typeof LIMITS>;
 }
 
 export interface RunScanResult {
@@ -197,13 +203,23 @@ export async function runScan(input: RunScanInput): Promise<RunScanResult> {
     const coverage: Record<string, unknown> = { pages: 0, dataChangingAllowed: cfg.dataChangingAllowed, explore: exploreCfg ? 'on' : 'off' };
     // Navigation stays on the start URL's origin (as in the benchmark runners); `scope` still governs every request.
     // E9: with resourceHosts "any-public", `scope` governs pages and frames, and files may come from any public host.
-    const launch = async (maxPages: number, maxActions = 1000, engine: 'chromium' | 'firefox' | 'webkit' = 'chromium') => {
+    const limits = { ...LIMITS, ...input.limits };
+    const limitFor = (checks: number) => Math.min(limits.most, Math.max(limits.least, checks * limits.perCheck));
+    const launch = async (maxPages: number, deadlineMs: number, maxActions = 1000, engine: 'chromium' | 'firefox' | 'webkit' = 'chromium') => {
       input.signal?.throwIfAborted(); // no new browser after an abort
-      const sb = await launchSecureBrowser({ engine, scope: cfg.scope, ...(cfg.resourceHosts && { resourceHosts: cfg.resourceHosts }), allowPrivate: cfg.allowPrivate, allowedOrigins: [origin], maxPages, maxActions, deadlineMs: 15 * 60_000,
+      const sb = await launchSecureBrowser({ engine, scope: cfg.scope, ...(cfg.resourceHosts && { resourceHosts: cfg.resourceHosts }), allowPrivate: cfg.allowPrivate, allowedOrigins: [origin], maxPages, maxActions, deadlineMs,
         blockRedirect: cfg.dataChangingAllowed ? undefined : isDestructiveUrl, ...(input.signal && { signal: input.signal }) }); // T21: proxy refuses plain-HTTP redirects to destructive URLs
       // T30: every context of this browser (static pages, exploration, both replays) starts signed in.
       if (storageState) { const open = sb.newContext; sb.newContext = (c = {}) => open({ storageState: storageState as any, ...c }); }
       return sb;
+    };
+    /** E11: one page's work, at most limits.page; then `stop` closes the page, which ends whatever it is doing. */
+    const inTime = async (stop: () => Promise<unknown>, work: () => Promise<void>): Promise<void> => {
+      let late = false;
+      const timer = setTimeout(() => { late = true; stop().catch(() => {}); }, limits.page);
+      const check = () => { if (late) throw new Error(`it took longer than ${limits.page / 60_000} minutes, so it was not checked`); };
+      try { await work(); } catch (e) { check(); throw e; } finally { clearTimeout(timer); }
+      check(); // a check that throws on the closed page is caught in runChecks
     };
     const urlFor = (locale: string, path: string) => {
       const s = cfg.localeStrategy;
@@ -425,48 +441,57 @@ export async function runScan(input: RunScanInput): Promise<RunScanResult> {
       }
       const main = cfg.viewports[0];
       const done = new Map<Finding, Finding>();
-      const sb = await launch(2 * byPage.size + 10, 1000, engine);
+      const sb = await launch(2 * byPage.size + 10, limitFor(byPage.size), 1000, engine);
+      let unchecked = 0;
       say({ phase: 'static-replay', engine, total: byPage.size });
       try {
         const results: { fs: Finding[]; url: string; path: string | undefined; seen: Set<string>; error: string | undefined; key: string | undefined; at: string; when: string }[] = [];
         for (const [k, fs] of byPage) {
+          input.signal?.throwIfAborted();
           const [locale, url] = JSON.parse(k) as [string, string];
           const path = pathOf.get(url);
           const seen = new Set<string>();
-          let error: string | undefined, key: string | undefined, at = url;
-          const context = await freshContext(sb, locale);
+          let error: string | undefined, key: string | undefined, at = url, checked = false;
+          const contexts: BrowserContext[] = [];
+          const fresh = async (l: string) => { const c = await freshContext(sb, l); contexts.push(c); return c.newPage(); };
+          const closeAll = () => Promise.all(contexts.map((c) => c.close().catch(() => {}))); // already closed with the browser at its time limit
           try {
-            const page = await context.newPage();
-            await page.setViewportSize(main);
-            const status = await loader(sb, page)(url);
-            if (!httpOk(status)) throw new Error(`HTTP ${status || 'no response'}`);
-            at = page.url();
-            key = await identity(page, locale, path ?? url);
-            const checks = [...new Set(fs.filter((f) => f.detector.startsWith('checks/')).map((f) => f.detector.slice('checks/'.length).split('@')[0]))];
-            const extra = cfg.viewports.slice(1).filter((v) => fs.some((f) => f.viewport === vpName(v)));
-            const snaps = new Map<string, Map<string, PageSnapshot>>(), boxes = new Map<string, Map<string, Layout>>();
-            for (const g of await staticFindings(page, locale, checks, extra, path ?? '/', snaps, boxes)) seen.add(g.fingerprint);
-            if (path && fs.some((f) => CROSS.test(f.detector))) {
-              const bctx = await freshContext(sb, cfg.baselineLocale);
-              try {
-                const bp = await bctx.newPage();
+            await inTime(closeAll, async () => {
+              const page = await fresh(locale);
+              await page.setViewportSize(main);
+              const status = await loader(sb, page)(url);
+              if (!httpOk(status)) throw new Error(`HTTP ${status || 'no response'}`);
+              at = page.url();
+              key = await identity(page, locale, path ?? url);
+              const checks = [...new Set(fs.filter((f) => f.detector.startsWith('checks/')).map((f) => f.detector.slice('checks/'.length).split('@')[0]))];
+              const extra = cfg.viewports.slice(1).filter((v) => fs.some((f) => f.viewport === vpName(v)));
+              const snaps = new Map<string, Map<string, PageSnapshot>>(), boxes = new Map<string, Map<string, Layout>>();
+              for (const g of await staticFindings(page, locale, checks, extra, path ?? '/', snaps, boxes)) seen.add(g.fingerprint);
+              if (path && fs.some((f) => CROSS.test(f.detector))) {
+                const bp = await fresh(cfg.baselineLocale);
                 await bp.setViewportSize(main);
                 if (httpOk(await loader(sb, bp)(urlFor(cfg.baselineLocale, path)))) {
                   snaps.get(path)?.set(cfg.baselineLocale, await discover(bp, { locale: cfg.baselineLocale }));
                   boxes.get(path)?.set(cfg.baselineLocale, await captureLayout(bp)); // skipped (args unevaluated) unless layout-diff ran
                 }
-              } finally { await bctx.close(); }
-              for (const g of [...crossLocale(snaps, false), ...layoutDiff(boxes)]) seen.add(g.fingerprint);
-            }
-            let vp = main;
-            for (const f of fs.filter((x) => seen.has(x.fingerprint))) {
-              const v = cfg.viewports.find((x) => vpName(x) === f.viewport) ?? main;
-              if (v !== vp) { await page.setViewportSize(v); await settle(page); vp = v; }
-              await attachElementCrop(page, f, `${OUT}/screenshots`, cfg.maskSelectors);
-            }
-          } catch (e) { error = (e as Error).message.split('\n')[0]; } finally { await context.close(); }
+                await bp.context().close();
+                for (const g of [...crossLocale(snaps, false), ...layoutDiff(boxes)]) seen.add(g.fingerprint);
+              }
+              checked = true; // what is left is pictures
+              let vp = main;
+              for (const f of fs.filter((x) => seen.has(x.fingerprint))) {
+                const v = cfg.viewports.find((x) => vpName(x) === f.viewport) ?? main;
+                if (v !== vp) { await page.setViewportSize(v); await settle(page); vp = v; }
+                await attachElementCrop(page, f, `${OUT}/screenshots`, cfg.maskSelectors);
+              }
+            });
+          } catch (e) {
+            if (!checked) error = (e as Error).message.split('\n')[0];
+            if (!checked && sb.signal.aborted) unchecked++;
+          } finally { await closeAll(); }
           results.push({ fs, url, path, seen, error, key, at, when: new Date().toISOString() });
         }
+        if (unchecked) errors.push(`the time limit ended the re-check: ${unchecked} of ${byPage.size} page(s) with findings were not checked again`);
         for (const r of results) {
           const { fs, path, seen, when } = r;
           // E10: a fresh load that showed the site's fallback page (also seen at another address) reproduces nothing.
@@ -503,7 +528,7 @@ export async function runScan(input: RunScanInput): Promise<RunScanResult> {
       const recs = new Map<string, Rec>();
       const traceOf = new WeakMap<PageSnapshot, Action[]>(), shortOf = new WeakMap<PageSnapshot, Action[]>();
       say({ phase: 'explore', engine, total: x.maxActions });
-      const sb = await launch(2000, 1000, engine);
+      const sb = await launch(2000, Math.max(limits.least, (x.deadlineMinutes + 1) * 60_000), 1000, engine); // explore() ends at its own deadline
       let run: Awaited<ReturnType<typeof explore>>;
       try {
         run = await explore({
@@ -565,7 +590,7 @@ export async function runScan(input: RunScanInput): Promise<RunScanResult> {
         (groups.get(k) ?? groups.set(k, { rec, fps: [] }).get(k)!).fps.push(f.fingerprint);
       }
       const replayed = new Map<string, ReplayOutcome>();
-      const rb = await launch(20_000, 20_000, engine);
+      const rb = await launch(20_000, limitFor(groups.size), 20_000, engine);
       say({ phase: 'explore-replay', engine, total: groups.size });
       const replayOnce = async (rec: Rec, trace: Action[], baselineTrace?: Action[]) => {
         const base = baselineTrace && await walk(rb, baselineTrace, rec.contextLocale, rec.startUrl, async (_p, s) => s);
@@ -600,7 +625,8 @@ export async function runScan(input: RunScanInput): Promise<RunScanResult> {
         layouts.clear();
         shown.clear();
         say({ phase: 'static', engine, done: 0, total: cfg.locales.length * cfg.pages.length, message: `launching browser${engine === 'chromium' ? '' : ` (${engine})`}` });
-        const sb = await launch(cfg.locales.length * cfg.pages.length + 10, 1000, engine);
+        const checks = cfg.locales.length * cfg.pages.length;
+        const sb = await launch(checks + 10, limitFor(checks), 1000, engine);
         if (engine === 'chromium') chromium = sb.browserVersion;
         if (cfg.browsers) coverage.browsers = { ...(coverage.browsers as object), [engine]: sb.browserVersion };
         // T45: WebKit's own DNS lookups cannot be verified (SECURITY_REVIEW §13); the user accepted that, and the report says so.
@@ -611,9 +637,8 @@ export async function runScan(input: RunScanInput): Promise<RunScanResult> {
           for (const locale of cfg.locales) {
             const context = await sb.newContext({ locale });
             if (cfg.localeStrategy.kind === 'cookie') await context.addCookies([{ name: cfg.localeStrategy.name, value: locale, url: origin }]);
-            const page = await context.newPage();
-            await page.setViewportSize(cfg.viewports[0]);
-            const load = loader(sb, page);
+            const open = async () => { const page = await context.newPage(); await page.setViewportSize(cfg.viewports[0]); return page; };
+            let page = await open(), load = loader(sb, page);
             // E10: a locale's pages are kept once all are loaded, so a page whose document another address also showed is dropped.
             const loaded: { url: string; at: string; key: string | undefined; path: string; findings: Finding[]; scopes: string[] }[] = [];
             try {
@@ -621,10 +646,16 @@ export async function runScan(input: RunScanInput): Promise<RunScanResult> {
                 input.signal?.throwIfAborted();
                 const url = urlFor(locale, p);
                 try {
-                  const status = await load(url);
+                  if (page.isClosed()) { page = await open(); load = loader(sb, page); } // the page before this one ran out of time
+                  let status = 0, at = '', key: string | undefined, findings: Finding[] = [];
+                  await inTime(() => page.close(), async () => {
+                    status = await load(url);
+                    if (!httpOk(status)) return;
+                    at = page.url();
+                    key = await identity(page, locale, p);
+                    findings = await staticFindings(page, locale, STATIC_CHECKS, cfg.viewports.slice(1), p);
+                  });
                   if (!httpOk(status)) { errors.push(`${url}: HTTP ${status || 'no response'}`); continue; }
-                  const at = page.url(), key = await identity(page, locale, p);
-                  const findings = await staticFindings(page, locale, STATIC_CHECKS, cfg.viewports.slice(1), p);
                   const scopes = pluralIndex ? [scopeKey({ detector: 'resources/plural-render', locale, page: page.url(), viewport: tag() })] : [];
                   for (const id of STATIC_CHECKS) {
                     scopes.push(scopeKey({ detector: `checks/${id}`, locale, page: page.url(), viewport: tag() }));
@@ -632,7 +663,7 @@ export async function runScan(input: RunScanInput): Promise<RunScanResult> {
                   }
                   loaded.push({ url, at, key, path: p, findings, scopes });
                   pathOf.set(page.url(), p);
-                } catch (e) { errors.push(`${url}: ${(e as Error).message.split('\n')[0]}`); }
+                } catch (e) { errors.push(`${url}: ${(e as Error).message.split('\n')[0]}`); snapshots.get(p)?.delete(locale); layouts.get(p)?.delete(locale); }
                 finally { say({ phase: 'static', engine, locale, page: url, done: ++done, total: cfg.locales.length * cfg.pages.length }); }
               }
             } finally {

@@ -16,7 +16,7 @@ const MAX_EVIDENCE_BYTES = 2_000_000;
 const KINDS = new Set(["reCAPTCHA", "hCaptcha", "Turnstile"]);
 
 /** A failed web run's stored failure evidence (only the fields read here), or undefined. */
-function failureEvidence(spec: Pick<TestSpec, "kind">, run: Pick<ScriptRun, "artifacts" | "status">): { captcha?: Partial<CaptchaSeen>; signInForm?: unknown; savedSignIn?: unknown } | undefined {
+function failureEvidence(spec: Pick<TestSpec, "kind">, run: Pick<ScriptRun, "artifacts" | "status">): { captcha?: Partial<CaptchaSeen>; requests?: Array<{ type?: unknown; host?: unknown; path?: unknown; status?: unknown }>; signInForm?: unknown; savedSignIn?: unknown } | undefined {
     if (spec.kind !== "web" || run.status === "passed") return undefined;
     const file = run.artifacts.find((a) => a.kind === "evidence")?.path;
     if (!file) return undefined;
@@ -32,6 +32,17 @@ export function captchaFinding(spec: Pick<TestSpec, "kind">, run: Pick<ScriptRun
     const c = failureEvidence(spec, run)?.captcha;
     if (!c || !KINDS.has(c.kind as string) || typeof c.w !== "number" || typeof c.h !== "number" || typeof c.path !== "string") return undefined;
     return captchaSeenMessage({ kind: c.kind!, w: c.w, h: c.h, inForm: c.inForm === true, ...(typeof c.form === "string" && c.form ? { form: c.form.slice(0, 60) } : {}), path: c.path.slice(0, 200) });
+}
+
+/**
+ * The captcha sits in a form of the application's own page (a contact or sign-in form), so what a finished check found there is the
+ * application's: its form has a field to fill in, and no refusal (400 and up: bot walls answer 403, 429 or 503) was seen for the page's address.
+ * Else false, also for evidence of older scripts, which do not say: a challenge page's own faults are never the application's.
+ */
+export function captchaOnOwnPage(spec: Pick<TestSpec, "kind">, run: Pick<ScriptRun, "artifacts" | "status">): boolean {
+    const ev = failureEvidence(spec, run);
+    const at = ev?.captcha?.fields === true ? ev.captcha.path : undefined;
+    return at !== undefined && !(ev!.requests ?? []).some((r) => r.type === "document" && !r.host && typeof r.status === "number" && r.status >= 400 && pathOf(String(r.path)) === at);
 }
 
 /**

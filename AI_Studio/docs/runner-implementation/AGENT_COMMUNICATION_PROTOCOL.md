@@ -271,6 +271,7 @@ Splitting a run into tasks of at most 500 runs is done on the platform alone and
 | Long-poll wait | 25 s (1-55) | `AGENT_POLL_SECONDS` (`agent-services.ts`) | Built |
 | Heartbeat interval | 10 s (1-30) | `AGENT_HEARTBEAT_SECONDS` | Built |
 | Task lease | 60 s (2-600), renewed by each heartbeat | `AGENT_LEASE_SECONDS` | Built |
+| Wait for an exploration's runner after its lease | 10 minutes; the runner sends its exploration calls again for 15 | `EXPLORE_AWAY_MS` (`schema.ts`), `EXPLORE_RETRY_MS` (`explore-transport.ts`) | Built |
 | Online window | Seen in the last 45 s | `ONLINE_MS` (`agent-store.ts`) | Built |
 | Offers per task | 2, then the task fails | `MAX_OFFERS` (`agent-store.ts`) | Built |
 | No capable runner online | A person's run fails after 90 s; a schedule's or trigger's waits to the 30-minute queue limit (`noRunnerWaitMs`) | `AGENT_NO_AGENT_GRACE_SECONDS` | Built |

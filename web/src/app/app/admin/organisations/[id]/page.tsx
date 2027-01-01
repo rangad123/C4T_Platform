@@ -17,6 +17,7 @@ import { Input } from '@/components/ds/forms/Input'
 import { PhoneNumberField } from '@/components/ds/forms/PhoneNumberField'
 import { Select } from '@/components/ds/forms/Select'
 import { Textarea } from '@/components/ds/forms/Textarea'
+import { TrackedForm } from '@/components/ds/forms/TrackedForm'
 import { serverFetch, serverFetchPage } from '@/lib/api/server'
 import { ApiError } from '@/lib/api/types'
 import { hasPermission, requireRole } from '@/lib/auth/session'
@@ -52,10 +53,11 @@ import { ORGANISATION_STATUSES, ORG_MEMBER_ROLES } from '@/lib/domain/enums'
  */
 
 const BASE = '/app/admin/organisations'
-const STATUS_OPTIONS = ORGANISATION_STATUSES.map((value) => ({
-  value,
-  label: titleCase(value),
-}))
+/** Archived is only a label here, so it is offered only where a record already carries it. */
+const statusOptions = (current: string) =>
+  ORGANISATION_STATUSES.filter((value) => value !== 'ARCHIVED' || value === current).map(
+    (value) => ({ value, label: titleCase(value) }),
+  )
 const MEMBER_ROLE_OPTIONS = ORG_MEMBER_ROLES.map((value) => ({
   value,
   label: titleCase(value),
@@ -141,15 +143,6 @@ const NOTICES: Record<string, NoticeCopy> = {
     message:
       'An organisation has to keep at least one owner. Promote another member first, then change this one.',
   },
-  'archive-unconfirmed': {
-    tone: 'warning',
-    message: 'Nothing was archived. Type ARCHIVE in the confirmation field to go ahead.',
-  },
-  'archive-blocked': {
-    tone: 'warning',
-    message:
-      'This organisation still has projects in flight. Close or cancel them, then archive the account.',
-  },
   invalid: {
     tone: 'error',
     message: 'The API rejected those values. Check the highlighted formats and save again.',
@@ -157,10 +150,6 @@ const NOTICES: Record<string, NoticeCopy> = {
   'forbidden-write': {
     tone: 'error',
     message: 'That change needs the organisation.write permission, so nothing was saved.',
-  },
-  'forbidden-delete': {
-    tone: 'error',
-    message: 'Archiving needs the organisation.delete permission, so nothing was archived.',
   },
   missing: { tone: 'error', message: 'That record is no longer there. Reload the page.' },
   failed: {
@@ -430,13 +419,13 @@ export default async function OrganisationDetailPage({
                 <Field
                   label="Account status"
                   htmlFor="status"
-                  hint="Archived here still lists the account. To retire it, use the danger zone."
+                  hint="Suspended stops its people creating or submitting projects and inviting anyone; running projects continue. To retire the account, use the danger zone."
                 >
                   <Select
                     id="status"
                     name="status"
                     defaultValue={organisation.status}
-                    options={STATUS_OPTIONS}
+                    options={statusOptions(organisation.status)}
                   />
                 </Field>
                 <SubmitButton variant="primary" fullWidth pendingLabel="Saving status…">
@@ -863,11 +852,12 @@ export default async function OrganisationDetailPage({
         <>
           <Panel
             title="Danger zone"
-            description="Archiving keeps the record. It sets the status to archived, hides the account from the lists, and the API refuses while projects are still in flight."
+            description="Archiving hides the account and archives its remaining projects, so its members can no longer open them. It is refused while a project is awaiting approval or under way, or while the wallet holds money."
           >
             {canArchive ? (
-              <form
+              <TrackedForm
                 action={archiveOrganisation}
+                keepInputOnRefusal
                 style={{
                   display: 'flex',
                   alignItems: 'flex-end',
@@ -879,7 +869,7 @@ export default async function OrganisationDetailPage({
                 <Field
                   label="Type ARCHIVE to confirm"
                   htmlFor="confirm"
-                  hint="Nothing is deleted. An admin can restore the record through the API."
+                  hint="Nothing is deleted, but an archived organisation cannot be brought back."
                   style={{ flex: 1 }}
                 >
                   <Input id="confirm" name="confirm" required placeholder="ARCHIVE" />
@@ -892,7 +882,7 @@ export default async function OrganisationDetailPage({
                 >
                   Archive this organisation
                 </SubmitButton>
-              </form>
+              </TrackedForm>
             ) : (
               <p
                 style={{

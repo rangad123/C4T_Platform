@@ -1,7 +1,8 @@
 /**
- * What the OpenAPI document says a call answers, for the API tests (sheet 28 follow-up). Three rules, all from the document, no AI:
- *   - streamingReason: a WebSocket upgrade (a documented 101) or an event stream (a text/event-stream answer) is not a request/response
- *     call: a request test would wait for an answer that never ends. Such a call gets no request test, with this reason.
+ * What the OpenAPI document says a call answers, for the API tests (sheet 28 follow-up). Three rules, no AI:
+ *   - streamingReason: a WebSocket upgrade (a documented 101) or an event stream (a text/event-stream answer, documented or seen while
+ *     exploring) is not a request/response call: a request test would wait for an answer that never ends. Such a call gets no request
+ *     test, with this reason.
  *   - happyStatus: the status a valid request expects: 2xx when the document lists a success, else the one status it lists (an address
  *     that always fails on purpose), else the class of the lowest status it lists.
  *   - answersJson: every documented answer of the call is JSON, so a payload echoed in it is data, not markup (no reflected-payload check).
@@ -14,10 +15,10 @@ import type { ScriptRun } from "../validation/runner.js";
 /** A documented status as a number; OpenAPI's range keys ("2XX") stand for the first of their class (200). "default" is NaN. */
 export const statusNumber = (status: string): number => (/^[1-5]XX$/i.test(status) ? Number(status[0]) * 100 : Number(status));
 
-export function streamingReason(ep: Pick<ApiEndpointModel, "spec">): string | undefined {
+export function streamingReason(ep: Pick<ApiEndpointModel, "spec" | "stream">): string | undefined {
     const responses = ep.spec?.responses ?? [];
     if (responses.some((r) => r.status === "101")) return "a WebSocket upgrade: request tests cannot hold its connection, so it is not tested here";
-    if (responses.some((r) => /^2/.test(r.status) && /^text\/event-stream/i.test(r.contentType ?? ""))) return "an event stream that never ends: a request test would only time out, so it is not tested here";
+    if (ep.stream || responses.some((r) => /^2/.test(r.status) && /^text\/event-stream/i.test(r.contentType ?? ""))) return "an event stream that never ends: a request test would only time out, so it is not tested here";
     return undefined;
 }
 

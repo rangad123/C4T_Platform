@@ -344,10 +344,12 @@ describe("a card's headline is never stale (M6)", () => {
     };
     const card = async (id: string, query = "") => ((await call("GET", `/api/projects/${pid}/workspace${query}`)).body.agents as any[]).find((a) => a.id === id);
     const headline = async () => {
-        const first = (await card("accessibility")).headline;
+        const first = await card("accessibility");
         // Read twice: the second read must say the same, from whatever the first one kept.
-        expect((await card("accessibility")).headline).toBe(first);
-        return first as string | null;
+        expect(await card("accessibility")).toMatchObject({ headline: first.headline, attention: first.attention });
+        // The mark goes with the line: every audit here has a result, so only a thing to fix needs attention (none while a run goes).
+        expect(first.attention).toBe(first.status === "done" && !first.headline.startsWith("Nothing"));
+        return first.headline as string | null;
     };
 
     beforeAll(async () => {
@@ -478,7 +480,7 @@ describe("a schedule and a runbook step belong to one agent (W3, D1)", () => {
 });
 
 describe("the project list", () => {
-    it("carries each agent's newest run with what its checks found, and whether a failed one saved results", async () => {
+    it("carries each agent's newest run, newest first", async () => {
         const pid = await project("Listed agents", ["agent"], ["api", "localization", "ux"]);
         const appId = platform.repo.getLatestApplicationPublic(pid)!.id as string;
         const run = async (agentId: string, status: "COMPLETED" | "PARTIALLY_COMPLETED" | "FAILED", error?: string) => {
@@ -487,21 +489,12 @@ describe("the project list", () => {
             await new Promise((r) => setTimeout(r, 5));
             return j.id;
         };
-        const summary = (jobId: string, total: number, review: number, failed: number) =>
-            platform.db.run(
-                "INSERT INTO run_summaries (job_id, project_id, mode, trigger_kind, job_status, finished_at, total, validated, needs_review, failed, flaky, pass_rate, results_json, diff_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                jobId, pid, "generate", "manual", "PARTIALLY_COMPLETED", new Date().toISOString(), total, total - review - failed, review, failed, 0, 50, "[]", "{}",
-            );
-        summary(await run("api", "PARTIALLY_COMPLETED"), 9, 9, 0);
-        summary(await run("api", "PARTIALLY_COMPLETED", "Details expired."), 39, 5, 1);
-        const l10n = await run("localization", "FAILED", "Worker lost");
-        await run("ux", "FAILED", "Worker lost");
-        platform.db.run("INSERT INTO artifacts (id, project_id, job_id, kind, path, created_at) VALUES (?,?,?,?,?,?)", "listed-l10n", pid, l10n, "l10n-report", "x/report.json", new Date().toISOString());
-
+        await run("api", "COMPLETED");
+        const api = await run("api", "PARTIALLY_COMPLETED", "Details expired.");
+        const ux = await run("ux", "FAILED", "Worker lost");
         const want = [
-            { agentId: "ux", status: "FAILED", error: "Worker lost", checks: null, saved: false },
-            { agentId: "localization", status: "FAILED", error: "Worker lost", checks: null, saved: true },
-            { agentId: "api", status: "PARTIALLY_COMPLETED", error: "Details expired.", checks: { total: 39, found: 5, unclear: 1 }, saved: true },
+            { agentId: "ux", jobId: ux, status: "FAILED", error: "Worker lost" },
+            { agentId: "api", jobId: api, status: "PARTIALLY_COMPLETED", error: "Details expired." },
         ];
         const listed = (rows: Array<{ id: string; latest_runs: unknown }>) => rows.find((r) => r.id === pid)!.latest_runs;
         expect(listed((await call("GET", "/api/projects")).body)).toEqual(want);

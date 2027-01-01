@@ -25,12 +25,10 @@ import { isPrivateHost } from "../../platform/http/net-guard.js";
 import { maskText } from "../../platform/secrets/redact-text.js";
 import type { StorageState } from "../auth/storage-state.js";
 import { isHidden, problemsOf } from "./problems.js";
-import { checkLocalizationSettings, isLanguageTag, type LocalizationSettings } from "./settings.js";
+import { checkLocalizationSettings, isLanguageTag, L10N_REPORT_KIND, type LocalizationSettings } from "./settings.js";
 
 export * from "./settings.js";
 
-/** The artifact kind of the report and its file name. */
-export const L10N_REPORT_KIND = "l10n-report";
 export const L10N_REPORT_FILE = "l10n-report.json";
 /** Pictures kept at most (a finding whose picture is left out keeps its text); the size limit is the platform's (frames/shoot.ts PNG_PICTURE_MAX_BYTES). */
 export const MAX_PICTURES = 60;

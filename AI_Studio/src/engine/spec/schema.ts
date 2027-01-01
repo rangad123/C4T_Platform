@@ -472,7 +472,7 @@ function buildStepSchema(LocatorSchema: AnyLocatorSchema) {
             .optional(),
         /** dbCheck only: the database-layer check in its words (database/checks.ts), at most DB_CHECK_NAME_MAX (400) characters. */
         name: z.string().min(1).max(400).optional(),
-        /** relation and dbCheck: the stated expectation the check proves (a requirement id such as "4.1"), named when it fails. */
+        /** relation, dbCheck and a leaked field checked again (jsonType "undefined"): the stated expectation the check proves (a requirement id such as "4.1"), named when it fails. */
         source: z.string().min(1).max(500).optional(),
         ...base,
     }),
@@ -610,7 +610,7 @@ export const CaseDataSchema = z.object({
     kind: z.string().describe("valid, invalid or boundary"),
     value: z.string().describe("The exact value to type or choose; empty when it cannot be known"),
     // A default, not required: a row without it dropped the whole idea (MM-LIVE: about 1 in 3 ideas of a run); an empty value left
-    // unmarked is still flagged by the check after generation (case-outcome.ts caseFlags), so nothing is assumed silently.
+    // unmarked is still flagged by the check after generation (cases/outcome.ts caseFlags), so nothing is assumed silently.
     missing: z.boolean().default(false).describe("true when the value cannot be known from what you were given (a real account, a real coupon code, an existing order number): leave value empty, never make one up"),
 });
 export const MAX_CASE_DATA = 30;
@@ -646,6 +646,16 @@ export const ScenarioSchema = z.object({
     requirements: z.array(z.string()).default([]),
     /** The named test account this scenario signs in as (role scenarios, see ../identity/role-differences.ts). Absent: the project's own account. */
     role: z.string().optional(),
+    /** A hand-over between people (one submits, another approves): who does what, in order, each as a test account of the project ("main": its own sign-in). */
+    handOver: z
+        .array(
+            z.object({
+                account: z.string().describe("Exactly one of the test account names listed for hand-overs"),
+                does: z.string().min(1).max(300).describe('What this person does and checks, naming the page, like "submits a leave request on /leave/new"'),
+            }),
+        )
+        .max(6)
+        .optional(),
     /** A plan-only run's written test case (sheet items 31, 32): numbered steps for a person, and its valid, invalid and boundary data. */
     caseSteps: z.array(CaseStepSchema).optional(),
     caseData: z.array(CaseDataSchema).optional(),

@@ -3,7 +3,7 @@
  * link on 8 pages is one problem with 8 pages, each said in plain words with what it means for a visitor and what to do.
  */
 import type { HealthCheck } from "../../engine/health/checks.js";
-import { SEVERITIES, type Severity } from "../../engine/validation/severity.js";
+import { severityRank, type Severity } from "../../engine/validation/severity.js";
 import type { UxPage } from "./ux.js";
 
 export interface UxIssue {
@@ -111,7 +111,6 @@ const PLAIN: Record<HealthCheck, string> = {
     pageBasics: "A basic detail of the page is missing",
 };
 const CHECK_ORDER = Object.keys(PLAIN);
-const rank = (s: Severity | null) => (s ? SEVERITIES.indexOf(s) : SEVERITIES.length);
 
 /** The problems of the pages that have any (a page a person marked not a bug is left out), worst first, then the one on most pages. */
 export function issuesOf(pages: readonly UxPage[]): UxIssue[] {
@@ -129,14 +128,14 @@ export function issuesOf(pages: readonly UxPage[]): UxIssue[] {
                 const words = picture ? said("noBrokenLinks", `Image ${picture.src} did not load`)! : (said(c.check, x.text) ?? { key: `${c.check} ${x.text}`, title: PLAIN[c.check], what: null, fix: c.advice });
                 const had = out.get(words.key);
                 const i = had ?? { id: words.key, check: picture ? "noBrokenLinks" : c.check, title: words.title, what: words.what, fix: words.fix, severity: x.severity, pages: [], seen: [] };
-                if (rank(x.severity) < rank(i.severity)) i.severity = x.severity;
+                if (severityRank(x.severity) < severityRank(i.severity)) i.severity = x.severity;
                 if (!i.pages.some((q) => q.path === p.path)) i.pages.push({ path: p.path, run: p.run, jobId: p.jobId });
                 if (!i.seen.includes(x.text)) i.seen.push(x.text);
                 out.set(words.key, i);
             }
         }
     }
-    return [...out.values()].sort((a, b) => rank(a.severity) - rank(b.severity) || b.pages.length - a.pages.length || CHECK_ORDER.indexOf(a.check) - CHECK_ORDER.indexOf(b.check) || a.title.localeCompare(b.title));
+    return [...out.values()].sort((a, b) => severityRank(a.severity) - severityRank(b.severity) || b.pages.length - a.pages.length || CHECK_ORDER.indexOf(a.check) - CHECK_ORDER.indexOf(b.check) || a.title.localeCompare(b.title));
 }
 
 /** Problems a page's check counted but did not name (it lists five of a kind at most), and the pages: never a silent gap. */

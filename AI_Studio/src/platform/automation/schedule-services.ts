@@ -6,6 +6,7 @@ import { jobLlm, type RunnerDeps } from "../runs/job-runner.js";
 import type { Platform } from "../bootstrap.js";
 import { AlertService, AlertStore, isAlertable, type DeliveryOptions } from "../alerts/channels.js";
 import { serverSmtp } from "../alerts/email.js";
+import { L10N_SEVERITY, newProblems } from "../agent-outcomes/localization.js";
 import { noteCaseRunFinished } from "../cases/outcome.js";
 import { apiChanges } from "../quality/drift-store.js";
 import { QuarantineStore } from "../quality/quarantine-store.js";
@@ -119,6 +120,14 @@ export function getScheduleServices(p: Platform, opts: ScheduleServiceOptions = 
         track(alerts.notifyEvent(alerts.subject({ id: project.id, name: project.name, url: null }), { event: "finding_reopened", summary: `The fixed finding “${title}” came back: its test failed again.`, items: [{ title, reason: f.finding.observed }] }));
     };
 
+    const notifyNewFindings = async (job: JobRow) => {
+        const project = p.repo.getProject(job.projectId);
+        if (!project) return;
+        const runs = p.repo.listJobs(job.projectId).filter((j) => j.options.localizationChecks); // newest first
+        const found = await newProblems(p, job, runs.slice(runs.findIndex((j) => j.id === job.id) + 1));
+        await alerts.notifyNewFindings(alerts.subject({ id: project.id, name: project.name, url: (p.repo.getLatestApplicationPublic(job.projectId)?.url as string | undefined) ?? null }), job.id, found.map((f) => ({ title: f.title, severity: L10N_SEVERITY[f.severity] })));
+    };
+
     const services: ScheduleServices = {
         store,
         alertStore,
@@ -127,7 +136,7 @@ export function getScheduleServices(p: Platform, opts: ScheduleServiceOptions = 
         handOverCrossAccount: (input) => writeDesignationDraft(p.db, input),
         hasCurrentAuthorization: (projectId, appUrl) => hasCurrentAuthorization(p.db, projectId, appUrl),
         async onJobFinished(job) {
-            // A Test Case Generation run ends by saying how many test cases it wrote (case-outcome.ts; never throws).
+            // A Test Case Generation run ends by saying how many test cases it wrote (cases/outcome.ts; never throws).
             await noteCaseRunFinished(p, job);
             // A deploy trigger may have asked to be told how its run ended (cancelled runs included); runs in the background like alerts.
             track(getTriggerServices(p, { clock: opts.clock, delivery: opts.delivery }).onJobFinished(job));
@@ -168,6 +177,8 @@ export function getScheduleServices(p: Platform, opts: ScheduleServiceOptions = 
                 const summary = summarizeJob(p.repo, job, "low");
                 saveRunSummary(p.db, summary);
                 if (isAlertable(summary)) notify(summary);
+                // A Localization run makes no test, so its findings are in no summary; one that failed already sent its alert.
+                if (summary.trigger === "schedule" && !summary.total && !summary.jobError && job.options.localizationChecks) track(notifyNewFindings(job));
                 // A deploy trigger's run of a pull request's head commit: its verdict goes back to that pull request (code-host/feedback.ts).
                 track(postRunFeedback(p, job, summary));
             } catch (err) {

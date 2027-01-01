@@ -68,6 +68,7 @@ import { qualityOfTest } from "./quality/test-quality.js";
 import { BlockService } from "./authoring/block-service.js";
 import { RunListQuery, type RouteCtx } from "./routes/types.js";
 import { buildJunit } from "./reports/junit.js";
+import { dismissedTests } from "./findings/dismissed.js";
 import { CleanupStore } from "./environments/cleanup-store.js";
 import { slugify } from "./storage/storage.js";
 import { localPathOf, putText } from "./storage/object-store.js";
@@ -983,7 +984,10 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
         // Quality is judged on steps; a hand-written test has none that mean anything, so it is left out (and gets no score).
         const quality = assessProjectQuality(withExpandedSpecs(repo.db, id, repo.listTests(id).filter((t) => !customs.has(t.id))));
         const gate = quarantineGate(repo.db, Date.now(), id);
-        return repo.listTests(id, q).map((t) => ({ ...summary(t, gate, customs), compat: compat(t.id), quality: quality.get(t.id) ?? null }));
+        const tests = repo.listTests(id, q);
+        const dismissed = dismissedTests(repo, id, tests);
+        // `notABug`: the reason of the person who marked its problem so; `ai-test` counts the test as passed.
+        return tests.map((t) => ({ ...summary(t, gate, customs), ...(dismissed.has(t.id) ? { notABug: { reason: dismissed.get(t.id)! } } : {}), compat: compat(t.id), quality: quality.get(t.id) ?? null }));
     });
     /** Indicative mapping of the project's tests to NIST / HIPAA / ISO controls (computed on read). */
     app.get("/api/projects/:id/compliance", async (req) => {
@@ -1100,14 +1104,15 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
 
     /**
      * JUnit XML of each test's most recent validation run — for CI systems and test-management tools.
-     * Never-executed tests are <skipped/>; NEEDS_REVIEW findings are failures (type "application-finding").
+     * Never-executed tests are <skipped/>; NEEDS_REVIEW findings are failures (type "application-finding"), unless a person marked them not a bug.
      */
     // The XML writer lives in reports/junit.ts so the `ai-test` command produces identical files.
     const junitXml = (suiteName: string, tests: ReturnType<typeof repo.listTests>): string => {
         const gate = tests[0] ? quarantineGate(repo.db, Date.now(), tests[0].projectId) : undefined;
+        const dismissed = tests[0] ? dismissedTests(repo, tests[0].projectId, tests) : undefined;
         return buildJunit(
             suiteName,
-            tests.map((t) => ({ ...t, last: repo.listExecutions(t.id)[0] as { status: string; durationMs: number | null; error: string | null } | undefined, ...(gate?.has(t.id) ? { quarantine: { reason: gate.get(t.id)!.reason } } : {}) })),
+            tests.map((t) => ({ ...t, last: repo.listExecutions(t.id)[0] as { status: string; durationMs: number | null; error: string | null } | undefined, ...(dismissed?.has(t.id) ? { notABug: dismissed.get(t.id)! } : {}), ...(gate?.has(t.id) ? { quarantine: { reason: gate.get(t.id)!.reason } } : {}) })),
         );
     };
 

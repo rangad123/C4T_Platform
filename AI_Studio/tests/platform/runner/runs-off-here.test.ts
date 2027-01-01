@@ -82,14 +82,16 @@ describe("tests switched off on this server", () => {
 
     it("says so in the setup checklist and in the server's facts", async () => {
         const items = (await call("GET", `/api/projects/${shop.projectId}/setup-check`)).body.items as Array<{ key: string; ok: boolean; text: string }>;
-        expect(items.find((i) => i.key === "runner")).toEqual({ key: "runner", ok: false, text: "Tests are switched off on this server, so no run starts here. Tests you make are kept." });
+        // Its own key: the page offers "Open Your runner" for "runner", which cannot help here.
+        expect(items.some((i) => i.key === "runner")).toBe(false);
+        expect(items.find((i) => i.key === "runs-off")).toEqual({ key: "runs-off", ok: false, text: "Tests are switched off on this server, so no run starts here. Tests you make are kept." });
         expect((await call("GET", "/api/config")).body.runsHere).toBe(false);
     });
 
     it("leaves that line out for a Test Case Generation project, which makes no tests (FX22)", () => {
         const facts = { setup: projectSetupOf({}), hasWebAddress: true, hasAndroidApp: false, hasIosApp: false, canRunIos: false, aiConfigured: true, runner: { runOn: "platform" as const }, runsHere: false };
-        expect(setupItems(facts).some((i) => i.key === "runner")).toBe(true);
-        expect(setupItems({ ...facts, caseAgent: true }).some((i) => i.key === "runner")).toBe(false);
+        expect(setupItems(facts).some((i) => i.key === "runs-off")).toBe(true);
+        expect(setupItems({ ...facts, caseAgent: true }).some((i) => i.key === "runs-off" || i.key === "runner")).toBe(false);
     });
 
     it("a schedule's Run now is refused and queues nothing, and the schedules list says schedules do not fire", async () => {

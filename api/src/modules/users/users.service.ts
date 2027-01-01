@@ -326,8 +326,8 @@ export async function changeRole(actor: Express.AuthenticatedUser, id: string, r
   if (role === Role.SUB_ADMIN) {
     assertMayGrant(actor, startingGrant)
   }
-  // Leaving the customer side drops the person's team rows (below).
-  if (!CUSTOMER_SIDE_ROLES.includes(role)) await assertNotLastOwnerOfATeam(id, false)
+  // Any role but CUSTOMER drops the person's team rows (below).
+  if (role !== Role.CUSTOMER) await assertNotLastOwnerOfATeam(id, false)
 
   return prisma.$transaction(async (tx) => {
     if (user.role === Role.TESTER) await assertTesterOwedNothing(tx, id)
@@ -354,11 +354,11 @@ export async function changeRole(actor: Express.AuthenticatedUser, id: string, r
     if (role !== Role.ADMIN && role !== Role.SUB_ADMIN) {
       await tx.managerAssignment.deleteMany({ where: { managerId: id } })
     }
-    // The mirror: only customer-side accounts are on customer teams (an
-    // invitation refuses testers and staff). A team row left on someone moved
-    // to TESTER or staff still read as `project:customer` on that team's
-    // projects, past any scope they are held to.
-    if (!CUSTOMER_SIDE_ROLES.includes(role)) {
+    // The mirror: only customers are on customer teams (joining one makes a
+    // USER a customer). A team row left on someone moved to another role still
+    // read as `project:customer` on that team's projects, past any scope they
+    // are held to; a USER could open them while every list was empty.
+    if (role !== Role.CUSTOMER) {
       await tx.organisationMember.deleteMany({ where: { userId: id } })
     }
     if (role === Role.TESTER) {
@@ -578,10 +578,11 @@ export async function deleteUser(actor: Express.AuthenticatedUser, id: string) {
 /**
  * A team keeps an owner (owner decision, round 9): the only owner of an
  * organisation that still has other members cannot be closed, suspended, or
- * moved off the customer side by a role change, or nobody on the customer
- * side could invite or promote anyone again. Alone on the team, they can.
+ * moved to another role, or nobody on the customer side could invite or
+ * promote anyone again. Alone on the team, they can.
  * Closed accounts, and rows left on testers or staff (which grant nothing,
- * see relations.ts), count as neither owners nor members.
+ * see relations.ts), count as neither owners nor members. A suspended owner
+ * does not count as the owner who remains while anyone else is still working.
  */
 async function assertNotLastOwnerOfATeam(userId: string, self: boolean): Promise<void> {
   const owned = await prisma.organisationMember.findMany({
@@ -600,16 +601,17 @@ async function assertNotLastOwnerOfATeam(userId: string, self: boolean): Promise
               userId: { not: userId },
               user: { deletedAt: null, role: { in: [...CUSTOMER_SIDE_ROLES] } },
             },
-            select: { orgRole: true },
+            select: { orgRole: true, user: { select: { status: true } } },
           },
         },
       },
     },
   })
-  const stuck = owned.find(
-    ({ organisation: { members } }) =>
-      members.length > 0 && !members.some((m) => m.orgRole === OrgMemberRole.OWNER),
-  )
+  const stuck = owned.find(({ organisation: { members } }) => {
+    const working = members.filter((m) => m.user.status !== UserStatus.SUSPENDED)
+    const left = working.length > 0 ? working : members
+    return left.length > 0 && !left.some((m) => m.orgRole === OrgMemberRole.OWNER)
+  })
   if (!stuck) return
   const name = stuck.organisation.name
   throw new ConflictError(

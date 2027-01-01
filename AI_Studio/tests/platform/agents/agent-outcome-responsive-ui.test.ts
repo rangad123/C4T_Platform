@@ -26,6 +26,7 @@ import { buildServer } from "../../../src/platform/server.js";
 import { putText } from "../../../src/platform/storage/object-store.js";
 import { outcome as responsiveModule } from "../../../src/platform/agent-outcomes/responsive-ui.js";
 import { uncheckedOf } from "../../../src/platform/agent-outcomes/responsive-ui-words.js";
+import { partialNote } from "../../../src/platform/runs/job-runner.js";
 import { addVariantExecution } from "../../../src/platform/runs/variants-store.js";
 
 const KEY = "agent-outcome-responsive-key-3e9b";
@@ -304,13 +305,16 @@ describe("Responsive UI: a page that was not checked says why, and an older run'
             s.check("WEB-004", "/spa/", "FAILED_VALIDATION", "3. Click Start — TimeoutError: locator.click: Timeout 10000ms exceeded."),
         ];
         for (const t of tests) for (const v of ["phone-375", "tablet-768"]) s.repeat(t.id, s.job, v, "unavailable", NO_BROWSER);
-        platform.repo.setJobStatus(s.job, "COMPLETED");
+        // As the run of 14 such checks ended on production: not one clear result.
+        platform.repo.setJobStatus(s.job, "PARTIALLY_COMPLETED", partialNote({ testsValidated: 1, testsNeedingReview: 0, testsFailedValidation: 3 }, 4, true));
         const o = await s.outcome();
         const cause = (v: string) => Object.fromEntries(o.pages.map((x: any) => [x.path, x.cells[v].cause]));
         expect(cause("desktop")).toEqual({ "/": undefined, "/live": "unstable", "/cart": "sign-in", "/spa/": "test" });
         expect(cause("phone-375")).toEqual({ "/": "browser", "/live": "browser", "/cart": "browser", "/spa/": "browser" });
         expect(o.issues).toEqual([]);
         expect(responsiveModule.headline(o)).toBe("Nothing looks broken on desktop, 1 of 4 pages on 1 of 3 screen sizes");
+        // Not tested is neither failed nor fine: the Workspace marks it, and the Projects list reads this same card.
+        expect((await call(`/api/projects/${s.p}/workspace`)).body.agents[0]).toMatchObject({ status: "done", attention: true, headline: "Nothing looks broken on desktop, 1 of 4 pages on 1 of 3 screen sizes" });
         expect(uncheckedOf(o).sizes.map((u) => [u.cause, u.viewports.map((v) => v.id)])).toEqual([["browser", ["phone-375", "tablet-768"]]]);
         // The sizes said above are not said again page by page.
         expect(uncheckedOf(o).pages.map((u) => [u.cause, u.at.map((x) => `${x.path} ${x.viewport.id}`)])).toEqual([["unstable", ["/live desktop"]], ["sign-in", ["/cart desktop"]], ["test", ["/spa/ desktop"]]]);
@@ -363,5 +367,35 @@ describe("Responsive UI: a page that was not checked says why, and an older run'
         expect(await cell()).toMatchObject({ status: "changed", approved, approvable: true, testId: cart.id });
         repo.addExecution({ testId: cart.id, scriptId: null, jobId: null, attempt: 1, status: "failed", durationMs: 9, startedAt: new Date(Date.now() + 1000).toISOString(), steps: [] });
         expect(await cell()).toMatchObject({ status: "changed", approvable: false });
+    });
+
+    it("a run's page shows each desktop test as that run left it, not as a later run did", async () => {
+        const s = await seeded("Responsive own results", []);
+        const repo = platform.repo;
+        const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+        const rerun = (testId: string, jobId: string, ms: number, error?: string) =>
+            repo.addExecution({ testId, scriptId: null, jobId, attempt: 1, status: error ? "failed" : "passed", durationMs: 9, startedAt: at(ms), steps: error ? [{ index: 1, title: "2. Page matches its approved baseline screenshot", status: "failed", error }] : [] } as never);
+        const ok = s.check("WEB-001", "/", "VALIDATED");
+        const cart = s.check("WEB-002", "/cart", "VALIDATED");
+        const live = s.check("WEB-003", "/live", "VALIDATED");
+        const made = repo.insertTest({ projectId: s.p, suiteId: repo.getOrCreateSuite(s.p, "General", "general"), jobId: s.job, spec: visual("WEB-004", "/late"), framework: "playwright", validationStatus: "PENDING", meta: { visual: true } });
+        repo.setJobStatus(s.job, "COMPLETED");
+        // The second run finds the cart changed and /live moving; the third finds every page fine again.
+        const second = await s.run([]);
+        rerun(ok.id, second, 1000);
+        rerun(cart.id, second, 1000, "Error: expect(page).toHaveScreenshot(expected) failed\n\n  840 pixels (ratio 0.01 of all image pixels) are different.");
+        rerun(live.id, second, 1000, "Error: Failed to take two consecutive stable screenshots.");
+        repo.setJobStatus(second, "PARTIALLY_COMPLETED");
+        const third = await s.run([]);
+        for (const id of [ok.id, cart.id, live.id, made]) {
+            rerun(id, third, 2000);
+            repo.updateTest(id, { validationStatus: "VALIDATED", reason: null });
+        }
+        repo.setJobStatus(third, "COMPLETED");
+        const desktop = async (q: string) => Object.fromEntries((await s.outcome(q)).pages.map((x: any) => [x.path, x.cells.desktop.cause ?? x.cells.desktop.status]));
+        expect(await desktop(`?run=${second}`)).toEqual({ "/": "same", "/cart": "changed", "/live": "unstable" });
+        // Stopped before it opened /late: the later run's pass is not this run's.
+        expect(await desktop(`?run=${s.job}`)).toEqual({ "/": "same", "/cart": "same", "/live": "same", "/late": "stopped" });
+        for (const q of ["", `?run=${third}`]) expect(await desktop(q)).toEqual({ "/": "same", "/cart": "same", "/live": "same", "/late": "same" });
     });
 });

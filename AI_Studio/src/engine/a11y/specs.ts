@@ -239,7 +239,8 @@ export function journeyEndPath(journey: TestSpec, origin: string): string | unde
     };
     let end: string | undefined;
     for (const s of journey.steps) {
-        if ("inPopup" in s && s.inPopup) return undefined;
+        // A hand-over between people would submit and approve again for a check of one page.
+        if (("inPopup" in s && s.inPopup) || s.action === "continueAs") return undefined;
         if (s.action === "navigate") end = own(s.url);
         else if (s.action === "assert" && s.check === "url" && typeof s.expected === "string") end = own(s.expected);
         // A glob: the fixed part before its end (PAGE_END, ** or *); one with a wildcard inside names no single page.
@@ -359,13 +360,26 @@ function pickPages(model: AppModel, maxPages: number, perTypeScale: number): Arr
     const seenPattern = new Set<string>();
     const perType = new Map<PageType, number>();
     const picked: Array<{ page: PageModel; type: PageType }> = [];
+    const leftOut: typeof picked = [];
     for (const c of candidates) {
         if (picked.length >= maxPages) break;
         const key = pattern(c.page.path);
         const used = perType.get(c.type) ?? 0;
-        if (seenPattern.has(key) || used >= (PER_TYPE[c.type] ?? 1) * perTypeScale) continue;
+        if (seenPattern.has(key)) continue;
+        if (used >= (PER_TYPE[c.type] ?? 1) * perTypeScale) {
+            if (failing(c.page)) leftOut.push(c);
+            continue;
+        }
         seenPattern.add(key);
         perType.set(c.type, used + 1);
+        picked.push(c);
+    }
+    // Places still free go to the failing pages the per-type limit left out: they never push out another type of page.
+    for (const c of leftOut) {
+        const key = pattern(c.page.path);
+        if (picked.length >= maxPages) break;
+        if (seenPattern.has(key)) continue;
+        seenPattern.add(key);
         picked.push(c);
     }
     return picked;

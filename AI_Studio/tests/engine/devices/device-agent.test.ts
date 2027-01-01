@@ -315,10 +315,10 @@ describe("agents that cannot or should not host a phone", { timeout: 60_000 }, (
         const b = await connect(projectId, "Agent B", { android, deviceSession: true }, "someone-else");
         const svc = getAgentServices(platform);
         const { startDeviceTask } = await import("../../../src/platform/mobile/agent-device.js");
-        const driver = await startDeviceTask(svc, { projectId, agent: svc.store.getAgent(a.agent.agentId)!, appPackage: SHOP, credentials: { username: "u", password: PASS }, startedBy: OPEN_OWNER_ID });
+        const driver = await startDeviceTask(svc, { projectId, agent: svc.store.getAgent(a.agent.agentId)!, appPackage: SHOP, credentials: { username: "u", password: PASS }, cleanStart: true, grantPermissions: ["android.permission.CAMERA"], startedBy: OPEN_OWNER_ID });
         expect(await b.agent.next(1500)).toBeUndefined();
         const offer = (await a.agent.next(10_000)) as TaskOffer;
-        expect(offer).toMatchObject({ kind: "device", adapterId: `device:${a.agent.agentId}`, device: { appPackage: SHOP, credentials: { password: PASS } } });
+        expect(offer).toMatchObject({ kind: "device", adapterId: `device:${a.agent.agentId}`, device: { appPackage: SHOP, credentials: { password: PASS }, cleanStart: true, grantPermissions: ["android.permission.CAMERA"] } });
         // B can not push for, beat for or finish A's task
         expect((await b.agent.send("POST", `/api/agent/tasks/${offer.taskId}/device`, { headers: { authorization: `Bearer ${b.secret}`, "content-type": "application/json" }, body: JSON.stringify({ status: "ready" }) })).status).toBe(404);
         expect((await b.agent.heartbeat(offer.taskId, {})).status).toBe(404);

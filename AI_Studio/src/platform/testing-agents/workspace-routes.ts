@@ -1,9 +1,9 @@
 /**
  * The Agent Workspace (agent-workspace.ts; .scratch/agent-workspace/SPEC.md):
  *
- *   GET /api/projects/:id/workspace[?agent=]              → { workspace, agents: [{ id, name, summary, status, needs, runs, lastRun, headline }] }
+ *   GET /api/projects/:id/workspace[?agent=]              → { workspace, agents: [{ id, name, summary, status, needs, runs, lastRun, headline, attention }] }
  *                                                           workspace false and no agents for a project without one (code, mixed, no choice saved);
- *                                                           ?agent= answers that agent's card alone (an agent page); headlines: agent-workspace.ts headlineOf
+ *                                                           ?agent= answers that agent's card alone (an agent page); headline and attention: workspace.ts cardResultOf, needsAttention
  *   GET /api/projects/:id/workspace/:agentId/outcome[?run=]  → that agent's outcome (agent-outcomes/<agentId>.ts), or one run's part of it;
  *                                                           501 for an agent whose outcome is not built yet, 404 for an agent the project did not choose
  *   GET /api/projects/:id/workspace/:agentId/report[?run=][&format=json|html|pdf] → that agent's report (reports/compose.ts), of one run
@@ -23,7 +23,7 @@
  * person saving may use it (as the project's AI model, ai/project-model-routes.ts).
  */
 import { z } from "zod";
-import { agentStatusOf, headlineOf, jobBelongsTo, resultsStamp, workspaceAgents } from "./workspace.js";
+import { agentStatusOf, cardLine, cardResultOf, jobBelongsTo, needsAttention, resultsStamp, workspaceAgents, type CardResult } from "./workspace.js";
 import { outcome as apiOutcome } from "../agent-outcomes/api.js";
 import { AGENT_OUTCOMES } from "../agent-outcomes/index.js";
 import { toPdf } from "../reports/pdf.js";
@@ -73,7 +73,7 @@ export function registerAgentWorkspaceRoutes(ctx: RouteCtx, appModel: AppModelRe
         }
         return needs;
     };
-    const runsOf = (projectId: string, agentId: AgentId) => repo.listJobs(projectId).filter((j) => jobBelongsTo(j, agentId));
+    const runsOf = (projectId: string, agentId: AgentId, jobs = repo.listJobs(projectId)) => jobs.filter((j) => jobBelongsTo(j, agentId));
     /** The project row and one of its Workspace agents, or a 404. */
     const agentOf = async (id: string, raw: string) => {
         const row = ctx.project(id);
@@ -81,7 +81,7 @@ export function registerAgentWorkspaceRoutes(ctx: RouteCtx, appModel: AppModelRe
         if (!a || !(await workspaceAgents(store, row))?.includes(a.id)) throw new HttpError(404, NOT_THIS_PROJECTS_AGENT);
         return { row, agent: a };
     };
-    const outcomeCtx = (projectId: string, agentId: AgentId): AgentOutcomeCtx => ({ p, projectId, agentId, runs: runsOf(projectId, agentId), appModel });
+    const outcomeCtx = (projectId: string, agentId: AgentId, jobs?: JobRow[]): AgentOutcomeCtx => ({ p, projectId, agentId, runs: runsOf(projectId, agentId, jobs), appModel });
     /** `?run=`: one of this agent's runs, "latest" its newest finished one; undefined when it is neither. */
     const runOf = (c: AgentOutcomeCtx, run: string) => (run === "latest" ? c.runs.find((j) => TERMINAL_STATES.includes(j.status)) : c.runs.find((j) => j.id === run));
 
@@ -91,23 +91,29 @@ export function registerAgentWorkspaceRoutes(ctx: RouteCtx, appModel: AppModelRe
         const chosen = await workspaceAgents(store, row);
         if (!chosen) return { workspace: false, agents: [] };
         const only = (req.query as { agent?: unknown }).agent;
-        const going = repo.listJobs(id).filter((j) => !TERMINAL_STATES.includes(j.status)).map((j) => j.id);
+        const jobs = repo.listJobs(id);
+        const going = jobs.filter((j) => !TERMINAL_STATES.includes(j.status)).map((j) => j.id);
         const stamp = await resultsStamp(p.db.sql, id, going);
         const agents = [];
         for (const agentId of chosen) {
             if (typeof only === "string" && only && only !== agentId) continue;
             const a = agentById(agentId)!;
-            const c = outcomeCtx(id, agentId);
+            const c = outcomeCtx(id, agentId, jobs);
             const needs = await needsOf(row, agentId);
             const module = AGENT_OUTCOMES[agentId];
-            let headline: string | null = null;
+            let result: CardResult = { headline: null, left: null };
             try {
-                if (module && c.runs.length) headline = await headlineOf(id, agentId, c.runs, stamp, async () => module.headline(await module.outcome(c)));
+                if (module && c.runs.length)
+                    result = await cardResultOf(id, agentId, c.runs, stamp, async () => {
+                        const o = await module.outcome(c);
+                        return { headline: module.headline(o), left: module.unresolved(o) };
+                    });
             } catch (err) {
                 // One agent's outcome that cannot be read leaves its card without a headline; the Workspace still shows.
                 console.error(`[agents] the ${agentId} outcome of project ${id.slice(0, 8)} could not be read:`, err);
             }
-            agents.push({ id: agentId, name: a.name, summary: a.summary, status: agentStatusOf(c.runs[0], needs), needs, runs: c.runs.length, lastRun: c.runs[0] ? ctx.publicJob(c.runs[0]) : null, headline });
+            const status = agentStatusOf(c.runs[0], needs);
+            agents.push({ id: agentId, name: a.name, summary: a.summary, status, needs, runs: c.runs.length, lastRun: c.runs[0] ? ctx.publicJob(c.runs[0]) : null, headline: cardLine(status, c.runs[0], result), attention: needsAttention(status, c.runs[0], result.left) });
         }
         return { workspace: true, agents };
     });

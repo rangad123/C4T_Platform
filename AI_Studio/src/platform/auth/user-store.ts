@@ -12,6 +12,7 @@ import type { Db, Row } from "../db/db.js";
 import type { SecretBox } from "../secrets/secrets.js";
 import { sqliteDialect } from "../db/sql-dialect.js";
 import type { ActorKind, Role } from "./actor.js";
+import { trimSlash } from "./oidc.js";
 
 export const USERS_MIGRATION = `
 ALTER TABLE users ADD COLUMN role TEXT;                 -- owner | editor | viewer; NULL = the built-in project-owner row, not a person
@@ -96,6 +97,8 @@ export interface Person {
     status: "active" | "disabled";
     hasPassword: boolean;
     sso: boolean;
+    /** Who the person is at their sign-in provider (issuer + subject), or their Crowd4Test id. While set, a password saved here opens nothing. */
+    ssoSubject: string | null;
     /** Linked to a Crowd4Test account: they sign in on crowd4test.com and nowhere else, so that a suspension there holds here too. */
     crowd4testLinked: boolean;
     createdAt: string;
@@ -158,6 +161,7 @@ const toPerson = (r: Row, pending: Set<string>): Person => ({
     status: r.status === "disabled" ? "disabled" : "active",
     hasPassword: Boolean(r.password_hash),
     sso: Boolean(r.sso_subject),
+    ssoSubject: r.sso_subject ?? null,
     crowd4testLinked: String(r.sso_subject ?? "").startsWith(C4T_SUBJECT_PREFIX),
     createdAt: r.created_at,
     lastSignInAt: r.last_sign_in_at ?? null,
@@ -235,8 +239,17 @@ export class UserStore {
         if (patch.status === "disabled") this.endAllSessions(id);
     }
 
+    /**
+     * Ends the link with a company sign-in too (one that is gone: routes.ts refuses a password while it works), or the password would open
+     * nothing. Never the link with Crowd4Test: a suspension there has to hold here.
+     */
     setPassword(id: string, passwordHash: string): void {
-        this.db.run("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?", passwordHash, nowIso(), id);
+        this.db.run("UPDATE users SET password_hash = ?, sso_subject = CASE WHEN sso_subject LIKE ? THEN sso_subject END, updated_at = ? WHERE id = ?", passwordHash, `${C4T_SUBJECT_PREFIX}%`, nowIso(), id);
+    }
+
+    /** Can this person sign in with the company sign-in as it is set up now? No after it was turned off, or moved to another provider or email domain. */
+    companySignInWorks(u: Pick<Person, "email" | "ssoSubject">, s = this.ssoSettings()): boolean {
+        return Boolean(s?.hasSecret && u.ssoSubject?.startsWith(`${trimSlash(s.issuer)}|`) && u.email.split("@")[1] === s.allowedDomain);
     }
 
     setSsoSubject(id: string, subject: string): void {

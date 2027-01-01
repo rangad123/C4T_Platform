@@ -111,8 +111,7 @@ const NOTICES: Record<string, NoticeCopy> = {
   },
   closed: {
     tone: 'warning',
-    message:
-      'This project is paused, completed or cancelled, so it is not taking testers now. You can still decline.',
+    message: 'This project or build is not taking testers now. You can still decline.',
   },
   invalid: { tone: 'error', message: 'That response was not recognised. Try again.' },
   forbidden: { tone: 'error', message: 'You are not able to answer this invitation.' },
@@ -226,6 +225,7 @@ export default async function TesterProjectWorkspacePage({
   )
   const assignmentStatus = capabilities.myAssignmentStatus ?? myAssignment?.status ?? null
   const isInvited = assignmentStatus === 'INVITED'
+  const buildClosed = activeBuild?.status === 'CLOSED'
 
   /**
    * An INVITED tester has not accepted yet, so the API withholds the brief
@@ -505,11 +505,19 @@ export default async function TesterProjectWorkspacePage({
     >
       <Notice code={notice} notices={workflowNotices(NOTICES, detail)} />
 
+      {buildClosed ? (
+        <Muted>
+          {isInvited
+            ? 'This build is closed, so its invitation can no longer be accepted.'
+            : 'This build is closed, so it takes no new bugs or test results. You can still answer and retest the bugs you filed, run again the test cases the team asks for, and log the time you worked.'}
+        </Muted>
+      ) : null}
+
       {/* ── The invitation, when it is still open ─────────────────────── */}
       {isInvited ? (
         <Panel
           title="You have been invited to this project"
-          description="Accept to see the full brief, the build details and the testing scope. Declining tells the project owner not to expect reports from you."
+          description="Accept to see the full brief, the build details and the testing scope. Declining tells the project's managers not to expect reports from you."
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
             <DescriptionList
@@ -535,20 +543,22 @@ export default async function TesterProjectWorkspacePage({
               <Field
                 label="Note"
                 htmlFor="respond-notes"
-                hint="Optional. Sent to the project owner with your answer."
+                hint="Optional. Sent to the project's managers with your answer."
               >
                 <Textarea id="respond-notes" name="notes" rows={3} maxLength={1000} />
               </Field>
               <div style={{ display: 'flex', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
-                <SubmitButton
-                  name="response"
-                  value="ACCEPTED"
-                  variant="primary"
-                  iconLeft="check"
-                  pendingLabel="Accepting…"
-                >
-                  Accept invitation
-                </SubmitButton>
+                {buildClosed ? null : (
+                  <SubmitButton
+                    name="response"
+                    value="ACCEPTED"
+                    variant="primary"
+                    iconLeft="check"
+                    pendingLabel="Accepting…"
+                  >
+                    Accept invitation
+                  </SubmitButton>
+                )}
                 <SubmitButton
                   name="response"
                   value="DECLINED"
@@ -826,6 +836,9 @@ export default async function TesterProjectWorkspacePage({
               {testCases.items.map((tc) => {
                 // Newest first from the API, so the head is the current result.
                 const latest = tc.reports[0]
+                // A closed build still takes the re-runs the team asked for after a fix.
+                const canReportResult =
+                  capabilities.canReportBug || (capabilities.canReportRetest && tc.awaitingRetest)
                 return (
                   <li
                     key={tc.id}
@@ -906,7 +919,7 @@ export default async function TesterProjectWorkspacePage({
                       A paused or closed project used to offer the form and
                       refuse every submission.
                     */}
-                    {capabilities.canReportBug ? (
+                    {canReportResult ? (
                       <form
                         action={reportTestResult}
                         style={{
@@ -942,13 +955,15 @@ export default async function TesterProjectWorkspacePage({
                         <SubmitButton variant="primary" pendingLabel="Saving…">
                           {latest ? 'Report again' : 'Report result'}
                         </SubmitButton>
-                        <Button
-                          href={`/app/tester/bugs/new?projectId=${project.id}&buildId=${activeBuildId}&testCaseId=${tc.id}`}
-                          variant="secondary"
-                          iconLeft="bug"
-                        >
-                          Failed — file a bug
-                        </Button>
+                        {capabilities.canReportBug ? (
+                          <Button
+                            href={`/app/tester/bugs/new?projectId=${project.id}&buildId=${activeBuildId}&testCaseId=${tc.id}`}
+                            variant="secondary"
+                            iconLeft="bug"
+                          >
+                            Failed — file a bug
+                          </Button>
+                        ) : null}
                       </form>
                     ) : (
                       <div style={{ marginTop: 'var(--space-4)' }}>

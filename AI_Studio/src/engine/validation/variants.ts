@@ -24,7 +24,7 @@ import type { TestSpec } from "../spec/schema.js";
 import { isTimingSpec } from "../performance/specs.js";
 import { hasScreenshotStep } from "../visual/baseline.js";
 import { ANSI, type RunEnv, type RunnerProject, type ScriptRun } from "./runner.js";
-import { laneRounds, sharedLaneCount, testAccountLane } from "./lanes.js";
+import { laneRounds, sharedLaneCount, testAccountLanes } from "./lanes.js";
 import { runTagOf, withFreshRunTag } from "../cleanup/helper.js";
 import { makeRunTag } from "../testdata/generate.js";
 
@@ -337,7 +337,7 @@ export async function runVariantChecks(ctx: EngineContext, deps: VariantDeps, te
         for (const g of groups.values()) {
             // Tests that sign in as one account never run at the same time (./lanes.ts), on one browser or two: with such a test in the
             // group, each variant runs on its own, in rounds of at most one test per account.
-            const lanes = g.tests.map((t) => testAccountLane(t));
+            const lanes = testAccountLanes(g.tests);
             // A visual check writes its picture under one name whatever the size: two sizes in one run would compare with each other's.
             // A test that makes records too: one script per variant, so each types its own run tag.
             const apart = g.variants.length > 1 && g.tests.some((t) => isVisualCheck(t.spec) || runTagOf(t.spec));

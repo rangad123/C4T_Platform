@@ -23,7 +23,7 @@ import type { ScriptRun } from "../../../src/engine/validation/runner.js";
 import { CandidateFindingStore } from "../../../src/platform/findings/candidate-finding-store.js";
 import { executionFinding } from "../../../src/platform/findings/adapters.js";
 import { TestSpecSchema } from "../../../src/engine/spec/schema.js";
-import { outcome as accessibility } from "../../../src/platform/agent-outcomes/accessibility.js";
+import { notCheckedNote, outcome as accessibility } from "../../../src/platform/agent-outcomes/accessibility.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
 import { startHeartbeat } from "../../../src/platform/ops/heartbeat.js";
 import { DEFAULT_JOB_OPTIONS, type JobOptions, type JobStatus, type ValidationState } from "../../../src/platform/repo.js";
@@ -246,6 +246,80 @@ describe("every severity, every rule, and a person's not a bug", () => {
         expect(accessibility!.headline(body)).toBe("5 things to fix on 1 page, 3 pages checked, 1 page marked not a bug");
         expect(body.pages.map((x: any) => x.state)).toEqual(["issues", "issues", "dismissed"]);
     });
+
+    it("keeps a not a bug in later runs while the page has the same problem, and no longer once it changes", async () => {
+        const shop = await project("Later Store", ["accessibility"]);
+        const store = new CandidateFindingStore(platform.sql);
+        const judge = async (jobId: string, testId: string, to: "not_a_bug" | "needs_manual_review" | "candidate") => {
+            await new Promise((r) => setTimeout(r, 5)); // later than what came before it
+            const t = platform.repo.getTest(testId)!;
+            const fake = { status: "failed", failedStepIndex: 1, steps: [], responses: [], error: "Accessibility audit failed" } as unknown as ScriptRun;
+            const { finding } = await store.upsert({ projectId: shop, jobId, testId, finding: executionFinding({ id: t.id, title: t.title, spec: t.spec }, fake) });
+            await store.transition(shop, finding.id, { to, by: "person", actor: { label: "Asha" }, reason: "Decorative." });
+            await new Promise((r) => setTimeout(r, 5));
+        };
+        /** A new run whose audit of /promo ended so. */
+        const audited = async (vs: ReturnType<typeof v>[], status: ValidationState = "NEEDS_REVIEW", path = "/promo") => {
+            const job = await run(shop, "accessibility", "COMPLETED");
+            return { job, test: check(shop, job, "accessibility", path, status, status === "VALIDATED" ? formatA11yAllRules(vs)!.join("\n") : failedReason(vs)) };
+        };
+        const now = async (path = "/promo") => page((await call(`/api/projects/${shop}/workspace/accessibility/outcome`)).body, path);
+        const [contrast, small] = [v("color-contrast", "serious", 2), v("server-side-image-map", "minor", 1)];
+
+        const first = await audited([contrast, small]);
+        await judge(first.job, first.test, "not_a_bug");
+        // The next run's audit is another test, and finds the same; then less.
+        await audited([contrast, small]);
+        expect(await now()).toMatchObject({ state: "dismissed", note: "A person marked this not a bug: Decorative." });
+        await audited([small], "VALIDATED");
+        expect((await now()).state).toBe("dismissed");
+        // Another page with the same problem was never judged.
+        await audited([contrast, small], "NEEDS_REVIEW", "/sale");
+        expect((await now("/sale")).state).toBe("issues");
+        // Anything else on the page shows it again, whole: another rule, more elements, other elements, a worse impact, a smaller thing.
+        for (const other of [[contrast, small, v("label", "critical", 1)], [v("color-contrast", "serious", 3), small], [{ ...contrast, nodes: [{ target: ["#hero"] }, { target: ["#price"] }] }, small], [v("color-contrast", "critical", 2), small], [contrast, small, v("list", "moderate", 1)]]) {
+            await audited(other);
+            expect(await now()).toMatchObject({ state: "issues", note: null, issues: { length: other.length } });
+        }
+        // The newest judgement of the same problem wins: a later run's is sent to manual review, and another run finds it once more.
+        const third = await audited([contrast, small]);
+        expect((await now()).state).toBe("dismissed");
+        await judge(third.job, third.test, "needs_manual_review");
+        expect((await now()).state).toBe("issues");
+        const fourth = await audited([contrast, small]);
+        expect((await now()).state).toBe("issues");
+        await judge(fourth.job, fourth.test, "not_a_bug");
+        expect((await now()).state).toBe("dismissed");
+        // Taking it back ends it.
+        await judge(fourth.job, fourth.test, "candidate");
+        expect((await now()).state).toBe("issues");
+    });
+
+    it("ends a not a bug when the same test, run again, finds something else", async () => {
+        const shop = await project("Again Store", ["accessibility"]);
+        const job = await run(shop, "accessibility", "COMPLETED");
+        const [contrast, small] = [v("color-contrast", "serious", 2), v("server-side-image-map", "minor", 1)];
+        const id = check(shop, job, "accessibility", "/promo", "PENDING");
+        const ran = (vs: ReturnType<typeof v>[], startedAt: string) => {
+            platform.repo.addExecution({ testId: id, scriptId: null, jobId: job, attempt: 1, status: "failed", durationMs: 5, error: formatA11yViolations(vs, "serious")!, startedAt, steps: [] });
+            platform.repo.updateTest(id, { validationStatus: "NEEDS_REVIEW", reason: failedReason(vs) });
+        };
+        const state = async () => page((await call(`/api/projects/${shop}/workspace/accessibility/outcome`)).body, "/promo").state;
+        ran([contrast, small], "2020-01-01T00:00:00.000Z");
+        const t = platform.repo.getTest(id)!;
+        const store = new CandidateFindingStore(platform.sql);
+        const { finding } = await store.upsert({ projectId: shop, jobId: job, testId: id, finding: executionFinding({ id: t.id, title: t.title, spec: t.spec }, { status: "failed", failedStepIndex: 1, steps: [], responses: [], error: "Accessibility audit failed" } as unknown as ScriptRun) });
+        await store.transition(shop, finding.id, { to: "not_a_bug", by: "person", actor: { label: "Asha" }, reason: "Decorative." });
+        expect(await state()).toBe("dismissed");
+        await new Promise((r) => setTimeout(r, 5));
+        // Going when Asha decided, and ended after it: she had not seen what it found.
+        ran([contrast, v("image-alt", "critical", 1)], "2020-01-02T00:00:00.000Z");
+        expect(await state()).toBe("issues");
+        ran([contrast, small], "2999-01-01T00:00:00.000Z");
+        expect(await state()).toBe("dismissed");
+        ran([contrast, v("label", "critical", 1)], "2999-01-02T00:00:00.000Z");
+        expect(await state()).toBe("issues");
+    });
 });
 
 /**
@@ -330,6 +404,10 @@ describe("a page's result is never the sign-in page's, nor one account's alone",
         expect(page(body, "/contact")).toMatchObject({ state: "clean", run: 1 });
         expect(body.counts).toMatchObject({ issues: 1, clean: 1, notChecked: 2 });
     });
+});
+
+it("says a check held for review could not check the page, also when it left no reason", () => {
+    expect(notCheckedNote({ validationStatus: "NEEDS_REVIEW", validationReason: null })).toBe("Could not be checked: the check gave no reason");
 });
 
 describe("a saved audit line read back", () => {

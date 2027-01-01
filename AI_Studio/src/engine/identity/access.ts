@@ -345,6 +345,8 @@ export const CONTINUE_AS_HELPER_SOURCE = String.raw`async function continueAs(p,
     await p.context().clearCookies();
     await p.evaluate(() => { try { localStorage.clear(); sessionStorage.clear(); } catch {} }).catch(() => undefined);
     const saved = accessEnv(role).saved;
+    // IndexedDB too, where some apps keep their sign-in (Playwright before 1.59 cannot).
+    await p.context().setStorageState?.(saved || { cookies: [], origins: [] });
     if (saved) {
         const fs = await import("node:fs");
         const state = JSON.parse(fs.readFileSync(saved, "utf8"));

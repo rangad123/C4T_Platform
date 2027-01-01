@@ -28,7 +28,7 @@ let pid = "";
 const ALL_ON = { description: true, category: true, duplicates: true, severity: true, priority: true, assignment: true, rootCause: true, approval: true, closure: true };
 const baseSummary = () => ({
     tiles: { total: 30, critical: 4, high: 6, medium: 9, low: 5, duplicates: 3, awaitingApproval: 7 },
-    insights: { fixNow: 4, duplicates: 3, invalid: 2, deferred: 5, awaiting: 7 },
+    insights: { invalid: 2 },
     tabs: { all: 30, triaged: 20, needsReview: 7, duplicates: 3, critical: 4, defer: 5 },
     newOrChanged: 12,
     openBugs: 28,

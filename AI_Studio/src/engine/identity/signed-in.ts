@@ -372,12 +372,22 @@ export function signedInBudgets(budgets: string | undefined): string {
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
+/** A run that stopped where another test account takes over (continueAs): that account's sign-in, whatever the test checks after it. */
+export function accountSwitchFailure(spec: Pick<TestSpec, "steps">, run: Pick<ScriptRun, "steps">): string | undefined {
+    const failed = run.steps.find((s) => s.status === "failed");
+    const step = failed ? spec.steps[failed.index] : undefined;
+    if (!failed || step?.action !== "continueAs") return undefined;
+    return `Could not sign in as the test account “${step.account}”, so the test stopped there and says nothing about the application (${clip((failed.error ?? "no details").split("\n")[0]!.replace(/^Error:\s*/, "").replace(/\.$/, ""), 200)}). Check the account in Settings → Sign-in.`;
+}
+
 /**
  * When a signed-in spec failed in its sign-in part, the reason in plain words; otherwise undefined. Such a run is a plain
  * validation failure, never a finding: the page under test was never reached.
  */
 export function signInFailure(spec: TestSpec, run: ScriptRun): string | undefined {
     if (run.status === "passed" || run.status === "skipped") return undefined;
+    const switched = accountSwitchFailure(spec, run);
+    if (switched) return switched;
     let last = -1;
     spec.steps.forEach((s, i) => {
         if (s.description?.startsWith(SIGN_IN_STEP_PREFIX)) last = i;

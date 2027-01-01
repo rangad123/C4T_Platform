@@ -8,8 +8,8 @@
  * (evidence, baselines) are read when the engine hands them over and travel as bytes; evidence too large for one call is uploaded in
  * chunks first and named in the call. Baselines that come back are written into this task's own folder.
  *
- * Each batch carries its number (`seq`), and a batch or chunk that got no answer because the platform was away (a restart) is
- * sent again, the same, for a couple of minutes (explore-transport.ts); the platform applies each number once.
+ * Each batch carries its number (`seq`), and a batch or chunk that got no answer because the platform was away (a restart, a network loss)
+ * is sent again, the same, for some minutes (explore-transport.ts); the platform applies each number once.
  */
 import fs from "node:fs/promises";
 import os from "node:os";

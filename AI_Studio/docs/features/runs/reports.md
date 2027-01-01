@@ -14,6 +14,7 @@ One document for people who will never open the platform: a manager, a client, a
   Each says why. They are not in the headline's finding count or the severity numbers; the headline names them apart ("2 tests are
   to review"). A finding counts once it is confirmed, classified or reported, or once verification classes it an application defect.
   A failed test with no finding at all still counts.
+- **In quarantine:** tests held in quarantine, with the reason. They are left out of the numbers and lists above it ([quarantine.md](quarantine.md)).
 - **Tests that could not be validated**, **coverage by area**, **security control coverage** (indicative, not an assessment),
   **browser and screen-size differences**, **slowest pages**, **tests that check very little**, and the **full list of tests** with their result.
 - Sections without content are left out.

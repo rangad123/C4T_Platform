@@ -227,6 +227,17 @@ describe("buildCaseWorkbook: numbered steps on every row (sheet item 32)", () =>
         expect(cases!.rows.slice(1).map((x) => [x[0], x[10]])).toEqual([["TC-001", "May be the same as TC-001-2"], ["TC-001-2", "No execution steps\nMay be the same as TC-001"]]);
     });
 
+    it("a case that may be the same as one only another run wrote says so: that number is not in this file", () => {
+        const [cases] = sheets(buildCaseWorkbook(outcome({ cases: [tc(3, { id: "TC-001-2", maybeSame: ["TC-001", "TC-004"] }), tc(4, { maybeSame: ["TC-001-2"] })] })));
+        expect(cases!.rows.slice(1).map((x) => x[10])).toEqual(["May be the same as TC-001 (from another run) and TC-004", "May be the same as TC-001-2"]);
+    });
+
+    it("rows are in the order of their numbers, so a case numbered after another is next to it", () => {
+        const ids = ["TC-003", "TC-004", "TC-1000", "TC-003-2", "TC-003-10"];
+        const [cases] = sheets(buildCaseWorkbook(outcome({ cases: ids.map((id, i) => tc(i, { id })) })));
+        expect(cases!.rows.slice(1).map((x) => x[0])).toEqual(["TC-003", "TC-003-2", "TC-003-10", "TC-004", "TC-1000"]);
+    });
+
     it("a line break inside a step does not split it into two steps", () => {
         const o = outcome({ cases: [tc(1, { type: "manual", steps: [{ action: "Type\nthe name", expected: "It is\r\nshown" }] })] });
         const [cases] = sheets(buildCaseWorkbook(o));

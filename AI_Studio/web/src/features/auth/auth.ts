@@ -32,6 +32,8 @@ export interface AuthState {
     me: Me | null;
     /** "only": the signed-in person sees some projects only (per-project access); platform-wide settings are then hidden. */
     projectAccess?: "all" | "only";
+    /** The signed-in person uses their company’s sign-in, so they have no password here to change. */
+    companySignIn?: boolean;
     /** Set when people sign in on crowd4test.com instead of here (the server's C4T_API_ORIGIN). */
     crowd4test?: {
         status: "user" | "none" | "expired" | "refused" | "unreachable";
@@ -56,6 +58,8 @@ export interface Person {
     status: "active" | "disabled";
     hasPassword: boolean;
     sso: boolean;
+    /** They sign in through the company’s sign-in provider as it is set up now: no password and no reset link here. */
+    companySignIn?: boolean;
     invitePending: boolean;
     createdAt: string;
     lastSignInAt: string | null;

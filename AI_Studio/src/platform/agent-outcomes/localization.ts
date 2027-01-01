@@ -14,7 +14,7 @@
  *             result here is a pass or a fail of the application. The engine's own records that a check could not run or could not reach
  *             part of a page are notes, not findings.
  *   notes     the latest run's only (the newest one that ended or saved a report): it saved no readable report, the problems its scan
- *             reported (scan.errors), and content it could not check. An older run's note says nothing about what is shown now.
+ *             reported (scan.errors), and content it could not check, in one note. An older run's note says nothing about what is shown now.
  *
  * Every piece of text that came from a page or from the engine goes through the shared redaction before it is kept.
  */
@@ -23,18 +23,19 @@ import { z } from "zod";
 import { DETECTORS } from "../../../vendor/l10n-engine/packages/report/src/catalogue.ts";
 import { routeHash } from "../../engine/discovery/network.js";
 import { isHidden, layoutOf, problemsOf, type Problem } from "../../engine/localization/problems.js";
+import { L10N_REPORT_KIND } from "../../engine/localization/settings.js";
 import { redactText } from "../../shared/redact-text.js";
 import type { Platform } from "../bootstrap.js";
 import type { Row } from "../db/db.js";
 import type { JobRow } from "../repo.js";
 import { TERMINAL_STATES } from "../repo.js";
+import type { Severity } from "../reports/agent-report.js";
 import { pagesCheckedNote, pagesNotCheckedNote } from "../testing-agents/rule-based.js";
-import { counted, type AgentOutcomeModule } from "./types.js";
-
-/** The artifact kind the localization adapter saves its report as. */
-export const L10N_REPORT_KIND = "l10n-report";
+import { counted, type WorkspaceOutcomeModule } from "./types.js";
 
 export type L10nSeverity = "critical" | "major" | "minor" | "info";
+/** The engine's severities on the platform's scale. */
+export const L10N_SEVERITY: Record<L10nSeverity, Severity> = { critical: "critical", major: "high", minor: "medium", info: "low" };
 export type CellStatus = "checked" | "to-review";
 
 export interface L10nFindingRow {
@@ -97,8 +98,8 @@ export interface LocalizationOutcome {
     baselineLocale: string | null;
     pages: GridRow[];
     findings: L10nFindingRow[];
-    /** Plain sentences about what did not run or could not be read, per run. */
-    notes: Array<{ jobId: string; text: string }>;
+    /** Plain sentences about what did not run or could not be read, per run; `engine`: the engine's own words for content it could not read. */
+    notes: Array<{ jobId: string; text: string; engine?: string }>;
 }
 
 const text = (max: number) => z.string().transform((s) => redactText(s, max));
@@ -136,7 +137,7 @@ const FindingSchema = z.object({
     /** The engine's re-checks; the static replay's says why it could not look again ("did not reappear (HTTP 429)"). */
     verifications: z.array(z.object({ evidence: z.array(z.object({ summary: z.string().max(2000) }).passthrough()).max(20) }).passthrough()).max(20).optional().catch(undefined),
 });
-type Report = z.infer<typeof ReportSchema> & { findings: Array<z.infer<typeof FindingSchema>> };
+type Report = Omit<z.infer<typeof ReportSchema>, "findings"> & { findings: Array<z.infer<typeof FindingSchema>> };
 
 /** The report a run saved: the newest readable one; undefined when it saved none, null when what it saved cannot be read. */
 /** What the outcome reads: the database, the stored files, and the job's artifacts (a run's own sink has them too, job-runner.ts). */
@@ -255,15 +256,26 @@ const confidenceWord = (c: number): "high" | "medium" | "low" => (c >= 0.8 ? "hi
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
+/** The pages the checks opened but did not read whole, in plain words; "" when there are none. One page in two languages is one page. */
+function partsNote(rep: Report): string {
+    const gaps = rep.findings.filter((f) => f.subcategory === NOT_CHECKED);
+    const pages = (list: typeof gaps) => new Set(list.map((f) => routeName(f.page, f.locale, rep.scan.config?.localeStrategy))).size;
+    // "leak-budget": the page has more text than the engine reads in its time (checks/src/leak.ts).
+    const long = pages(gaps.filter((f) => f.actual === "leak-budget"));
+    const other = pages(gaps.filter((f) => f.actual !== "leak-budget"));
+    return [long ? `${counted(long, "long page")} ${long === 1 ? "was" : "were"} only read in part.` : "", other ? `Some content on ${counted(other, "page")} could not be read.` : ""].filter(Boolean).join(" ");
+}
+
 /**
  * What a run could not check, in one sentence: how many of its pages (one address in one language each) it did not check, by the report's
- * own count, and what went wrong. Null when it checked everything it was asked to. The run's note and its Outcome's note are this sentence,
+ * own count, which it read only in part, and what went wrong. Null when it opened and checked every page. The run's note and its Outcome's note are this sentence,
  * so the report says it once (compose.ts runLimitations). `extra`: what went wrong earlier in the run.
  */
 function scanNote(rep: Report, extra: readonly string[] = []): string | null {
     const errors = [...extra, ...(rep.scan.errors ?? []).map((e) => redactText(e, 300).replace(/[.\s]+$/, ""))];
     if (!errors.length && rep.verdict.exitCode !== 2) return null;
-    const what = errors.length ? ` What went wrong: ${fewOf(errors)}.` : "";
+    const parts = partsNote(rep);
+    const what = `${parts && ` ${parts}`}${errors.length ? ` What went wrong: ${fewOf(errors)}.` : ""}`;
     const asked = strings(rep.scan.config?.pages).length * strings(rep.scan.config?.locales).length;
     const opened = rep.scan.coverage?.pages;
     return opened !== undefined && asked > opened ? pagesNotCheckedNote(asked - opened, asked, what) : `The scan could not check everything it was asked to.${what}`;
@@ -326,14 +338,29 @@ function shotResolver(p: Reader, jobId: string): (ref: string) => string | undef
     return (ref) => byName.get(path.posix.basename(ref));
 }
 
-export async function localizationOutcome(p: Reader, jobs: readonly JobRow[]): Promise<LocalizationOutcome> {
+export const localizationOutcome = async (p: Reader, jobs: readonly JobRow[]): Promise<LocalizationOutcome> => (await readRuns(p, jobs)).outcome;
+
+/**
+ * The problems of `job` (isProblem) that its `earlier` runs (newest first) did not have: none of their findings has a fingerprint of theirs.
+ * A page the run before could not check still counts with what an older run found there, and a problem fixed since is new when it is back.
+ */
+export async function newProblems(p: Reader, job: JobRow, earlier: readonly JobRow[]): Promise<L10nFindingRow[]> {
+    const now = await readRuns(p, [job]);
+    if (!now.outcome.findings.some(isProblem)) return [];
+    const known = new Set((await readRuns(p, earlier)).problems.flatMap((x) => x.members.map((f) => f.fingerprint)));
+    const fresh = new Set(now.problems.filter((x) => !x.members.some((f) => known.has(f.fingerprint))).flatMap((x) => x.members.map((f) => f.fingerprint)));
+    return now.outcome.findings.filter((f) => isProblem(f) && fresh.has(f.id));
+}
+
+/** The outcome, and the findings behind each of its rows. */
+async function readRuns(p: Reader, jobs: readonly JobRow[]): Promise<{ outcome: LocalizationOutcome; problems: Problem<Seen>[] }> {
     const rows = new Map<string, GridRow>();
     const findings = new Map<string, Seen>();
-    const notes: Array<{ jobId: string; text: string }> = [];
+    const notes: LocalizationOutcome["notes"] = [];
     // The latest run: the newest that ended or saved a report. Only its notes are kept (one still going and saving nothing has none yet).
     let latest: string | undefined;
-    const note = (jobId: string, text: string) => {
-        if (jobId === latest) notes.push({ jobId, text });
+    const note = (jobId: string, text: string, engine?: string) => {
+        if (jobId === latest) notes.push({ jobId, text, ...(engine ? { engine } : {}) });
     };
     const decided = new Set<string>();
     const decidedAsked = new Set<string>();
@@ -367,8 +394,9 @@ export async function localizationOutcome(p: Reader, jobs: readonly JobRow[]): P
         const strategy = config.localeStrategy ?? { kind: "path" };
         // Every problem the scan reported, whatever its exit code: the adapter adds one (findings left out of a report too large) to a
         // report that otherwise completed.
-        const scanned = scanNote(rep);
-        if (scanned) note(job.id, scanned);
+        const scanned = scanNote(rep) ?? partsNote(rep);
+        const gaps = [...new Set(rep.findings.filter((f) => f.subcategory === NOT_CHECKED).map((f) => f.description.replace(/[.\s]+$/, "")))];
+        if (scanned) note(job.id, scanned, gaps.length ? `${fewOf(gaps)}.` : undefined);
 
         const now = new Set<string>();
         // The configured page and language an address stands for: a newer run's check of /de/x decides an older run's row for the page
@@ -388,7 +416,6 @@ export async function localizationOutcome(p: Reader, jobs: readonly JobRow[]): P
             cellOf(at.page, at.locale);
         }
         const resolve = shotResolver(p, job.id);
-        const gaps = new Set<string>();
         for (const f of rep.findings) {
             const page = routeName(f.page, f.locale, strategy) ?? "(no page)";
             const k = `${page}|${f.locale}`;
@@ -396,12 +423,8 @@ export async function localizationOutcome(p: Reader, jobs: readonly JobRow[]): P
             if (isDecided(k, askedAt) || findings.has(f.fingerprint)) continue;
             // Also left out when the run is saved (engine/localization/index.ts); here for the reports saved before that.
             if (isHidden(f)) continue;
-            // A check that threw is already one of scan.errors; content the checks could not enter is a gap in what was checked.
-            if (f.subcategory === CHECK_ERROR) continue;
-            if (f.subcategory === NOT_CHECKED) {
-                gaps.add(f.description.replace(/[.\s]+$/, ""));
-                continue;
-            }
+            // A check that threw is already one of scan.errors; content the checks could not read is in the note above.
+            if (f.subcategory === CHECK_ERROR || f.subcategory === NOT_CHECKED) continue;
             now.add(k);
             if (askedAt) nowAsked.add(askedAt);
             addLocale(f.locale);
@@ -431,7 +454,6 @@ export async function localizationOutcome(p: Reader, jobs: readonly JobRow[]): P
                 missingShots: missing,
             });
         }
-        if (gaps.size) note(job.id, `Some content was not checked: ${fewOf([...gaps])}.`);
         for (const k of now) decided.add(k);
         for (const k of nowAsked) decidedAsked.add(k);
     }
@@ -447,7 +469,7 @@ export async function localizationOutcome(p: Reader, jobs: readonly JobRow[]): P
             at.findings++;
         }
     const list = problems.map((p) => rowOf(p, baselineLocale));
-    return {
+    const outcome: LocalizationOutcome = {
         runs: jobs.length,
         locales: ordered,
         baselineLocale,
@@ -456,6 +478,7 @@ export async function localizationOutcome(p: Reader, jobs: readonly JobRow[]): P
         findings: [...list.filter((r) => !r.quiet && !r.sourceToo), ...list.filter((r) => !r.quiet && r.sourceToo), ...list.filter((r) => r.quiet)],
         notes,
     };
+    return { outcome, problems };
 }
 
 /** One finding of a run as the outcome reads it. */
@@ -528,22 +551,33 @@ function adviceOf(detector: string): string | null {
 /** What a person is asked to look at: not what a reader most likely does not see. */
 export const toReview = (o: Pick<LocalizationOutcome, "findings">): L10nFindingRow[] => o.findings.filter((f) => !f.quiet);
 
-export const outcome: AgentOutcomeModule<LocalizationOutcome> = {
+/**
+ * The engine's line for a review candidate (vendor/l10n-engine/packages/report/src/verdict.ts REVIEW_CONFIDENCE, not imported: that file
+ * loads the engine's core): a finding it is less than this sure of never fails its build, so it is one to consider.
+ */
+const REVIEW_CONFIDENCE = 0.5;
+/** A problem: sure enough, one a reader sees, and not one the source language shows too (owner 2026-12-25, r9 q29: that one is to consider, not a translation problem). */
+export const isProblem = (f: L10nFindingRow) => f.confidence >= REVIEW_CONFIDENCE && !f.sourceToo && !f.quiet;
+
+export const outcome: WorkspaceOutcomeModule<LocalizationOutcome> = {
     outcome: (ctx) => localizationOutcome(ctx.p, ctx.runs),
     runOutcome: async (ctx, jobId) => {
         const job = ctx.runs.find((j) => j.id === jobId);
         return job ? localizationOutcome(ctx.p, [job]) : undefined;
     },
     headline: (o) => {
-        if (!o.pages.length && !o.findings.length) return null;
         const checked = o.pages.filter((p) => Object.keys(p.cells).length).length;
-        return `${toReview(o).length ? `${counted(toReview(o).length, "finding")} to review` : "Nothing to review"}, ${counted(checked, "page")} in ${counted(checkedLocales(o).length, "language")}`;
+        if (!checked && !o.findings.length) return null;
+        const n = toReview(o).length;
+        const found = o.findings.some(isProblem) ? `${counted(n, "finding")} to review` : n ? `No problems found, ${counted(n, "finding")} to consider` : "Nothing to review";
+        return `${found}, ${counted(checked, "page")} in ${counted(checkedLocales(o).length, "language")}`;
     },
+    unresolved: (o) => (o.findings.some(isProblem) ? "problems" : checkedLocales(o).length ? null : "unclear"),
 };
 
 /**
- * How a Localization run that made no test ends (job-runner.ts), from the report it saved, as its Outcome reads it: found something to
- * review (completed, found problems), found nothing (completed), part of it could not be checked (partly completed, with what went wrong),
+ * How a Localization run that made no test ends (job-runner.ts), from the report it saved, as its Outcome reads it: found problems
+ * (completed, found problems), found none or only what is to consider, as its report says (completed), part of it could not be checked (partly completed, with what went wrong),
  * or no page could be checked at all (failed, with why). `stageErrors`: what went wrong earlier in the run (the exploration).
  */
 export async function localizationRunEnd(p: Reader, job: JobRow, stageErrors: readonly string[]): Promise<{ status: "COMPLETED" | "PARTIALLY_COMPLETED" | "FAILED"; error?: string }> {
@@ -556,7 +590,7 @@ export async function localizationRunEnd(p: Reader, job: JobRow, stageErrors: re
     const partly = scanNote(rep, stageErrors);
     if (partly) return { status: "PARTIALLY_COMPLETED", error: partly.slice(0, 900) };
     const n = toReview(o).length;
-    return n ? { status: "PARTIALLY_COMPLETED", error: pagesCheckedNote(n) } : { status: "COMPLETED" };
+    return o.findings.some(isProblem) ? { status: "PARTIALLY_COMPLETED", error: pagesCheckedNote(n) } : { status: "COMPLETED" };
 }
 
 /** The locales some page was really checked in, in the outcome's order (a chosen locale whose every page failed to open is not one). */

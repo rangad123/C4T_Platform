@@ -8,6 +8,7 @@ import { isSameOriginPath, safeNext } from '@/lib/safe-redirect'
 import { formString, formTrimmed } from '@/lib/form-data'
 import { bridgeApiCookies, clearSessionCookies } from '@/lib/auth/cookie-bridge'
 import { currentAuthHeaders } from '@/lib/auth/request-context'
+import { getUser } from '@/lib/auth/session'
 
 /**
  * A redirect that lands on another AUTH screen.
@@ -349,5 +350,7 @@ export async function verifyEmailAction(formData: FormData): Promise<void> {
     authRedirect(`/verify-email?token=${encodeURIComponent(token)}&error=${code}`)
   }
 
-  authRedirect('/login?notice=email_verified')
+  // Proxy sends a signed-in visitor from the sign-in page straight to the app, so
+  // the notice there never showed.
+  authRedirect((await getUser()) ? '/verify-email?verified=1' : '/login?notice=email_verified')
 }

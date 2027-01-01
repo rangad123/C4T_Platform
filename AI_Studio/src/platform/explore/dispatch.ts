@@ -3,7 +3,7 @@
  * job's starter's runner and wait for its summary, as RemoteExecutor waits for a run (agent-services.ts).
  */
 import { randomUUID } from "node:crypto";
-import type { ResultRequest, TaskOffer } from "../../agent-protocol/schema.js";
+import { EXPLORE_AWAY_MS, type ResultRequest, type TaskOffer } from "../../agent-protocol/schema.js";
 import { parseExploration } from "../../agent-protocol/exploration.js";
 import type { EngineEvent } from "../../engine/context.js";
 import type { GenerationSummary } from "../../engine/orchestrator.js";
@@ -122,6 +122,7 @@ export async function exploreOnRunner(
 export async function waitForExplore(svc: AgentService, taskId: string, job: Pick<JobRow, "id" | "projectId">, mode: ExploreMode, emit: (e: EngineEvent) => void, signal: AbortSignal, owner?: { ownerId: string | null }): Promise<GenerationSummary> {
     const starter = owner ?? svc.jobStarter(job.id);
     let announced = false;
+    let silent = false;
     let noAgentSince: number | undefined;
     for (;;) {
         if (signal.aborted) throw new Error("Job cancelled");
@@ -145,10 +146,20 @@ export async function waitForExplore(svc: AgentService, taskId: string, job: Pic
                 if (svc.clock() - noAgentSince >= svc.limits.noAgentGraceMs) svc.store.failQueuedOrRunning(taskId, svc.noRunnerSentence(job.id));
             }
         } else if (t.status === "running") {
+            const name = () => {
+                const a = t.agentId ? svc.store.getAgent(t.agentId) : undefined;
+                return (a ? svc.runnerName(a) : undefined) ?? "your computer";
+            };
             if (!announced) {
                 announced = true;
-                const a = t.agentId ? svc.store.getAgent(t.agentId) : undefined;
-                emit({ stage: "orchestration", kind: "explore_on_runner", message: `${WORDS[mode].doing} on your runner “${(a ? svc.runnerName(a) : undefined) ?? "your computer"}”.` });
+                emit({ stage: "orchestration", kind: "explore_on_runner", message: `${WORDS[mode].doing} on your runner “${name()}”.` });
+            }
+            // Past its lease the task still waits for this runner (agent-store.ts sweep); the person is told, and told again when it is back.
+            const pastLease = t.phase !== "assigned" && t.leaseUntil !== null && t.leaseUntil < svc.clock();
+            if (pastLease !== silent) {
+                silent = pastLease;
+                if (silent) emit({ stage: "orchestration", kind: "explore_runner_silent", level: "warn", message: `Your runner “${name()}” is not answering. The ${WORDS[mode].noun} waits up to ${EXPLORE_AWAY_MS / 60_000} minutes for it and then ends. Check that the computer is on and online, or stop the ${WORDS[mode].noun} now.` });
+                else emit({ stage: "orchestration", kind: "explore_runner_back", message: `Your runner “${name()}” answers again; the ${WORDS[mode].noun} carries on.` });
             }
         } else if (t.status === "done") {
             const result = svc.decrypt<ResultRequest>(t.resultEnc!);

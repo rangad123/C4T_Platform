@@ -3,7 +3,7 @@
  * stored (so older runs read the same): judgeSignIn tells a sign-in that did not hold from a call that refuses a signed-in account, and
  * problemsOf puts the failures of one call for one reason together, in plain words.
  */
-import { MISSING_API_TOKEN_REASON, SIGNED_IN_401_REASON } from "../../engine/evidence/failure-facts.js";
+import { API_NOT_SIGNED_IN, MISSING_API_TOKEN_REASON, SESSION_REFUSED_REASON, SIGNED_IN_401_REASON } from "../../engine/evidence/failure-facts.js";
 import { SEVERITIES } from "../../engine/validation/severity.js";
 import { plainFailure } from "../issues/content.js";
 import type { ApiFinding, ApiTestRow } from "./api.js";
@@ -49,13 +49,38 @@ const refused = (t: ApiTestRow) =>
     t.auth !== "none" &&
     ((t.got === 401 && !["401", "4xx"].includes(t.expectedStatus ?? "")) || [SIGNED_IN_401_REASON, MISSING_API_TOKEN_REASON].some((s) => startsAs(reasonOf(t), s)) || reasonOf(t).startsWith(TOKEN_STOPPED));
 
+const NONE_SAVED = "No user name and password, and no API token, was saved for the API checks.";
+const API_TOKEN_FIX = "Save an API token in Settings → Sign-in, then run the agent again. The API checks use it instead of signing in.";
+/** Why a sign-in did not hold, by what the run kept of it, the surest first; in plain words, never the kept text itself. */
+const SIGN_IN_WHY: Array<{ seen: RegExp; what: string; fix: string }> = [
+    { seen: /^oauth2_token_failed/m, what: "The API token could not be fetched: the token address did not answer, or refused the client details.", fix: "Check the token address, client id and client secret in Settings → Sign-in, then run the agent again." },
+    { seen: /^session refused/m, what: "The sign-in page accepted the test account, but the API did not accept that sign-in. It may need a token of its own.", fix: API_TOKEN_FIX },
+    { seen: /^none saved/m, what: NONE_SAVED, fix: "Save a user name and password or an API token in Settings → Sign-in, then run the agent again. The API checks cannot use a sign-in made by hand." },
+    { seen: /^api_token_refused/m, what: "The API did not accept the saved API token. It is wrong, or it has run out.", fix: "Save a new API token in Settings → Sign-in, then run the agent again." },
+    { seen: /captcha/i, what: "The sign-in page has a captcha, which a test cannot solve.", fix: `${API_TOKEN_FIX} Or turn the captcha off for the test account.` },
+    { seen: /is on another site|not on the application's own address/, what: "The sign-in is on another site (single sign-on). A test types the password only on the application’s own address.", fix: API_TOKEN_FIX },
+    { seen: /one-time code/i, what: "The sign-in asks for a one-time code, which the API checks cannot enter.", fix: API_TOKEN_FIX },
+    { seen: /No login form found|Could not find the sign-in form|no username\/email field|did not ask for a password/, what: "No sign-in form was found. The address of the sign-in page may have changed.", fix: "Check the application’s address in Settings → General and that its sign-in page opens, or save an API token in Settings → Sign-in. Then run the agent again." },
+    { seen: /no browser could be started/, what: "The computer that ran the checks had no browser to sign in with.", fix: "Install the browser on the computer that runs the tests, or save an API token in Settings → Sign-in. Then run the agent again." },
+    { seen: /net::ERR|page\.goto/, what: "The sign-in page could not be opened.", fix: "Check that the application can be reached from the computer that runs the tests, then run the agent again." },
+    { seen: /not accepted|did not succeed/, what: "The sign-in page did not accept the saved user name and password. The password may be wrong, or the account may be locked.", fix: "Sign in once yourself with the same details, correct them in Settings → Sign-in, then run the agent again." },
+];
+/** The sentence of SIGN_IN_WHY for one test: its own reason says how its sign-in went, and `said` is what its run kept (api.ts signInSaid). */
+function signInWhy(t: ApiTestRow, how: "ended" | "never", said: string): string | undefined {
+    const r = reasonOf(t);
+    const own = r.startsWith(TOKEN_STOPPED) ? "api_token_refused" : r === SESSION_REFUSED_REASON ? (how === "never" ? "session refused" : "") : startsAs(r, MISSING_API_TOKEN_REASON) ? "none saved" : r.startsWith(API_NOT_SIGNED_IN) ? r : "";
+    // Other calls were accepted: a sign-in that failed elsewhere in the run is not why this one ended.
+    const text = how === "ended" ? own : `${own}\n${said}`;
+    return SIGN_IN_WHY.find((w) => w.seen.test(text))?.what;
+}
+
 /**
  * Whether the 401s of each run and account are the sign-in's or the call's. The call's ("refused"): other calls that refuse a visitor
  * accepted the same account, this one never did, and the calls that refuse are not the most of them. Otherwise the sign-in did not hold
  * ("ended" when it had worked, else "never"): those tests say nothing about the application, and neither does a "refuses a bad request"
  * check that passed only because every call to its address was answered 401. A test with a verified finding (`verified`) keeps its own word.
  */
-export function judgeSignIn(tests: ApiTestRow[], verified: ReadonlySet<string> = new Set()): void {
+export function judgeSignIn(tests: ApiTestRow[], verified: ReadonlySet<string> = new Set(), said: (t: ApiTestRow) => string = () => ""): void {
     const groups = new Map<string, ApiTestRow[]>();
     for (const t of tests) groups.set(`${t.jobId} ${t.account ?? ""}`, [...(groups.get(`${t.jobId} ${t.account ?? ""}`) ?? []), t]);
     for (const group of groups.values()) {
@@ -69,8 +94,12 @@ export function judgeSignIn(tests: ApiTestRow[], verified: ReadonlySet<string> =
         const how = own ? "refused" : accepted.size || no.some((t) => reasonOf(t).startsWith(TOKEN_STOPPED)) ? "ended" : "never";
         for (const t of no) {
             t.signIn = how;
-            if (own) delete t.couldNotValidate;
-            else t.couldNotValidate = true;
+            if (how === "refused") delete t.couldNotValidate;
+            else {
+                t.couldNotValidate = true;
+                const why = signInWhy(t, how, said(t));
+                if (why) t.signInWhy = why;
+            }
         }
         if (own) continue;
         for (const t of group)
@@ -154,7 +183,7 @@ export function problemsOf(tests: readonly ApiTestRow[], findings: readonly ApiF
         }
         const kind = fs.length ? "problem" : t.dismissed ? "dismissed" : t.toReview ? "review" : t.couldNotValidate ? "unclear" : "problem";
         if (t.signIn === "refused") {
-            add(`${kind} refused`, { kind, rank: 2, title: "", what: "Other calls that need a sign-in accepted the same account in this run, so the account was signed in.", fix: "If this account should be allowed, correct the sign-in check of this call. If not, answer “not allowed” (HTTP 403) instead of “not signed in”, and test it with an account that is allowed." }, c, t, fs);
+            add(`${kind} refused`, { kind, rank: 2, title: "", what: kind === "dismissed" ? t.dismissed! : `Other calls that need a sign-in accepted the same account in this run, so the account was signed in.${kind === "review" ? ` ${t.toReview}` : ""}`, fix: "If this account should be allowed, correct the sign-in check of this call. If not, answer “not allowed” (HTTP 403) instead of “not signed in”, and test it with an account that is allowed." }, c, t, fs);
             continue;
         }
         const why = cause(t);
@@ -172,12 +201,13 @@ export function problemsOf(tests: readonly ApiTestRow[], findings: readonly ApiF
 const rankOf = (s: string | null) => ((i) => (i < 0 ? SEVERITIES.length : i))((SEVERITIES as readonly string[]).indexOf(s ?? ""));
 
 function signInWords(ts: ApiTestRow[]): Pick<ApiProblem, "title" | "what" | "fix"> {
-    const n = `${ts.length} ${ts.length === 1 ? "call" : "calls"} answered 401`;
-    const none = ts.every((t) => startsAs(reasonOf(t), MISSING_API_TOKEN_REASON));
+    const n = `${ts.length} ${ts.length === 1 ? "call" : "calls"} answered ${ts.some((t) => t.got === 403) ? "401 or 403" : "401"}`;
+    const why = SIGN_IN_WHY.filter((w) => ts.some((t) => t.signInWhy === w.what));
+    const none = why.length === 1 && why[0]!.what === NONE_SAVED;
     return {
         title: none ? `No sign-in is saved for the API (${n})` : ts.some((t) => t.signIn === "ended") ? `The test account was signed out during the run (${n})` : `The test account was not signed in (${n})`,
-        what: "401 means “not signed in”. These calls were not really tested, so this says nothing about the application itself.",
-        fix: "Check that the test account can still sign in, or save a new API token, then run the agent again.",
+        what: `${why.length ? why.map((w) => w.what).join(" ") : "We could not tell why."} These calls were not really tested, so this says nothing about the application itself.`,
+        fix: why.length ? [...new Set(why.map((w) => w.fix))].join(" ") : "Check that the test account can still sign in, or save a new API token, both in Settings → Sign-in. Then run the agent again.",
     };
 }
 

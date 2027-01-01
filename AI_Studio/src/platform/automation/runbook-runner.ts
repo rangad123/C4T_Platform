@@ -30,7 +30,7 @@ import { addProjectRequirements, noteRequirementsLeftOut } from "../cases/requir
 import { savedAgentRun, TestingAgentStore } from "../testing-agents/agents.js";
 import { loadTargetProblem } from "../http/load-guard.js";
 import { assertAllowedTarget } from "../http/net-guard.js";
-import { gateJob } from "../quality/quarantine-service.js";
+import { dismissedInJob, gateJob } from "../quality/quarantine-service.js";
 import { DEFAULT_JOB_OPTIONS, TERMINAL_STATES, type JobOptions, type JobRow, type Repo } from "../repo.js";
 import { leftOutTests } from "../runs/run-view.js";
 import { heldNotRun } from "../../cli/model.js";
@@ -118,15 +118,17 @@ type Outcome = {
 function jobCounts(repo: Repo, job: JobRow) {
     const c = job.counters;
     const total = c.testsGenerated;
+    // A problem a person marked not a bug counts as passed, as in the deploy trigger's answer.
+    const ruledOut = job.status === "PARTIALLY_COMPLETED" ? dismissedInJob(repo, job).length : 0;
     // Quarantined tests (flaky, known) decide nothing: leave them out of the counts a step or a check judges.
     const held = gateJob(repo, job);
-    if (!held) return { total, passed: c.testsValidated, failed: c.testsFailedValidation + c.testsNeedingReview, quarantined: 0 };
-    return { total: total - held.held.length, passed: c.testsValidated - held.passed, failed: Math.max(0, c.testsFailedValidation + c.testsNeedingReview - held.failed), quarantined: held.held.length };
+    if (!held) return { total, passed: c.testsValidated + ruledOut, failed: Math.max(0, c.testsFailedValidation + c.testsNeedingReview - ruledOut), quarantined: 0, ruledOut };
+    return { total: total - held.held.length, passed: c.testsValidated - held.passed + ruledOut, failed: Math.max(0, c.testsFailedValidation + c.testsNeedingReview - held.failed - ruledOut), quarantined: held.held.length, ruledOut };
 }
 
 /** A step's outcome from the job it waited for (the same words the deploy trigger would use). */
 export function outcomeOfJob(repo: Repo, step: Pick<Step, "type">, job: JobRow): Outcome {
-    const { total, passed, failed, quarantined } = jobCounts(repo, job);
+    const { total, passed, failed, quarantined, ruledOut } = jobCounts(repo, job);
     const detail = { jobId: job.id, total, passed, failed, passRate: passRateOf({ total, passed }), ...(quarantined ? { quarantined } : {}) };
     if (job.status === "FAILED") {
         const cancelled = job.error === "Cancelled";
@@ -134,16 +136,17 @@ export function outcomeOfJob(repo: Repo, step: Pick<Step, "type">, job: JobRow):
     }
     if (step.type === "analyze") {
         // A Localization run makes no test: its note says what it found (job-runner.ts localizationRunEnd), never "0 tests".
-        if (total === 0 && job.options.localizationChecks === true) return job.status === "COMPLETED" ? { status: "passed", reason: "The localization checks finished and found nothing to review.", detail } : { status: "failed", reason: `The localization checks finished: ${(job.error ?? "").slice(0, 300)}`, detail };
+        if (total === 0 && job.options.localizationChecks === true) return job.status === "COMPLETED" ? { status: "passed", reason: "The localization checks finished and found no problem.", detail } : { status: "failed", reason: `The localization checks finished: ${(job.error ?? "").slice(0, 300)}`, detail };
         return job.status === "COMPLETED" ? { status: "passed", reason: `The analysis finished and ${plural(total, "test")} ${total === 1 ? "was" : "were"} checked.`, detail } : { status: "failed", reason: `The analysis finished with ${plural(failed, "test")} that failed or need review${job.error ? `: ${job.error.slice(0, 200)}` : ""}.`, detail };
     }
-    const allPassed = job.status === "COMPLETED" || (quarantined > 0 && failed <= 0);
+    const allPassed = job.status === "COMPLETED" || (quarantined + ruledOut > 0 && failed <= 0);
     // A test held because a shared part it uses changed was not run: the step fails, as the deploy trigger and `ai-test` do.
     const held = leftOutTests(repo, job).filter((t) => t.held).length;
     if (held) return { status: "failed", reason: `${allPassed ? "" : `${passed} of ${plural(total, "test")} passed; ${failed} failed or need review. `}${heldNotRun(held)}`, detail };
     if (job.status === "COMPLETED") return { status: "passed", reason: `All ${plural(total, "test")} passed.`, detail };
-    // Every failure was a quarantined test: the step passes, and says so.
-    if (allPassed) return { status: "passed", reason: `All ${plural(total, "test")} passed (${plural(quarantined, "quarantined test")} ignored).`, detail };
+    // Every failure was a quarantined test or a problem marked not a bug: the step passes, and says so.
+    const why = [quarantined ? `${plural(quarantined, "quarantined test")} ignored` : "", ruledOut ? `${ruledOut} marked not a bug` : ""].filter(Boolean).join(", ");
+    if (allPassed) return { status: "passed", reason: `All ${plural(total, "test")} passed (${why}).`, detail };
     return { status: "failed", reason: `${passed} of ${plural(total, "test")} passed; ${failed} failed or need review.`, detail };
 }
 
@@ -381,10 +384,11 @@ export function getRunbookServices(p: Platform, opts: RunbookServiceOptions = {}
             Object.assign(facts, { total, passed, failed, ...(quarantined ? { quarantined } : {}), jobError: job.status === "FAILED" ? (job.error ?? "the job failed") : null });
             if (check === "noHighSeverity") {
                 const ids = job.options.testIds ?? repo.listTests(run.projectId, { jobId: job.id }).map((t) => t.id);
+                const ruledOut = new Set(dismissedInJob(repo, job).map((r) => r.id));
                 let high = 0;
                 for (const id of ids) {
                     const t = repo.getTest(id);
-                    if (!t || t.validationStatus !== "NEEDS_REVIEW") continue;
+                    if (!t || t.validationStatus !== "NEEDS_REVIEW" || ruledOut.has(id)) continue;
                     const sev = assessSeverity(t.spec, t.validationStatus, t.validationReason)?.severity;
                     if (sev === "high" || sev === "critical") high++;
                 }

@@ -23,6 +23,7 @@ import { hasPasswordField, offersSignOut } from "./auth.js";
 import { pageKey, ROUTE_PARAM, routeHash, routePath, routeValue, type NetworkInterceptor } from "./network.js";
 import { captureSnapshot, FORMLESS_ATTR, FORMLESS_ID, mergeStructures, readStructures, tagFormless, type FormSnapshot, type PageStructures } from "./snapshot.js";
 import { FRAME_READ_LIMITS, readFrameElements } from "../web/frame-elements.js";
+import { watchUncaughtErrors } from "../health/checks.js";
 import { captchaMessage, detectCaptcha, type CaptchaKind } from "../auth/captcha.js";
 import { SIGN_IN_PATH } from "../auth/storage-state.js";
 import type { CrawlTransition } from "../screenmap/map.js";
@@ -1287,6 +1288,7 @@ export async function crawl(session: BrowserSession, ctx: EngineContext, opts: C
             if (f === page.mainFrame() && moved.length < 50) moved.push(f.url());
         };
         page.on("console", onConsole);
+        const uncaughtErrors = watchUncaughtErrors(page, origin);
         page.on("framenavigated", onNavigated);
         session.network.setCurrentPage(next.url);
 
@@ -1337,13 +1339,15 @@ export async function crawl(session: BrowserSession, ctx: EngineContext, opts: C
             // The page's own errors as it loaded: what the crawl does to it from here on (covering fields for a picture, under a
             // Content-Security-Policy that refuses the cover's style) is not the page's (else every page would look failing).
             const loadErrors = [...consoleErrors];
+            // An error the page also logged (console.error(err), then thrown on) is one error.
+            for (const text of await uncaughtErrors()) if (!loadErrors.some((e) => e.includes(text.slice(0, 150)))) loadErrors.push(text.slice(0, 200));
             // The Explorer view (only when someone watches): the page that just opened.
             await ctx.frames?.capture(page, { note: activityLine({ kind: "opened", url: page.url() }), phase: "exploring", pagesSeen: pages.length + 1 });
 
             // Calls from here on (probes, late loads) belong to the page landed on, not the address asked for.
             session.network.setCurrentPage(page.url());
             const model = await extractPage(page, next.url, next.depth, status, Date.now() - t0, understand);
-            model.consoleErrors = loadErrors;
+            model.consoleErrors = loadErrors.slice(-5);
             // A single-page app answers every address with its page and shows its own "Page not found" view (status 200): when it does the
             // same for an address it cannot have, this page is that view (a broken link), not a page of the app.
             if (model.type !== "error" && status < 400 && (await saysNotFound(page))) {

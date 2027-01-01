@@ -5,6 +5,7 @@
  */
 import { urlPatternOf } from "../discovery/crawler.js";
 import type { Credentials } from "../discovery/auth.js";
+import type { Scenario, Step } from "../spec/schema.js";
 import type { Reach, RoleLogin } from "./access.js";
 
 export function roleDifferences(reach: Reach[], max = 24): string[] {
@@ -38,6 +39,43 @@ export function roleDifferences(reach: Reach[], max = 24): string[] {
     const half = Math.ceil(max / 2);
     const c = controlLines.slice(0, Math.max(half, max - reachLines.length));
     return [...reachLines.slice(0, max - c.length), ...c];
+}
+
+// ── hand-overs between test accounts ────────────────────────────────────────
+
+/**
+ * The test accounts a test writer may switch between with continueAs (workflows-3), when there are two people or more among them: the
+ * project's own sign-in as "main" (a name no test account may take; a script signs it in with TEST_USERNAME / TEST_PASSWORD), then the
+ * named test accounts a script can read the details of. None otherwise.
+ */
+export function switchableAccounts(roles: readonly RoleLogin[] | undefined, main: Credentials | undefined): RoleLogin[] {
+    const accounts = [...(main ? [{ name: "main", ...main }] : []), ...(roles ?? []).filter((r) => r.name !== "main" && /^[a-z][a-z0-9_-]{0,59}$/.test(r.name))];
+    return new Set(accounts.map((a) => a.username)).size >= 2 ? accounts : [];
+}
+
+type HandOver = NonNullable<Scenario["handOver"]>;
+
+/** The accounts a planned hand-over may name: those with a way to sign in, and "main" only when no named account is the same person. */
+export function handOverAccounts(roles: readonly RoleLogin[] | undefined, main: Credentials | undefined): RoleLogin[] {
+    const usable = (roles ?? []).filter((r) => r.username && (r.password || r.storageState));
+    return switchableAccounts(usable, usable.some((r) => r.username === main?.username) ? undefined : main);
+}
+
+/** The line of a plan or test that says who does what. */
+export const handOverLine = (parts: HandOver): string => `Who does what, each signed in with their own test account: ${parts.map((p, i) => `${i + 1}. “${p.account}”: ${p.does.trim().replace(/[.;\s]+$/, "")}`).join("; ")}.`;
+
+/** The first part of a hand-over the steps do not do signed in as its account (a switch to it, then at least one step), or undefined. */
+export function handOverGap(steps: readonly Step[], parts: HandOver): HandOver[number] | undefined {
+    const turns: string[] = [];
+    steps.forEach((s, i) => {
+        if (s.action === "continueAs" && steps[i + 1] && steps[i + 1]!.action !== "continueAs") turns.push(s.account);
+    });
+    let at = -1;
+    return parts.find((p, i) => {
+        if (i && p.account === parts[i - 1]!.account) return false;
+        at = turns.indexOf(p.account, at + 1);
+        return at < 0;
+    });
 }
 
 // ── authoring a role scenario ───────────────────────────────────────────────

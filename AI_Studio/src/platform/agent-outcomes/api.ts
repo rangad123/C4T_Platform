@@ -8,7 +8,7 @@
 import { CONTRACT_FAILURE_PREFIX } from "../../engine/contracts/check.js";
 import { operationKey } from "../../engine/contracts/drift.js";
 import { reproduction } from "../../engine/findings/classify.js";
-import { dismissedTests } from "./accessibility.js";
+import { dismissedTests } from "./dismissed.js";
 import { STATE_LABEL, toReviewReason, type FindingState } from "../../engine/findings/lifecycle.js";
 import type { TestSpec } from "../../engine/spec/schema.js";
 import { jobBelongsTo } from "../testing-agents/workspace.js";
@@ -16,7 +16,7 @@ import { CandidateFindingStore } from "../findings/candidate-finding-store.js";
 import { listSnapshots } from "../quality/drift-store.js";
 import { fromCandidate, hideSecrets } from "../findings/adapters.js";
 import type { JobRow, TestRow } from "../repo.js";
-import { counted, type AgentOutcomeCtx, type AgentOutcomeModule } from "./types.js";
+import { counted, type AgentOutcomeCtx, type WorkspaceOutcomeModule } from "./types.js";
 import { apiTitle, judgeSignIn, problemsOf, type ApiProblem } from "./api-problems.js";
 import { statedExpectation, VERIFIED_STATES as VERIFIED } from "./security.js";
 
@@ -66,6 +66,8 @@ export interface ApiTestRow {
     account?: string;
     /** A 401 on a signed-in call (api-problems.ts judgeSignIn): this call's own refusal, or the sign-in that did not hold. */
     signIn?: "refused" | "ended" | "never";
+    /** Why that sign-in did not hold, in plain words; absent when the run kept nothing that says so. */
+    signInWhy?: string;
 }
 
 export interface ApiFinding {
@@ -250,6 +252,20 @@ async function ownAnswers(ctx: AgentOutcomeCtx, t: ApiTestRow): Promise<void> {
     if (got !== undefined) t.got = got;
 }
 
+/**
+ * What the newest run of a test kept about its sign-in: how the exploration's sign-in failed (repo-sink.ts saveModel) and the events of
+ * its checks (validator.ts, oauth.ts). Only read for the cause (api-problems.ts), never shown.
+ */
+function signInSaid(ctx: AgentOutcomeCtx, t: ApiTestRow): string {
+    const { db } = ctx.p.repo;
+    const jobId = db.get<{ job_id: string | null }>("SELECT job_id FROM test_executions WHERE test_case_id = ? AND variant IS NULL AND environment IS NULL ORDER BY started_at DESC LIMIT 1", t.testId)?.job_id ?? t.jobId;
+    const token = db.get<{ kind: string }>("SELECT kind FROM agent_events WHERE job_id = ? AND kind IN ('oauth2_token_failed', 'oauth2_token_obtained', 'api_token_refused') ORDER BY id DESC LIMIT 1", jobId)?.kind ?? "";
+    if (t.account) return token;
+    const script = db.get<{ message: string }>("SELECT message FROM agent_events WHERE job_id = ? AND kind = 'api_sign_in_failed' ORDER BY id DESC LIMIT 1", jobId)?.message ?? "";
+    const explored = (ctx.p.repo.getJob(jobId)?.progress as { signInFailed?: string } | undefined)?.signInFailed ?? "";
+    return [token, script, explored].join("\n");
+}
+
 const CHANGES_DATA_OFF = "“Include API tests that change data” is off in What the agents need";
 /** The newest run's generation events that say what it did not test (orchestrator.ts 4b): one sentence each. */
 function notTestedOf(ctx: AgentOutcomeCtx, job: JobRow | undefined): NonNullable<ApiOutcome["notTested"]> {
@@ -271,7 +287,7 @@ async function build(ctx: AgentOutcomeCtx, runs: JobRow[]): Promise<ApiOutcome> 
     const tests = testsOf(ctx, runs);
     await Promise.all(tests.map((t) => ownAnswers(ctx, t)));
     const findings = await findingsOf(ctx, runs);
-    judgeSignIn(tests, new Set(findings.map((f) => f.testId)));
+    judgeSignIn(tests, new Set(findings.map((f) => f.testId)), (t) => signInSaid(ctx, t));
     for (const t of tests) if (t.result !== "fail") t.evidence = null;
     const failed = tests.filter((t) => t.result === "fail" && !t.couldNotValidate);
     const found = await new CandidateFindingStore(ctx.p.sql).ofTests(ctx.projectId, failed.map((t) => t.testId));
@@ -292,7 +308,7 @@ async function build(ctx: AgentOutcomeCtx, runs: JobRow[]): Promise<ApiOutcome> 
 /** The one line the Workspace card and the report show: "2 API calls have a problem. 33 of 39 checks passed". */
 const apiHeadline = (o: { title: string; summary: ApiOutcome["summary"] }): string => (o.summary.tests > o.summary.notRun ? `${o.title}. ${o.summary.passed} of ${counted(o.summary.tests - o.summary.notRun, "check")} passed` : o.title);
 
-export const outcome: AgentOutcomeModule<ApiOutcome> = {
+export const outcome: WorkspaceOutcomeModule<ApiOutcome> = {
     outcome: (ctx) => build(ctx, ctx.runs),
     runOutcome: async (ctx, jobId) => {
         const at = ctx.runs.findIndex((j) => j.id === jobId);
@@ -300,4 +316,9 @@ export const outcome: AgentOutcomeModule<ApiOutcome> = {
         return run && { ...(await build(ctx, [run])), run: { jobId: run.id, number: ctx.runs.length - at, status: run.status, createdAt: run.createdAt } };
     },
     headline: (o) => (o.runs ? o.headline : null),
+    unresolved: (o) => {
+        const kinds = new Set((o.problems ?? []).map((p) => p.kind));
+        if (kinds.has("problem") || kinds.has("review")) return "problems";
+        return kinds.has("sign-in") || kinds.has("unclear") || o.summary.notRun || !o.summary.tests ? "unclear" : null;
+    },
 };

@@ -2,7 +2,7 @@
  * What the Performance agent's timings mean to a person: one problem per kind with the pages or calls it is on (worst first), and what
  * was not timed by cause, each with what to do. Pure: read from the outcome's rows (performance.ts), no I/O.
  */
-import { LATENCY_ADVICE } from "../../engine/performance/latency.js";
+import { LATENCY_ADVICE, SPEED_CHECK_SERVER_ERROR, SPEED_CHECK_SERVER_ERROR_ADVICE } from "../../engine/performance/latency.js";
 import { LOAD_ADVICE } from "../../engine/performance/load.js";
 import { PERF_GOOD, PERF_POOR, PERFORMANCE_ADVICE } from "../../engine/performance/checks.js";
 import type { Sample } from "../quality/perf-store.js";
@@ -52,7 +52,7 @@ const WORDS: Record<ProblemKind, { title: string; what: string; fix: string }> =
     requests: { title: "The page loads too many files", what: "Each file is a request of its own, so the page opens slowly on a poor connection.", fix: advice("requests") },
     page: { title: "The page loads slowly", what: "Visitors wait longer than the target for this page.", fix: "Run the agent again to see which part of the load is slow." },
     call: { title: "API calls answer slowly", what: "Every screen that uses them keeps people waiting.", fix: LATENCY_ADVICE },
-    "call-error": { title: "API calls fail when they are repeated", what: "Called several times in a row, they answered with a server error, so people may get an error instead of their data.", fix: "Look in the server’s log for the error at the time of the run." },
+    "call-error": { title: "API calls fail when they are repeated", what: "Called several times in a row, they answered with a server error, so people may get an error instead of their data.", fix: SPEED_CHECK_SERVER_ERROR_ADVICE },
     load: { title: "API calls struggle when several people use them at once", what: "At a busy moment people wait longer or get errors.", fix: LOAD_ADVICE },
 };
 
@@ -84,7 +84,7 @@ export function problemsOf(o: PerformanceOutcome): SpeedProblem[] {
         if (!lines.length) add("page", p, pageName(p), null, "medium");
     }
     for (const c of o.calls.filter((x) => x.verdict === "over")) {
-        if (/fails instead of answering/.test(c.note ?? "")) {
+        if (SPEED_CHECK_SERVER_ERROR.test(c.note ?? "")) {
             add("call-error", c, c.endpoint, null, "high");
             continue;
         }

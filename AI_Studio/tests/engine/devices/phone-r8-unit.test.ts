@@ -54,7 +54,8 @@ function menuPhone(o: { rowWord?: string; rowAtTop?: boolean } = {}) {
         },
         close: async () => undefined,
     };
-    return { acts, open: async (_o: OpenDeviceOptions) => session };
+    const opened: OpenDeviceOptions[] = [];
+    return { acts, opened, session, open: async (x: OpenDeviceOptions) => (opened.push(x), session) };
 }
 
 const specOf = (steps: Step[]) => TestSpecSchema.parse({ testId: "MOB-001", title: "Open Settings", kind: "mobile", steps, source: { origin: "exploration" } });
@@ -75,16 +76,32 @@ function picks(text: string): LlmClient {
     };
 }
 
-async function repairOn(p: ReturnType<typeof menuPhone>, spec: ReturnType<typeof specOf>, run: ScriptRun, llm: LlmClient) {
+async function repairOn(p: ReturnType<typeof menuPhone>, spec: ReturnType<typeof specOf>, run: ScriptRun, llm: LlmClient, start: Pick<OpenDeviceOptions, "cleanStart" | "grantPermissions"> = {}) {
     const events: EngineEvent[] = [];
     // The rules without AI are switched off, so the AI double decides and the test reads one path.
     const ctx = { config: { LLM_DETERMINISTIC_REPAIR: "off" } as never, llm, emit: (e: EngineEvent) => events.push(e), openDevice: p.open };
     const tried: Array<ReturnType<typeof specOf>> = [];
-    const result = await proposePhoneRepair({ ctx, spec, run, target: { appPackage: PKG }, rerun: async (s) => (tried.push(s as never), passed) });
+    const result = await proposePhoneRepair({ ctx, spec, run, target: { appPackage: PKG, ...start }, rerun: async (s) => (tried.push(s as never), passed) });
     return { result, tried };
 }
 
 describe("the phone repair repeats the steps before the failing one", () => {
+    it("starts the app as the project starts each test (clean data, permissions), and suggests nothing when that fails", async () => {
+        const spec = specOf([{ action: "click", locator: settings, description: "" }, { action: "click", locator: nextOld, description: "" }]);
+        const start = { cleanStart: true, grantPermissions: ["android.permission.CAMERA"] };
+        const p = menuPhone({ rowAtTop: true });
+        expect((await repairOn(p, spec, failedAt(1, MISSING), picks("Continue"), start)).result.status).toBe("proposed");
+        expect(p.opened[0]).toMatchObject(start);
+        const plain = menuPhone({ rowAtTop: true });
+        await repairOn(plain, spec, failedAt(1, MISSING), picks("Continue"));
+        expect(Object.keys(plain.opened[0]!)).not.toEqual(expect.arrayContaining(["cleanStart"]));
+        const broken = menuPhone({ rowAtTop: true });
+        broken.session.act = async () => ({ ok: false, error: "The app's data could not be cleared on the phone." });
+        const { result, tried } = await repairOn(broken, spec, failedAt(1, MISSING), picks("Continue"), start);
+        expect(result).toEqual({ status: "none", reason: "the app could not be started the way the test starts it (The app's data could not be cleared on the phone.)" });
+        expect(tried).toEqual([]);
+    });
+
     it("scrolls to a list row the test scrolls to, as every written journey does before tapping a row", async () => {
         const p = menuPhone();
         const spec = specOf([{ action: "press", key: "device:scroll-to", locator: settings, description: "Scroll until “Settings” shows" }, { action: "click", locator: settings, description: "" }, { action: "click", locator: nextOld, description: "" }]);

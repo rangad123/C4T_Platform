@@ -178,7 +178,10 @@ describe("report-quality scorer", () => {
         r.findings = [];
         const bad = score(fromAgentReport(r, meta, label));
         expect(regressions([good], [good])).toEqual([]);
-        expect(regressions([good], [bad]).map((x) => x.what)).toEqual(["known items missing: 0 → 2", "figures or states that disagree with the store: 0 → 1"]);
+        expect(regressions([good], [bad]).map((x) => x.what)).toEqual(["known items missing: 0 → 2"]);
+        const wrong = copy();
+        wrong.findings[0]!.stateLabel = "Reproduced";
+        expect(regressions([good], [score(fromAgentReport(wrong, meta, label))]).map((x) => x.what)).toEqual(["figures or states that disagree with the store: 0 → 1"]);
         expect(regressions([good], [])).toEqual([{ doc: "d", what: "report no longer produced" }]);
         expect(regressions([bad], [good])).toEqual([]);
         expect(table([good, bad])[0]).toMatchObject({ agent: "api", kind: "report", docs: 2, complete: 0.5, missing: 2 });

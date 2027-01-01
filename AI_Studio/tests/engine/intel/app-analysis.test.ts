@@ -305,6 +305,44 @@ describe("without an AI key", () => {
     });
 });
 
+describe("after a run that reads nothing with AI (a fixed-rule agent)", () => {
+    const readme = (commit: string, text: string) => ({ ref: "https://git.test/shop.git", commit, read: async () => ({ artefacts: [{ kind: "requirements" as const, ref: `README.md@${commit}`, path: "README.md", text }], skipped: [], notes: [] }) });
+    const seen = (orders: string) => ({ ref: "https://shop.test", model: understanding([PAGES[0]!, page("/orders", orders)]) });
+    const REQ = (text: string) => [{ ref: "REQ-1", title: "Cart size", description: text, acceptanceCriteria: "" }];
+
+    it("keeps every rule read before, warns of nothing, and the next AI run reads what is new", async () => {
+        await analysis.run(PID, inputs({ repositories: [readme("c1", "An order must be paid.")] }), { llm: scripted() });
+        const before = await intel.rules(PID);
+        // The application, a requirement and a repository file changed; the run only saw the pages.
+        const newer = inputs({ exploration: seen("Lists orders that must be paid within 14 days"), requirements: REQ("A cart must hold at most 60 lines."), repositories: [readme("c2", "An order must be paid in full.")] });
+        const r = await analysis.run(PID, newer, { leaveAi: true });
+        expect(r).toMatchObject({ changed: true, failed: [], rules: { evidenceGone: 0 } });
+        const after = await intel.rules(PID);
+        expect(after.map((x) => x.expected).sort()).toEqual(before.map((x) => x.expected).sort());
+        expect(after.filter((x) => x.evidenceGone)).toEqual([]);
+        const v = (await intel.latest(PID))!;
+        expect(v.model.pages.find((p) => p.path === "/orders")).toBeTruthy();
+        expect(v.model.workflows.map((w) => w.name)).toContain("Checkout");
+        expect(v.model.missingContext.map((m) => m.text).join()).not.toMatch(/AI key|not read/);
+        expect((await analysis.run(PID, newer, { leaveAi: true })).changed).toBe(false);
+
+        const llm = scripted();
+        await analysis.run(PID, newer, { llm });
+        const text = llm.prompts.join("\n");
+        for (const fresh of ["within 14 days", "at most 60 lines", "paid in full"]) expect(text).toContain(fresh);
+        expect((await intel.rules(PID)).filter((x) => !x.evidenceGone).map((x) => x.expected)).toEqual(expect.arrayContaining(["A cart must hold at most 60 lines.", "An order must be paid in full.", "Purpose: Lists orders that must be paid within 14 days", "Purpose: Shows the cart; a quantity must be between 1 and 10"]));
+    });
+
+    it("as the project's first run, leaves every page for the first AI run", async () => {
+        await analysis.run(PID, inputs(), { leaveAi: true });
+        expect((await intel.latest(PID))!.model.missingContext.map((m) => m.text).join()).not.toMatch(/AI key|not read/);
+        const llm = scripted();
+        await analysis.run(PID, inputs(), { llm });
+        expect(llm.prompts.join("\n")).toContain("page:/cart");
+        expect((await intel.rules(PID)).map((x) => x.expected)).toContain("Purpose: Shows the cart; a quantity must be between 1 and 10");
+    });
+});
+
 describe("repositories", () => {
     const artefacts = (commit: string, readme: string) => ({
         ref: "https://git.test/shop.git",

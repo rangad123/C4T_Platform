@@ -46,7 +46,11 @@ that move (`src/engine/findings/lifecycle.ts`):
 
 - **Confirm**: from Reproduced, Unconfirmed, Needs manual review and the side states. A candidate is verified by the platform first,
   except a fixed rule's result (below), which a person may confirm at once.
-- **Not a bug**: asks why; the reason is kept in the finding's history.
+- **Not a bug**: asks why; the reason is kept in the finding's history. When every finding of a test is marked so, the test counts as
+  passed, with the reason, in the project report, the JUnit file, `ai-test` and its exit code, the deploy trigger's answer, the pull
+  request check and a run sequence's step (`src/platform/findings/dismissed.ts`). That holds while the test's newest run passes or fails at
+  the same step and check as the run the person judged; a failure anywhere else in the test fails again. Runs against a named
+  environment are not covered, and the test's own status stays as it ran.
 - **Split**: shown for a finding that is in a group; takes it out of the group so it is checked on its own.
 - **File issue**: for a confirmed finding or one that needs manual review, to the project's first connected issue tracker. One issue
   is made per group and tracker; the row then links to it. The link belongs to the finding it was filed for (migration slot 86,

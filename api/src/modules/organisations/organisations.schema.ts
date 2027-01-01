@@ -35,7 +35,13 @@ const orgProfileFields = {
 
 export const createOrganisationSchema = z.object({
   name: z.string().trim().min(2).max(160),
-  status: z.nativeEnum(OrganisationStatus).default(OrganisationStatus.PENDING),
+  status: z
+    .nativeEnum(OrganisationStatus)
+    .refine(
+      (status) => status !== OrganisationStatus.ARCHIVED,
+      'A new organisation cannot be archived',
+    )
+    .default(OrganisationStatus.PENDING),
   notes: z.string().trim().max(4000).optional(),
   /** Optionally attach an existing user as the organisation owner. */
   ownerUserId: z.string().cuid().optional(),

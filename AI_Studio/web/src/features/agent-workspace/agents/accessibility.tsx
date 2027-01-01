@@ -9,7 +9,7 @@ import type { AgentInputs } from "../../requirements/AgentInputs";
 import { RelTime } from "../../runs/RunTime";
 import type { AgentView } from "../registry";
 import { RunAgentLink } from "../Preflight";
-import { plural, ResultCard, ResultList, type ResultRow } from "../Results";
+import { Fold, pagesLine, plural, ResultCard, ResultList, type ResultRow } from "../Results";
 import { RunProgress, RunStatus } from "../RunStatus";
 import { useAgentRuns } from "../workspace";
 
@@ -102,9 +102,8 @@ export function OutcomeFrame<T extends { runs: number }>(props: { projectId: str
     );
 }
 
-/** The run a page's result is from: a link, except on that run's own page. */
-export function RunLink({ projectId, agentId, page, inRun }: { projectId: string; agentId: string; page: { run: number; jobId: string }; inRun: boolean }) {
-    if (inRun) return null;
+/** The run a page's result is from; left out on that run's own page. */
+export function RunLink({ projectId, agentId, page }: { projectId: string; agentId: string; page: { run: number; jobId: string } }) {
     return (
         <a className="t-meta" href={routes.projectAgentRun(projectId, agentId, page.jobId)}>
             Run {page.run}
@@ -136,7 +135,6 @@ const ORDER = Object.keys(SEVERITY);
 type Hit = { page: Page; issue: Issue };
 /** A page's run as a link, or nothing on that run's own page. */
 type RunOf = (p: Page) => ReactNode;
-const pagesLine = (paths: string[], max = 10) => paths.slice(0, max).join(", ") + (paths.length > max ? ` and ${paths.length - max} more` : "");
 
 /** The same elements on several pages (a header, a footer) are one place, named with its pages. */
 function placesOf(hits: Hit[]): Array<{ issue: Issue; paths: string[] }> {
@@ -220,25 +218,6 @@ function unsureRows(pages: Page[], runOf: RunOf): ResultRow[] {
     return [...rules.values()].sort((a, b) => ORDER.indexOf(a[0]!.issue.severity) - ORDER.indexOf(b[0]!.issue.severity)).map((hits) => rowOf(hits, hits[0]!.issue.severity, runOf, true));
 }
 
-/** Folded, with its count in the label; nothing when it is empty. */
-function Fold({ label, count, note, testId, children }: { label: string; count: number; note?: string; testId: string; children: ReactNode }) {
-    if (!count) return null;
-    return (
-        <div data-testid={testId}>
-            <Disclosure label={`${label} (${count})`}>
-                <div className="stack-sm">
-                    {note && (
-                        <p className="t-meta" style={{ margin: 0 }}>
-                            {note}
-                        </p>
-                    )}
-                    {children}
-                </div>
-            </Disclosure>
-        </div>
-    );
-}
-
 function PageList({ pages, runOf }: { pages: Page[]; runOf: RunOf }) {
     return (
         <ul className="stack-sm" style={LIST}>
@@ -277,7 +256,7 @@ function NotChecked({ pages, projectId }: { pages: Page[]; projectId: string }) 
 
 /** From little to much (Results.tsx): what to fix, one row per problem; then, folded, what a person has to look at and what is fine. */
 function Report({ o, projectId, inRun, active }: { o: Outcome; projectId: string; inRun: boolean; active: boolean }) {
-    const runOf: RunOf = (p) => (inRun ? null : <RunLink projectId={projectId} agentId={ID} page={p} inRun={false} />);
+    const runOf: RunOf = (p) => (inRun ? null : <RunLink projectId={projectId} agentId={ID} page={p} />);
     const broken = o.pages.filter((p) => p.state === "issues");
     const rows = (below: boolean) => o.rules.filter((r) => Boolean(r.belowLevel) === below).map((r) => rowOf(broken.flatMap((page) => page.issues.filter((i) => i.rule === r.rule).map((issue) => ({ page, issue }))), r.severity, runOf));
     const [fix, consider, unsure] = [rows(false), rows(true), unsureRows(o.pages, runOf)];

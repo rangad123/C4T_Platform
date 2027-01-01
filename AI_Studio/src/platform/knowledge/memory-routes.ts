@@ -35,7 +35,7 @@ export function registerMemoryRoutes({ app, repo, project, p }: RouteCtx): void 
     app.delete("/api/projects/:id/memory", async (req) => {
         const id = (req.params as { id: string }).id;
         project(id);
-        // A Test Case Generation project's tree and test cases start again too (case-outcome.ts).
+        // A Test Case Generation project's tree and test cases start again too (cases/outcome.ts).
         await forgetCaseOutcome(p, id);
         return { forgotten: forgetMemory(repo.db, id) > 0 };
     });

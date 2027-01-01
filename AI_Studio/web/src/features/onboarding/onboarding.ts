@@ -3,7 +3,7 @@
  * The numbers come from the platform (GET /api/projects/:id/plans/:jobId); nothing is estimated here except adding up
  * the families a person switched on or off in the plan.
  */
-import { plural } from "../../lib/format.js";
+import { cap, plural } from "../../lib/format.js";
 
 /** The switch a kind of test is sent as. A plan for a phone app has kinds of its own, named by the platform, so any word is allowed. */
 export type FamilyOption = "web" | "api" | "accessibility" | "healthChecks" | "securityChecks" | "performanceChecks" | "loadChecks" | "inputChecks" | "visionChecks" | "contractChecks" | "accessChecks" | "visual" | (string & {});
@@ -34,6 +34,8 @@ export interface PlanIdea {
     goal?: string;
     /** The screens it goes through, for example ["Home", "Sign in", "Home"] (a phone plan). */
     path?: string[];
+    /** Which test account does which part, for a test that passes from one person to another. */
+    whoDoesWhat?: string;
 }
 
 /** A screen of a phone app that the exploration found. A picture is shown only when the platform gives one. */
@@ -94,8 +96,6 @@ export type PlanAnswer =
           used: { jobId: string } | null;
       };
 export type ReadyPlan = Extract<PlanAnswer, { ready: true }>;
-
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /**
  * The plan of a phone app as the screens use it. The platform sends the phone's own facts in `phone` (screens by title, ideas with their goal, kind and

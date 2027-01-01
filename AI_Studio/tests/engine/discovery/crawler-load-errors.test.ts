@@ -23,10 +23,24 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const ctx = { config: loadConfig({}), emit: () => undefined, llm: null } as unknown as EngineContext;
 const doc = (title: string, body: string) => `<!doctype html><html lang="en"><head><title>${title}</title><script src="/app.js"></script></head><body><h1>${title}</h1>${body}</body></html>`;
 const PAGES: Record<string, string> = {
-    "/": doc("Shop", '<a href="/about">About</a> <a href="/broken">Broken</a>'),
+    "/": doc("Shop", '<a href="/about">About</a> <a href="/broken">Broken</a> <a href="/crash">Crash</a> <a href="/logged">Logged</a> <a href="/widget">Widget</a>'),
     "/about": doc("About", '<p>About the shop.</p><input type="password" aria-label="Password">'),
     "/broken": doc("Broken page", '<script src="/broken.js"></script>'),
+    "/crash": doc("Crash", '<script src="/crash.js"></script>'),
+    "/logged": doc("Logged and thrown", '<script src="/logged.js"></script>'),
+    "/widget": doc("Widget", '<script src="/widget.js"></script>'),
 };
+
+const SCRIPTS: Record<string, string> = {
+    "/app.js": "void 0;",
+    "/broken.js": 'console.error("Practice error: deliberate");',
+    "/crash.js": 'throw new Error("Practice crash");',
+    "/logged.js": 'const e = new Error("Practice crash, logged"); console.error(e); throw e;',
+    // Another company's script, added by a snippet: what it throws is not the page's.
+    "/widget.js": `const s = document.createElement("script"); s.src = "http://localhost:${PORT}/vendor.js"; document.head.append(s);`,
+    "/vendor.js": 'throw new Error("Vendor crash");',
+};
+const asked: string[] = [];
 
 let site: http.Server;
 let browser: Browser;
@@ -34,11 +48,11 @@ let browser: Browser;
 beforeAll(async () => {
     site = http.createServer((req, res) => {
         const p = new URL(req.url ?? "/", BASE).pathname;
-        if (p === "/app.js") return void res.writeHead(200, { "content-type": "text/javascript" }).end("void 0;");
-        if (p === "/broken.js") return void res.writeHead(200, { "content-type": "text/javascript" }).end('console.error("Practice error: deliberate");');
+        asked.push(p);
+        if (SCRIPTS[p]) return void res.writeHead(200, { "content-type": "text/javascript" }).end(SCRIPTS[p]);
         const body = PAGES[p];
         if (!body) return void res.writeHead(404).end("not found");
-        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'self'; style-src 'self'" }).end(body);
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": `default-src 'self'; script-src 'self' http://localhost:${PORT}; style-src 'self'` }).end(body);
     });
     await new Promise<void>((r) => site.listen(PORT, "127.0.0.1", () => r()));
     browser = await launchChromium(true);
@@ -53,11 +67,15 @@ describe("console errors of a page", () => {
         const session = await BrowserSession.launch(browser, { startUrl: BASE });
         try {
             const thumbnails = createThumbnailer({ save: async () => "id", secrets: ["hunter2-secret"] });
-            const { pages } = await crawl(session, ctx, { startUrl: BASE, maxPages: 5, maxDepth: 1, maxPerPattern: 2, thumbnails });
+            const { pages } = await crawl(session, ctx, { startUrl: BASE, maxPages: 8, maxDepth: 1, maxPerPattern: 2, thumbnails });
             const errors = Object.fromEntries(pages.map((p) => [p.path, p.consoleErrors]));
             expect(errors["/"]).toEqual([]);
             expect(errors["/about"]).toEqual([]);
             expect(errors["/broken"]).toEqual(["Practice error: deliberate"]);
+            expect(errors["/crash"]).toEqual(["Practice crash"]);
+            expect(errors["/logged"]).toHaveLength(1);
+            expect(asked).toContain("/vendor.js");
+            expect(errors["/widget"]).toEqual([]);
             const model = { origin: BASE, url: BASE, pages, authentication: { loggedIn: false } } as unknown as AppModel;
             expect(generateHealthSpecs(model, { maxPages: 1 })[0]?.title).toContain("(/broken)");
         } finally {

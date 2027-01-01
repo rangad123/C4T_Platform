@@ -725,7 +725,7 @@ const jobEmitter = (p: Platform, jobId: string) => (message: string, level: "inf
 };
 
 /** A project's tests as verification runs them: shared steps and elements put in place as a run does; one that cannot be is undefined. */
-function testsOf(p: Platform, projectId: string): (id: string) => VerifyTest | undefined {
+export function testsOf(p: Pick<Platform, "repo">, projectId: string): (id: string) => VerifyTest | undefined {
     const blocks = blocksFor(p.repo.db, projectId);
     const objects = new LocatorStore(p.repo.db).index(projectId);
     const versions = new ReviewStore(p.repo.db);

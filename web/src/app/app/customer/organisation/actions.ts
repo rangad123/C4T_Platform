@@ -8,6 +8,7 @@ import { ApiError } from '@/lib/api/types'
 import { formTrimmed } from '@/lib/form-data'
 import { combinePhoneFromForm } from '@/lib/phone/combine'
 import { ORG_MEMBER_ROLES, isOneOf } from '@/lib/domain/enums'
+import { refusedAsSuspended } from '@/lib/suspended-organisation'
 
 /**
  * Server Actions for the customer's own organisation (§2.4).
@@ -244,15 +245,17 @@ export async function inviteTeamMemberAction(formData: FormData): Promise<void> 
         ? 'invite-exists'
         : status === 403 && message.includes('Verify your email')
           ? 'email-not-verified'
-          : status === 403
-            ? 'invite-forbidden'
-            : status === 422 && message.includes('first name')
-              ? 'invite-name'
-              : status === 422
-                ? 'invite-email'
-                : status === 400
-                  ? 'invite-cannot'
-                  : 'invite-failed'
+          : refusedAsSuspended(error)
+            ? 'org-suspended'
+            : status === 403
+              ? 'invite-forbidden'
+              : status === 422 && message.includes('first name')
+                ? 'invite-name'
+                : status === 422
+                  ? 'invite-email'
+                  : status === 400
+                    ? 'invite-cannot'
+                    : 'invite-failed'
     redirect(`${back}notice=${code}`)
   }
 

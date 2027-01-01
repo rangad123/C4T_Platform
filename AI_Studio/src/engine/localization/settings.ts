@@ -7,6 +7,8 @@ import { z } from "zod";
 export const LOCALE_STRATEGIES = ["path", "query", "cookie"] as const;
 export type LocaleStrategyKind = (typeof LOCALE_STRATEGIES)[number];
 export const MAX_LOCALES = 10;
+/** The artifact kind of a run's report: what the engine saves and the outcome reads. */
+export const L10N_REPORT_KIND = "l10n-report";
 
 export const NEEDS_TWO_LOCALES = "Choose at least two languages: the source language and one to compare it with.";
 export const BASELINE_NOT_CHOSEN = "The source language must be one of the chosen languages.";

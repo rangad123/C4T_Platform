@@ -3,9 +3,9 @@
  * boundary input, unknown ids, workflows), where the answers differ from the API document, and server errors. Findings: the verified API
  * findings first, then the failed tests that no verified finding covers (failed checks, not verified), one per problem as on the page.
  */
-import { problemsOf } from "../../agent-outcomes/api-problems.js";
+import { problemsOf, type ApiProblem } from "../../agent-outcomes/api-problems.js";
 import { inWords, type ApiFinding, type ApiOutcome, type ApiTestRow } from "../../agent-outcomes/api.js";
-import { claim, type Claim, type ReportFinding, type ReportSection, type Severity } from "../agent-report.js";
+import { claim, SEV_RANK, type Claim, type ReportFinding, type ReportSection, type Severity } from "../agent-report.js";
 import { plainFailure } from "../../issues/content.js";
 import { SIGNED_IN_401_REASON } from "../../../engine/evidence/failure-facts.js";
 import { SEVERITIES } from "../../../engine/validation/severity.js";
@@ -142,7 +142,7 @@ function toReview(o: ApiOutcome, ev: EvidenceIndex): ReportSection | null {
             rows: list.map((t) => {
                 const got = t.evidence?.response.statuses.at(-1);
                 return {
-                    cells: { endpoint: endpoint(t), test: t.testKey, result: `Expected ${t.expectedStatus ? `HTTP ${t.expectedStatus}` : "a documented answer"}, answered ${got !== undefined ? `HTTP ${got}` : answered(t)}`, why: t.toReview! },
+                    cells: { endpoint: endpoint(t), test: t.testKey, result: `Expected ${t.expectedStatus ? `HTTP ${t.expectedStatus}` : "a documented answer"}, ${got !== undefined ? `answered HTTP ${got}` : t.answered.length ? `answered ${answered(t)}` : answered(t)}`, why: t.toReview! },
                     evidence: ids(testRef(ev, t), responseRef(ev, t)),
                     tone: "warn" as const,
                 };
@@ -212,6 +212,25 @@ function verified(f: ApiFinding, o: ApiOutcome, ev: EvidenceIndex): ReportFindin
     };
 }
 
+/** Verified findings of one cause as the page's one problem: the most serious one leads, and each keeps its own facts, evidence and test. */
+function oneProblem(p: ApiProblem, o: ApiOutcome, ev: EvidenceIndex): ReportFinding {
+    const all = p.findingIds.map((id) => verified(o.findings.find((f) => f.id === id)!, o, ev)).sort((a, b) => (a.severity ? SEV_RANK[a.severity] : 4) - (b.severity ? SEV_RANK[b.severity] : 4));
+    const evidence = [...new Set(all.flatMap((f) => f.evidence))];
+    const key = (f: ReportFinding) => o.tests.find((t) => t.testId === f.testId)!.testKey;
+    return {
+        ...all[0]!,
+        title: p.title,
+        affected: p.calls,
+        confidenceBasis: all.map((f) => `${key(f)}: ${f.reproduction!.same} of ${f.reproduction!.of} attempts failed the same way`).join("; "),
+        // Each test was repeated on its own: the line above gives each count.
+        reproduction: null,
+        claims: all.flatMap((f) => f.claims),
+        recommendation: claim("recommendation", p.fix, evidence),
+        evidence,
+        testIds: all.map((f) => f.testId!),
+    };
+}
+
 function failedCheck(t: ApiTestRow, ev: EvidenceIndex): ReportFinding {
     const refs = ids(testRef(ev, t), requestRef(ev, t), responseRef(ev, t));
     // The status this test was judged on: the last answer it got (agent-outcomes/api.ts ownAnswers), not every status of its endpoint.
@@ -252,14 +271,17 @@ export const apiSections: AgentSectionBuilder<ApiOutcome> = {
     sections: (o, ev) => [endpoints(o, ev), checkKinds(o, ev), contract(o, ev), toReview(o, ev), workflows(o, ev), serverErrors(o, ev)].filter((s): s is ReportSection => s !== null),
     findings: (o, ev) => {
         const covered = new Set(o.findings.map((f) => f.testId));
-        const failed = problemsOf(o.tests, o.findings).filter((p) => p.kind === "problem").flatMap((p) => {
+        const problems = problemsOf(o.tests, o.findings).filter((p) => p.kind === "problem");
+        const failed = problems.flatMap((p) => {
             const same = o.tests.filter((t) => p.testIds.includes(t.testId) && !covered.has(t.testId)).map((t) => failedCheck(t, ev));
             // A problem with a verified finding is that finding.
             if (!same.length || p.findingIds.length) return [];
             const all = (of: (f: ReportFinding) => string[]) => [...new Set(same.flatMap(of))];
             return [{ ...same[0]!, title: p.title, affected: p.calls, confidenceBasis: same.map((f) => f.confidenceBasis).join("; "), claims: same.flatMap((f) => f.claims), evidence: all((f) => f.evidence) }];
         });
-        return [...o.findings.map((f) => verified(f, o, ev)), ...failed];
+        const shared = problems.filter((p) => p.findingIds.length > 1);
+        const single = o.findings.filter((f) => !shared.some((p) => p.findingIds.includes(f.id)));
+        return [...shared.map((p) => oneProblem(p, o, ev)), ...single.map((f) => verified(f, o, ev)), ...failed];
     },
     limitations: (o, ev) => {
         const out: Claim[] = [];
@@ -277,21 +299,19 @@ export const apiSections: AgentSectionBuilder<ApiOutcome> = {
         // A test that failed for a reason of its own is not a problem of the application: said here, never counted (bench-practice-4).
         const own = o.tests.filter((t) => t.result === "fail" && t.couldNotValidate && !signedIn401.includes(t));
         if (own.length) out.push(...cited("fact", `${counted(own.length, "test")} could not be validated: ${own.length === 1 ? "it" : "each"} failed because of its own data or set-up, not an answer the application got wrong, so ${listed(own.map((t) => `${t.testKey} (${endpoint(t)})`))} ${own.length === 1 ? "is" : "are"} not judged.`, ids(own.map((t) => testRef(ev, t)))));
-        if (signedIn401.length) out.push(...cited("fact", `${listed(signedIn401.map((t) => t.testKey))} got 401 (not signed in) although ${signedIn401.length === 1 ? "it was" : "each was"} sent with the project's sign-in, so ${signedIn401.length === 1 ? "it says" : "they say"} nothing about the application. ${SIGNED_IN_401_REASON.slice(SIGNED_IN_401_FACT.length).trim()}`, ids(signedIn401.map((t) => responseRef(ev, t) ?? testRef(ev, t)))));
+        if (signedIn401.length) {
+            const one = signedIn401.length === 1;
+            const who = listed(signedIn401.map((t) => t.testKey));
+            // The page's own words for why the sign-in did not hold, and its next step; an older run kept no reason.
+            const why = [...new Set(signedIn401.flatMap((t) => t.signInWhy ?? []))];
+            const fix = problemsOf(o.tests, o.findings).find((p) => p.kind === "sign-in")?.fix ?? "";
+            const text = why.length
+                ? `${who} ${one ? "was" : "were"} answered as not signed in, so ${one ? "it says" : "they say"} nothing about the application. ${why.join(" ")} ${fix}`.trim()
+                : `${who} got 401 (not signed in) although ${one ? "it was" : "each was"} sent with the project's sign-in, so ${one ? "it says" : "they say"} nothing about the application. ${SIGNED_IN_401_REASON.slice(SIGNED_IN_401_FACT.length).trim()}`;
+            out.push(...cited("fact", text, ids(signedIn401.map((t) => responseRef(ev, t) ?? testRef(ev, t)))));
+        }
         if (o.tests.length && !o.tests.some((t) => t.checks?.includes("auth"))) out.push(claim("recommendation", "No test checked that endpoints refuse requests without credentials; mark the endpoints that need sign-in in the API document so the agent tests them.", [], "rules"));
         return out;
     },
-    metrics: (o) => ({
-        tests: o.summary.tests,
-        passed: o.summary.passed,
-        failed: o.summary.failed,
-        notRun: o.summary.notRun,
-        endpoints: new Set(o.tests.map(endpoint)).size,
-        endpointsFailing: new Set(o.tests.filter((t) => t.result === "fail").map(endpoint)).size,
-        verifiedFindings: o.findings.length,
-        contractDiffers: o.tests.filter((t) => t.contract === "differs").length,
-        contractNotChecked: o.tests.filter((t) => t.contract === "not-checked").length,
-        serverErrors: new Set(o.tests.filter((t) => t.answered.some((s) => s >= 500)).map(endpoint)).size,
-    }),
     verdict: (o) => (!o.runs ? "not-run" : o.findings.length || o.tests.some(problem) ? "problems-found" : !o.tests.length || o.tests.some((t) => t.result === "not-run" || (t.result === "fail" && !t.dismissed)) ? "incomplete" : "no-problems-found"),
 };

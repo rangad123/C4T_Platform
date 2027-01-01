@@ -254,11 +254,14 @@ export function NextActions({ ctx }: { ctx: DecisionContext }) {
           </ModalControl>
         ) : null}
       </div>
-      {c.has('SEND_RETEST') ? (
+      {c.has('MARK_FIXED') ? (
         <p className={styles.muted}>
-          Reporters are asked to verify the fix; testers on the related test cases are asked to
-          re-run them.
+          Mark fixed moves the confirmed reports to Fixed and asks their reporters to verify the
+          fix.
         </p>
+      ) : null}
+      {c.has('SEND_RETEST') ? (
+        <p className={styles.muted}>Testers on the related test cases are asked to re-run them.</p>
       ) : null}
       {more ? (
         // Forced open while one of its modals or errors is showing: a closed <details> hides its dialog.

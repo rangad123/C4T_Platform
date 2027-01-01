@@ -42,6 +42,11 @@ export function formatBytes(n: number): string {
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** "a, b and c". */
+export const andList = (items: readonly string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
+
 /** Host part of a URL for compact display. */
 export function hostOf(url: string | null | undefined): string {
     if (!url) return "";

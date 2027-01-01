@@ -382,6 +382,19 @@ export async function updateOwnDetails(employeeId: string, input: UpdateOwnDetai
   return updateEmployee(employeeId, fields)
 }
 
+/** Whether an active HR administrator other than this employee exists. */
+export async function hasOtherAdministrator(employeeId: string): Promise<boolean> {
+  const others = await prisma.hrEmployee.count({
+    where: {
+      id: { not: employeeId },
+      role: HrRole.ADMIN,
+      status: HrEmployeeStatus.ACTIVE,
+      deletedAt: null,
+    },
+  })
+  return others > 0
+}
+
 /**
  * There must always be at least one active HR administrator.
  *
@@ -400,15 +413,7 @@ export async function assertNotLastAdministrator(employeeId: string, doingWhat: 
   })
   if (target?.role !== HrRole.ADMIN || target.status !== HrEmployeeStatus.ACTIVE) return
 
-  const others = await prisma.hrEmployee.count({
-    where: {
-      id: { not: employeeId },
-      role: HrRole.ADMIN,
-      status: HrEmployeeStatus.ACTIVE,
-      deletedAt: null,
-    },
-  })
-  if (others === 0) {
+  if (!(await hasOtherAdministrator(employeeId))) {
     throw new BadRequestError(
       `This is the only active HR administrator. Make someone else an administrator before ${doingWhat}.`,
     )

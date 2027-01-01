@@ -13,6 +13,8 @@ export interface JunitCase {
     last?: { status: string; durationMs: number | null; error: string | null };
     /** In quarantine: a failure is reported as skipped ("quarantined: reason") and does not count as a failure. */
     quarantine?: { reason: string };
+    /** A person marked its problem "not a bug" (findings/dismissed.ts): a passing case with their reason in its output. */
+    notABug?: string;
     /** A finding the gate lets through (`ai-test --fail-on`): a passing case with this text in its output. */
     belowGate?: string;
     /** Not run because a shared part it uses changed after approval, and the gate fails on that (`ai-test`): a failure with this reason. */
@@ -24,7 +26,7 @@ const esc = (s: string) => xmlSafe(s).replace(/&/g, "&amp;").replace(/</g, "&lt;
 
 /**
  * JUnit XML of each test's most recent validation run — for CI systems and test-management tools.
- * Never-executed tests are <skipped/>; NEEDS_REVIEW findings are failures (type "application-finding").
+ * Never-executed tests are <skipped/>; NEEDS_REVIEW findings are failures (type "application-finding"), unless a person marked them not a bug.
  * Shared by the REST endpoint and the `ai-test` command so both produce identical files.
  */
 export function buildJunit(suiteName: string, tests: JunitCase[]): string {
@@ -51,6 +53,7 @@ export function buildJunit(suiteName: string, tests: JunitCase[]): string {
             const why = last.status === "skipped" ? (last.error ?? "skipped") : (t.validationReason ?? "not run since it was changed");
             return `${open}${props}\n      <skipped message="${esc(why.split("\n")[0]!.slice(0, 300))}"/>\n    </testcase>`;
         }
+        if (t.notABug !== undefined) return `${open}${props}\n      <system-out>${esc(`Marked not a bug: ${t.notABug}`)}</system-out>\n    </testcase>`;
         if ((last.status !== "passed" || t.validationStatus === "NEEDS_REVIEW") && t.quarantine) {
             skipped++;
             return `${open}${props}` + `

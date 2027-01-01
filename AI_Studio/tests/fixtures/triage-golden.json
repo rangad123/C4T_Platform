@@ -73,6 +73,34 @@
       "confidence": 30
     },
     {
+      "name": "the same bare error name alone is only related",
+      "a": { "text": "Saving the profile fails with java.lang.NullPointerException", "components": ["account"] },
+      "b": { "text": "Applying a coupon fails with java.lang.NullPointerException", "components": ["account"] },
+      "kind": "related",
+      "confidence": 32
+    },
+    {
+      "name": "the same bare error name on the same page is likely",
+      "a": { "text": "https://shop.example.com/cart/55 fails with NullPointerException" },
+      "b": { "text": "https://shop.example.com/cart/77 fails with NullPointerException" },
+      "kind": "likely",
+      "confidence": 74
+    },
+    {
+      "name": "the same bare error name on the same endpoint is exact",
+      "a": { "text": "POST /api/cart/123 fails with NullPointerException" },
+      "b": { "text": "POST /api/cart/987 fails with NullPointerException" },
+      "kind": "exact",
+      "confidence": 95
+    },
+    {
+      "name": "the same error with its message alone is likely",
+      "a": { "text": "Saving the profile fails: PaymentError: card declined" },
+      "b": { "text": "Applying a coupon fails: PaymentError: card declined" },
+      "kind": "likely",
+      "confidence": 72
+    },
+    {
       "name": "nothing technical in common is independent",
       "a": { "text": "The total is wrong", "components": ["checkout"] },
       "b": { "text": "Logo is blurry", "components": ["home"] },

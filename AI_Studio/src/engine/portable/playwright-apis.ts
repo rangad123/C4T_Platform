@@ -57,7 +57,7 @@ export const PLAYWRIGHT_METHODS: Readonly<Record<string, string>> = {
     // Dialogs, downloads, drop zones, overlays (../web/interruptions.ts)
     addLocatorHandler: "1.42", message: "1.0", accept: "1.0", dismiss: "1.0", suggestedFilename: "1.0", createReadStream: "1.0", dispatchEvent: "1.0", evaluateHandle: "1.0",
     // BrowserContext, Browser, CDP, files
-    newPage: "1.0", newContext: "1.0", browser: "1.0", pages: "1.0", storageState: "1.8", newCDPSession: "1.0", send: "1.0", detach: "1.0", setFiles: "1.0", addInitScript: "1.0", cookies: "1.0", addCookies: "1.0", clearCookies: "1.0", route: "1.0", unroute: "1.0", fulfill: "1.0", continue: "1.0", fallback: "1.23",
+    newPage: "1.0", newContext: "1.0", browser: "1.0", pages: "1.0", storageState: "1.8", setStorageState: "1.59", newCDPSession: "1.0", send: "1.0", detach: "1.0", setFiles: "1.0", addInitScript: "1.0", cookies: "1.0", addCookies: "1.0", clearCookies: "1.0", route: "1.0", unroute: "1.0", fulfill: "1.0", continue: "1.0", fallback: "1.23",
     // APIRequestContext, APIResponse, Request, Response, ConsoleMessage
     fetch: "1.16", get: "1.16", post: "1.16", put: "1.16", patch: "1.16", delete: "1.16", head: "1.16", dispose: "1.16", status: "1.0", statusText: "1.0", ok: "1.0", headers: "1.0", headersArray: "1.15", allHeaders: "1.15", headerValue: "1.15",
     text: "1.0", json: "1.0", body: "1.0", request: "1.0", response: "1.0", resourceType: "1.0", failure: "1.0", method: "1.0", postData: "1.0", frame: "1.0", isNavigationRequest: "1.0", redirectedFrom: "1.0", securityDetails: "1.13", serverAddr: "1.13", location: "1.0", args: "1.0", timing: "1.0", sizes: "1.15",
@@ -137,9 +137,11 @@ export function scanPlaywrightApis(source: string): ApiScan {
             const name = ts.isPropertyAccessExpression(callee) ? callee.name.text : ts.isIdentifier(callee) ? callee.text : undefined;
             const member = ts.isPropertyAccessExpression(callee);
             if (name) {
-                const since = own(PLAYWRIGHT_METHODS, name);
+                const known = own(PLAYWRIGHT_METHODS, name);
+                // A newer method called as `x.method?.()` is asked for first: an older Playwright goes on without it.
+                const since = known && node.questionDotToken && !availableIn(known, OLDEST_PLAYWRIGHT) ? undefined : known;
                 if (since !== undefined && (member || name === "test" || name === "expect" || name === "defineConfig")) uses.push({ api: name, since, line: lineOf(node) });
-                else if (member && !NOT_PLAYWRIGHT.has(name)) unknown.push({ name, line: lineOf(node) });
+                else if (member && known === undefined && !NOT_PLAYWRIGHT.has(name)) unknown.push({ name, line: lineOf(node) });
                 const options = own(PLAYWRIGHT_OPTIONS, name);
                 if (options) {
                     for (const arg of node.arguments) {

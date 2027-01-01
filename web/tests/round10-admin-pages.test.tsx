@@ -290,7 +290,8 @@ test('organisation: member, notes and archive actions return to their own tab', 
   assert.match(await redirectOf(() => actions.saveMemberRole(form)), /section=members/)
   assert.match(await redirectOf(() => actions.removeOrganisationMember(form)), /section=members/)
   assert.match(await redirectOf(() => actions.saveOrganisationNotes(form)), /section=notes/)
-  assert.match(await redirectOf(() => actions.archiveOrganisation(form)), /section=danger/)
+  // A refused archive is returned, so the form it was typed into stays open and says why.
+  assert.match((await actions.archiveOrganisation(form)) ?? '', /Nothing was archived/)
 })
 
 test('organisation: the member picker offers customers even when testers fill the first 100 accounts', async () => {

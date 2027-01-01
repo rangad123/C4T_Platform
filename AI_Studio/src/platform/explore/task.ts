@@ -9,9 +9,9 @@
  * The wait itself is explore-dispatch.ts (this file has no runtime imports of the platform, so every part may import it).
  *
  * Unlike a run, an explore task is never offered again: its browser, its sign-in and the AI's place in the work are on that computer. A runner
- * that stops answering fails the job with a plain sentence, and so does a platform restart (the AI's per-task state is in this process).
+ * that stops answering may come back to the same attempt for EXPLORE_AWAY_MS after its lease; then the job fails with a plain sentence.
  */
-import { TaskOffer, type ExploreTask } from "../../agent-protocol/schema.js";
+import { EXPLORE_AWAY_MS, TaskOffer, type ExploreTask } from "../../agent-protocol/schema.js";
 import type { GenerationRequest } from "../../engine/orchestrator.js";
 import { legacyRequirementsText } from "../../engine/requirements/parse.js";
 import type { JobRow } from "../repo.js";
@@ -30,7 +30,7 @@ export const EXPLORE_ADAPTER_ID = "explore";
 export const isExploreAdapter = (adapterId: string): boolean => adapterId === EXPLORE_ADAPTER_ID;
 
 export const exploreNeedsUpdate = (runner: string): string => `Your runner “${runner}” is too old to explore an application. Update your runner in Settings, Your runner, then try again.`;
-export const EXPLORE_RUNNER_GONE = "Your runner stopped answering while it explored, so the exploration ended. Its browser went with it, so the work is not moved to another computer. Start the exploration again.";
+export const EXPLORE_RUNNER_GONE = `Your runner stopped answering while it explored and did not come back within ${EXPLORE_AWAY_MS / 60_000} minutes, so the exploration ended. Its browser is on that computer, so the work is not moved to another one. Start the exploration again.`;
 export const EXPLORE_NO_SUMMARY = "Your runner finished the exploration but did not say what it found. Update your runner in Settings, Your runner, then try again.";
 /**
  * The job kinds that run on a runner as an explore task. "generate" is an exploration; the others need `exploreModes`: "plain" and

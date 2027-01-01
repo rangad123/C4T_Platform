@@ -4,6 +4,10 @@ import { describe, expect, it } from "vitest";
 import { documentedApiModels, isDocumentationPath, looksLikeDocumentation } from "../../../src/engine/discovery/docs.js";
 import { NetworkInterceptor, normalizeApiPath, redactQuery } from "../../../src/engine/discovery/network.js";
 import { generateApiSpecs } from "../../../src/engine/api/test-specs.js";
+import { mergeApis } from "../../../src/engine/orchestrator.js";
+import { generateLatencySpecs } from "../../../src/engine/performance/latency.js";
+import { generateLoadSpecs } from "../../../src/engine/performance/load.js";
+import type { ApiEndpointModel } from "../../../src/engine/understanding/app-model.js";
 
 /** Just enough of a Playwright request/response pair for the interceptor. */
 function exchange(o: { url: string; method?: string; type?: string; status?: number; body?: unknown; sent?: string; headers?: Record<string, string>; contentType?: string; answerHeaders?: Record<string, string> }) {
@@ -286,5 +290,58 @@ describe("a static file fetched by script is not an API (round 10)", () => {
             { url: "https://shop.test/files/12/download", contentType: "application/pdf", answerHeaders: file },
         ]);
         expect(net.getDiscoveredEndpoints().map((e) => `${e.method} ${e.path}`)).toEqual(["GET /v1/orders", "GET /api/invoices/{id}/invoice.pdf", "GET /files/{id}/download"]);
+    });
+});
+
+describe("an event stream read with fetch() (round 12)", () => {
+    it("is not timed, put under load or given a request test; a POST that streams its answer and a plain call stay", async () => {
+        const net = await watch("http://h.test/", [
+            { url: "http://h.test/api/live", contentType: "text/event-stream; charset=utf-8" },
+            { url: "http://h.test/api/live", status: 401, body: { error: "signed out" } },
+            { url: "http://h.test/api/chat", method: "POST", sent: '{"text":"hi"}', contentType: "text/event-stream" },
+            { url: "http://h.test/api/items", body: [] },
+        ]);
+        const seen = net.getDiscoveredEndpoints();
+        expect(seen.map((e) => [e.path, e.stream])).toEqual([["/api/live", true], ["/api/chat", undefined], ["/api/items", undefined]]);
+        const pathsOf = (specs: Array<{ steps: unknown[] }>) => [...new Set(specs.map((d) => (d.steps[0] as { path: string }).path))];
+        expect(pathsOf(generateLatencySpecs(seen, { maxEndpoints: 9 }))).toEqual(["/api/items"]);
+        expect(pathsOf(generateLoadSpecs(seen))).toEqual(["/api/items"]);
+
+        // An API document that calls it plain JSON does not hide what was seen.
+        const documented = { ...seen[0]!, stream: undefined, source: "openapi", usedIn: [], spec: { tags: [], parameters: [], security: [], responses: [{ status: "200", description: "OK", contentType: "application/json" }] } } as ApiEndpointModel;
+        expect(generateLatencySpecs(mergeApis([documented], [], new Set(["http://h.test"])), { maxEndpoints: 9 })).toHaveLength(1);
+        expect(generateLatencySpecs(mergeApis([documented], [seen[0]!], new Set(["http://h.test"])), { maxEndpoints: 9 })).toEqual([]);
+    });
+});
+
+describe("a coupon's code", () => {
+    const sent = async (url: string, body: unknown, page = "https://shop.test/cart") => (await watch(page, [{ url, method: "POST", sent: JSON.stringify(body), body: { ok: true } }])).getDiscoveredEndpoints()[0]!;
+
+    it("is kept, so the call that applies it gets a test", async () => {
+        const ep = await sent("https://shop.test/api/coupons/apply", { code: "SAVE10", cartId: "c1" });
+        expect(ep.sampleRequestBody).toEqual({ code: "SAVE10", cartId: "c1" });
+        const happy = generateApiSpecs([ep], { allowMutating: true, maxPerEndpoint: 6 }).specs.find((x) => x.tags.includes("happy-path"));
+        expect(happy?.steps[0]).toMatchObject({ action: "request", path: "/api/coupons/apply", body: { code: "SAVE10" } });
+        const [get] = (await watch("https://shop.test/cart", [{ url: "https://shop.test/api/promo/check?code=SAVE10", body: { ok: true } }])).getDiscoveredEndpoints();
+        expect(get!.examplePath).toBe("/api/promo/check?code=SAVE10");
+    });
+
+    it.each([
+        ["another address", "https://shop.test/api/cart/apply", { code: "SAVE10" }],
+        ["a sign-in address", "https://shop.test/api/auth/coupon", { code: "SAVE10" }],
+        ["a verification address", "https://shop.test/api/promo/verify", { code: "A1B2C3" }],
+        ["a gift card", "https://shop.test/api/gift-voucher/redeem", { code: "GIFT2027" }],
+        ["a phone number beside it", "https://shop.test/api/promo/claim", { phone: "000", code: "A1B2C3" }],
+        ["OAuth fields beside it", "https://shop.test/api/promo/claim", { code: "A1B2C3", redirect_uri: "x" }],
+        ["a token beside it", "https://shop.test/api/promo/claim", { code: "A1B2C3", data: { token: "t" } }],
+        ["only digits", "https://shop.test/api/coupons/apply", { code: "482913" }],
+        ["a long random value", "https://shop.test/api/coupons/apply", { code: "4f9aK2mQ8xLw7RtB1cVz0pNs" }],
+        ["a signed token", "https://shop.test/api/coupons/apply", { code: "eyJhbGci.eyJzdWIi.c2ln" }],
+    ])("stays hidden with %s", async (_why, url, body) => {
+        expect((await sent(url, body)).sampleRequestBody).toMatchObject({ code: "[redacted]" });
+    });
+
+    it("stays hidden on a sign-in page", async () => {
+        for (const page of ["login", "sign-up", "verify", "oauth/callback"]) expect((await sent("https://shop.test/api/coupons/apply", { code: "SAVE10" }, `https://shop.test/${page}`)).sampleRequestBody, page).toEqual({ code: "[redacted]" });
     });
 });

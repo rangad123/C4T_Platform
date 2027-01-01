@@ -1,9 +1,9 @@
 import type { Metadata } from 'next'
-import { Button, CtaBanner, Hero, Icon, Section, SectionHeader, Tag } from '@/components/ds'
+import { CtaBanner, Hero, Icon, Section } from '@/components/ds'
 import { DeepBand, TickList } from '@/components/sections/blocks'
 import s from '@/components/sections/sections.module.css'
 import { buildMetadata } from '@/lib/seo/metadata'
-import { CLOSING_CTA, COMPANY_CTAS, COMPANY_SECTIONS, TRUST_PAGE } from '@/content'
+import { CLOSING_CTA, COMPANY_CTAS, TRUST_PAGE } from '@/content'
 
 const PATH = '/company/trust'
 
@@ -13,11 +13,8 @@ export const metadata: Metadata = buildMetadata(PATH)
  * The trust centre, ported from `TrustPage` in `design/site/pages.jsx`.
  *
  * It is where a buyer's security reviewer goes, so every line must be true. It
- * claims no certification: the company holds none.
- *
- * The "documentation available on request" chips are not links, deliberately —
- * none of those documents exists yet, and a link to a 404 on this page is worse
- * than no link.
+ * claims no certification (the company holds none) and offers no document that
+ * does not exist.
  */
 export default function TrustPage() {
   return (
@@ -32,8 +29,6 @@ export default function TrustPage() {
         description={TRUST_PAGE.description}
         primaryCta={COMPANY_CTAS.trust.primary}
         primaryHref="/book-a-demo"
-        secondaryCta={COMPANY_CTAS.trust.secondary}
-        secondaryHref="/book-a-demo"
       />
 
       {/* ─── The four panels ─────────────────────────────────────────────── */}
@@ -66,23 +61,6 @@ export default function TrustPage() {
               <TickList items={group.items} />
             </div>
           ))}
-        </div>
-      </Section>
-
-      {/* ─── On request ──────────────────────────────────────────────────── */}
-      <Section tone="inverse" className={s.deep}>
-        <SectionHeader tone="inverse" {...COMPANY_SECTIONS.trustDocs} />
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 40 }}>
-          {TRUST_PAGE.docs.map((doc) => (
-            <Tag key={doc} tone="inverse">
-              {doc}
-            </Tag>
-          ))}
-        </div>
-        <div style={{ marginTop: 40 }}>
-          <Button variant="inverse" iconRight="arrow-right" href="/book-a-demo">
-            {COMPANY_CTAS.trust.primary}
-          </Button>
         </div>
       </Section>
 

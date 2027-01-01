@@ -35,6 +35,8 @@ export const Email = z.string().trim().min(3).max(254).regex(/^[^@\s]+@[^@\s]+$/
 const Password = z.string().min(1).max(PASSWORD_MAX);
 const Name = z.string().trim().max(120);
 export const C4T_OWN_SIGN_IN = "This account signs in with Crowd4Test, so it has no password here.";
+export const COMPANY_SIGN_IN = "This account signs in with your company’s sign-in, so it has no password here.";
+export const COMPANY_SIGN_IN_GONE = "This account used your company’s sign-in, which does not work here any more. Ask an owner of this platform for a reset link.";
 export const PASSWORD_FROM_PAGE = "Change your password on the page while signed in, not with an API token or the access key.";
 export const WRONG_SIGN_IN ="That email and password don’t match an account. Check them and try again.";
 
@@ -116,6 +118,8 @@ export function registerAuthRoutes(ctx: RouteCtx): void {
             me: meOf(actor, person),
             // "only": this person sees some projects only (per-project access); the page then hides platform-wide settings.
             projectAccess: person ? access.projects.store.accessOf(person.id).mode : "all",
+            // This person has no password here to change.
+            companySignIn: person ? users.companySignInWorks(person) : false,
             // Signing in happens on crowd4test.com: where to send the page, and what the check found ("expired": renew and ask again).
             crowd4test: access.crowd4test
                 ? { ...(crowd4testStatusOf(req) ?? { status: "none" }), signInUrl: access.crowd4test.signInUrl, refreshUrl: access.crowd4test.refreshUrl, portalUrl: access.crowd4test.portalUrl }
@@ -143,6 +147,8 @@ export function registerAuthRoutes(ctx: RouteCtx): void {
         limiter.succeeded(email);
         // A password left from before the account was linked opens nothing: a suspension on Crowd4Test must hold here too.
         if (person.crowd4testLinked) throw new HttpError(403, C4T_OWN_SIGN_IN);
+        // The same for a company's sign-in, also after it was turned off here: someone who left must not get in again with an old password.
+        if (person.ssoSubject) throw new HttpError(403, users.companySignInWorks(person) ? `${COMPANY_SIGN_IN} Choose “${ssoPublic()!.label}” instead.` : COMPANY_SIGN_IN_GONE);
         const me = signIn(req, reply, person, "password");
         event({ kind: "user", id: person.id, name: me.name }, "sign-in");
         return { me };
@@ -182,6 +188,7 @@ export function registerAuthRoutes(ctx: RouteCtx): void {
         const inv = users.inviteFor(token);
         const person = inv && users.get(inv.userId);
         if (!inv || !person || person.status !== "active" || person.crowd4testLinked) throw new HttpError(404, LINK_GONE);
+        if (users.companySignInWorks(person)) throw new HttpError(403, `${COMPANY_SIGN_IN} Choose “${ssoPublic()!.label}” on the sign-in page.`);
         return { email: person.email, name: person.name, purpose: inv.purpose };
     });
 
@@ -193,6 +200,7 @@ export function registerAuthRoutes(ctx: RouteCtx): void {
         const inv = users.inviteFor(body.token);
         const person = inv && users.get(inv.userId);
         if (!inv || !person || person.status !== "active" || person.crowd4testLinked) throw new HttpError(404, LINK_GONE);
+        if (users.companySignInWorks(person)) throw new HttpError(403, `${COMPANY_SIGN_IN} Choose “${ssoPublic()!.label}” on the sign-in page.`);
         const problem = passwordProblem(body.password, person.email);
         if (problem) throw new HttpError(400, problem);
         users.setPassword(person.id, await hashPassword(body.password));
@@ -271,6 +279,7 @@ export function registerAuthRoutes(ctx: RouteCtx): void {
     app.put("/api/me/password", async (req) => {
         const { actor, person } = self(req);
         if (actor.via === "crowd4test" || person.crowd4testLinked) throw new HttpError(403, C4T_OWN_SIGN_IN);
+        if (users.companySignInWorks(person)) throw new HttpError(403, `${COMPANY_SIGN_IN} Change it with your company.`);
         // Only from the page: a leaked API token must not become the account's password.
         if (actor.via !== "session") throw new HttpError(403, PASSWORD_FROM_PAGE);
         const body = z.object({ current: z.string().max(PASSWORD_MAX).optional(), next: Password }).parse(req.body);
@@ -278,7 +287,8 @@ export function registerAuthRoutes(ctx: RouteCtx): void {
         const email = normEmail(person.email);
         const lockedFor = limiter.locked(email);
         if (lockedFor) throw new HttpError(429, `Too many wrong passwords for this account. Wait ${lockedFor} minute${lockedFor === 1 ? "" : "s"} and try again.`);
-        if (person.passwordHash) {
+        // A password from before a company sign-in that is gone has stopped working, so it is not asked for.
+        if (person.passwordHash && !person.ssoSubject) {
             // Counted before the check, as when signing in, so tries sent all at once cannot pass the lock.
             limiter.failed(email);
             if (!(await verifyPassword(body.current ?? "", person.passwordHash))) throw new HttpError(400, "The current password is not right.");

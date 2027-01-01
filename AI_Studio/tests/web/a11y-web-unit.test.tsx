@@ -8,15 +8,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { notReachedReason, SIGNS_IN_TAG, stayedStep } from "../../src/engine/a11y/specs.js";
+import { answers } from "../fixtures/web-screen.js";
 
-const answers = new Map<string, unknown>();
-vi.mock("../../web/src/lib/hooks.js", () => ({
-    useFetch: (path: string | null) => {
-        const data = path === null ? undefined : [...answers].find(([k]) => path.startsWith(k))?.[1];
-        return { data, error: undefined, loading: path !== null && !data, reload: async () => {} };
-    },
-    useOnFinish: () => {},
-}));
+vi.mock("../../web/src/lib/hooks.js", () => import("../fixtures/web-screen.js"));
 vi.mock("../../web/src/features/agent-workspace/RunStatus.js", () => ({ RunStatus: () => null, RunProgress: () => createElement("div", { "data-testid": "run-progress" }) }));
 const { view } = await import("../../web/src/features/agent-workspace/agents/accessibility.js");
 

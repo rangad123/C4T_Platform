@@ -9,12 +9,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { problemsOf, titleOf, type GridCell, type LayoutIssue, type ResponsiveFindingRow, type ResponsiveOutcome } from "../../src/platform/agent-outcomes/responsive-ui-words.js";
+import { answers } from "../fixtures/web-screen.js";
 
-const answers = new Map<string, unknown>();
-vi.mock("../../web/src/lib/hooks.js", () => ({
-    useFetch: (path: string | null) => ({ data: path === null ? undefined : [...answers].find(([k]) => path.startsWith(k))?.[1], error: undefined, loading: false, reload: async () => {} }),
-    useOnFinish: () => {},
-}));
+vi.mock("../../web/src/lib/hooks.js", () => import("../fixtures/web-screen.js"));
 vi.mock("../../web/src/features/agent-workspace/RunStatus.js", () => ({ RunProgress: () => null }));
 vi.mock("../../web/src/features/auth/project-access.js", () => ({ useHere: () => ({ why: () => undefined, may: () => true }) }));
 const { view } = await import("../../web/src/features/agent-workspace/agents/responsive-ui.js");

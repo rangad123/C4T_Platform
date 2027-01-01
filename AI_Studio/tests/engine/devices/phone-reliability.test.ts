@@ -378,7 +378,9 @@ describe("phone self-repair", () => {
         expect(applied.status, JSON.stringify(applied.body)).toBe(202);
         await finished(applied.body.jobId);
         const after = (await call("GET", `/api/tests/${testId}`)).body;
-        expect(after.spec.steps[0].locator).toEqual({ by: "testId", value: "signin_button" });
+        // Its fallbacks are for the new element too; none names the one that is gone.
+        expect(after.spec.steps[0].locator).toMatchObject({ by: "testId", value: "signin_button" });
+        expect(JSON.stringify(after.spec.steps[0].locator)).not.toContain("signin_old");
         expect(after.validationStatus).toBe("VALIDATED");
     }, 120_000);
 

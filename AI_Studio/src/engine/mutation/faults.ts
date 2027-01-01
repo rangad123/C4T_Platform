@@ -22,7 +22,7 @@ import type { Step, TestSpec } from "../spec/schema.js";
 import type { RunEnv, ScriptInput, ScriptRun } from "../validation/runner.js";
 import { variantEligibility } from "../validation/variants.js";
 import { isSocketFault, socketFaults, socketFaultScript, type SocketFaultKind } from "../web/socket-faults.js";
-import { runInLanes, testAccountLane } from "../validation/lanes.js";
+import { runInLanes, testAccountLanes } from "../validation/lanes.js";
 
 export type FaultKind = "error" | "empty" | "changed" | "hidden" | SocketFaultKind;
 
@@ -64,8 +64,8 @@ export function faultEligibility(spec: TestSpec, validationStatus: string): { el
     const v = variantEligibility(spec, validationStatus);
     if (!v.eligible) return v;
     // A test that creates records would create them again on every replay, with nobody to remove them: one that types this run's tag,
-    // sends a request that changes data (route.fetch() still sends the browser's own requests), or is tagged as changing data.
-    if (runTagOf(spec) || changesData(spec)) return { eligible: false, reason: "It creates records, so it is not replayed." };
+    // hands over between people (one submits, another approves), sends a request that changes data (route.fetch() still sends the browser's own requests), or is tagged as changing data.
+    if (runTagOf(spec) || changesData(spec) || spec.steps.some((s) => s.action === "continueAs")) return { eligible: false, reason: "It creates records, so it is not replayed." };
     if (spec.steps.some((s) => s.action === "email")) return { eligible: false, reason: "It reads emails, so it is not replayed." };
     if (!keyStep(spec)) return { eligible: false, reason: "It has no check on what the page shows." };
     return { eligible: true };
@@ -213,7 +213,7 @@ export async function scoreTests(ctx: EngineContext, deps: FaultDeps, specs: Tes
     // The replays of tests that sign in as one account never overlap, a test's own faults included (./validation/lanes.ts).
     const executor = deps.executor ?? ctx.executor ?? localExecutor;
     const runs = jobs.length
-        ? await runInLanes(jobs.map((j) => j.input), jobs.map((j) => testAccountLane({ spec: j.spec })), deps.workers, (batch) =>
+        ? await runInLanes(jobs.map((j) => j.input), testAccountLanes(jobs.map((j) => ({ spec: j.spec }))), deps.workers, (batch) =>
               executor.execute("playwright", { scratchDir: deps.scratchDir, scripts: batch }, { run: deps.env }, { workers: Math.max(1, deps.workers), signal: ctx.signal, trace: false }),
               undefined,
               executor.keepsLanes === true,

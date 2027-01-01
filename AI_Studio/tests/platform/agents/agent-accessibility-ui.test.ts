@@ -13,6 +13,7 @@
  * Set W2B_SHOTS=<folder> to write screenshots to <folder>/accessibility/.
  */
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { AxeBuilder } from "@axe-core/playwright";
@@ -33,6 +34,8 @@ import { routes } from "../../../web/src/lib/router.js";
 const PORT = 7743;
 const BASE = `http://127.0.0.1:${PORT}`;
 const SITE = "http://127.0.0.1:7749";
+// Answers the check before a run: with nobody there the page drops its Run link once that check is back.
+const site = http.createServer((_req, res) => res.writeHead(200, { "content-type": "text/html" }).end("<!doctype html><html lang=en><title>Store</title><h1>Store</h1></html>"));
 const shots = process.env.W2B_SHOTS;
 
 let dataDir = "";
@@ -101,6 +104,7 @@ beforeAll(async () => {
     check(ids.sec, "health", "/admin", "NEEDS_REVIEW", "Page health check failed: 1 link on this page is broken (checked 1)\n- [medium] /x returned HTTP 404");
     fresh = await project("Fresh Store", ["accessibility", "ux"]);
 
+    await new Promise<void>((ok, no) => site.once("error", no).listen(7749, "127.0.0.1", ok));
     browser = await chromium.launch();
     page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
     page.on("console", (m) => {
@@ -111,6 +115,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
     await browser?.close();
+    site.close();
     await server?.close();
     platform?.db.close();
     fs.rmSync(dataDir, { recursive: true, force: true });
@@ -225,6 +230,30 @@ describe("before a run", () => {
         await visit(routes.project(pid));
         await pwExpect(page.locator('.ws-card[data-agent="accessibility"]').getByTestId("agent-headline")).toHaveText("3 things to fix on 2 pages, 5 pages checked, 1 page not checked, 1 page to look at by hand, 1 page marked not a bug");
         await shot("accessibility", "workspace.png");
+        expect(consoleErrors).toEqual([]);
+    });
+
+    it("Not a bug in the list below counts at once above, closes nothing, and the Projects list says the same line", async () => {
+        const t = platform.repo.listTests(pid, { jobId: ids.a2 })[0]!;
+        const failed = { status: "failed", failedStepIndex: 1, steps: [{ index: 1, title: "2", status: "failed", error: "failed" }], responses: [], error: "failed" } as unknown as ScriptRun;
+        await new CandidateFindingStore(platform.sql).upsert({ projectId: pid, jobId: ids.a2, testId: t.id, finding: executionFinding({ id: t.id, title: t.title, spec: t.spec }, failed) });
+        await visit(routes.projectAgent(pid, "accessibility"));
+        const out = page.getByTestId("accessibility-outcome");
+        await pwExpect(out.getByRole("heading", { name: "3 things to fix on 2 pages" })).toBeVisible();
+        const first = page.getByTestId("a11y-problem").first().locator("> details");
+        await first.locator("> summary").click();
+        const list = page.getByTestId("run-findings");
+        await list.locator("summary").first().click();
+        const open = list.locator('[data-testid="findings-folded"]:not([data-state="not_a_bug"])');
+        await open.locator("> summary").click();
+        await open.getByRole("button", { name: "Not a bug" }).click();
+        const dialog = page.getByRole("dialog");
+        await dialog.getByLabel("Why is this not a bug?").fill("The field is hidden.");
+        await dialog.getByRole("button", { name: "Not a bug" }).click();
+        await pwExpect(out.getByRole("heading", { name: "2 things to fix on 1 page" })).toBeVisible();
+        await pwExpect(first).toHaveAttribute("open", "");
+        await visit("#/");
+        await pwExpect(page.locator(".pk-list li", { hasText: "Checks Store" })).toContainText("Accessibility: 2 things to fix on 1 page, 5 pages checked, 1 page not checked, 1 page to look at by hand, 2 pages marked not a bug");
         expect(consoleErrors).toEqual([]);
     });
 });

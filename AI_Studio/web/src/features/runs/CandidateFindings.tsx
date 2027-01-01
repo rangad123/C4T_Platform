@@ -6,7 +6,7 @@ import { Badge, Button, Callout, Disclosure } from "../../components/ui";
 import { useHere } from "../auth/project-access";
 import { TRACKER_LABEL, type Integration, type IssueLink } from "../integrations/types";
 import { plural } from "../../lib/format";
-import { useFetch } from "../../lib/hooks";
+import { refreshUnder, useFetch } from "../../lib/hooks";
 import { describeApiError } from "../../lib/labels";
 import { routes } from "../../lib/router";
 import { externalHref } from "../../lib/url";
@@ -371,7 +371,12 @@ export function CandidateFindings({ projectId, jobId, agentId, byRules, explores
     const sections = useMemo(() => findingSections(got.data?.findings ?? []), [got.data]);
     if (got.loading || (!got.data && !got.error)) return null;
     if (!got.error && list.length === 0 && !explores) return null;
-    const act: Act = { write, run: mayRun, tracker: trackers.data?.[0], onChanged: () => void got.reload(), noScripts };
+    const onChanged = () => {
+        void got.reload();
+        // The agent's card, outcome and report above the list count this finding too.
+        refreshUnder(`/projects/${projectId}/workspace`);
+    };
+    const act: Act = { write, run: mayRun, tracker: trackers.data?.[0], onChanged, noScripts };
     let n = 0;
     const rows = (rs: FindingRecord[]) => (
         <ul className="fnd-list">

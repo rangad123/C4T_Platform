@@ -19,14 +19,15 @@ export interface SidebarLink {
   /** Restrict to specific roles. Missing = available to anyone on the admin side. */
   roles?: readonly Role[]
   /**
-   * Permission code the destination requires. Missing = no permission gate.
+   * Permission code the destination requires, or a list of which any one will
+   * do. Missing = no permission gate.
    *
    * Filtered by the LAYOUT, not here: only a Server Component knows the
    * signed-in user, and deciding it there keeps the whole permission set off
    * the wire. A link that survives to this component is one the reader may
    * open.
    */
-  permission?: string
+  permission?: string | string[]
   /**
    * Leaves the portal: a plain `<a>`, so the browser makes a real request
    * instead of the client router fetching a page that is not there (the AI

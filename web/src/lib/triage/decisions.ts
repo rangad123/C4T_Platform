@@ -388,8 +388,8 @@ export function basePathFor(role: string): string | null {
 export const DECISION_NOTICES: Readonly<Record<string, string>> = {
   CONFIRM: 'Final triage approval given.',
   NOT_A_BUG: 'Bug closed as not a bug. Each report moved to Rejected with your reason.',
-  MARK_FIXED: 'Marked fixed.',
-  SEND_RETEST: 'Sent for retesting. Reporters are asked to verify the fix.',
+  MARK_FIXED: 'Marked fixed. Reporters are asked to verify the fix.',
+  SEND_RETEST: 'Sent for retesting. Testers on the related test cases are asked to re-run them.',
   VERIFY: 'Bug closed as fixed. Each report moved to Verified.',
   REOPEN: 'Issue reopened.',
   MERGE_ISSUE: 'Issue merged. Its reports moved to the issue you picked.',

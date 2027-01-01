@@ -3,6 +3,7 @@ import { prisma } from '../../../lib/prisma.js'
 import { BadRequestError, ForbiddenError, NotFoundError } from '../../../lib/errors.js'
 import { countWorkingDays, todayInIndia } from '../../../lib/hrms/hr-calendar.js'
 import { accruesMonthly, creditsEarned, daysEarned } from '../../../lib/hrms/hr-leave-accrual.js'
+import { hasOtherAdministrator } from '../employees/hr-employees.service.js'
 import { listHolidayDatesForYears } from './hr-holidays.service.js'
 import { parseFinancialYear } from '../../../lib/hrms/financial-year.js'
 import { searchTerms } from '../../../lib/search.js'
@@ -201,6 +202,21 @@ export async function createLeaveRequest(employeeId: string, input: CreateLeaveR
   })
   if (!leaveType) throw new NotFoundError('Leave type')
 
+  const { joiningDate, relievingDate } = await prisma.hrEmployee.findUniqueOrThrow({
+    where: { id: employeeId },
+    select: { joiningDate: true, relievingDate: true },
+  })
+  if (input.startDate < joiningDate) {
+    throw new BadRequestError(
+      `Leave cannot be requested for days before you joined (${joiningDate.toISOString().slice(0, 10)})`,
+    )
+  }
+  if (relievingDate && input.endDate > relievingDate) {
+    throw new BadRequestError(
+      `Leave cannot be requested for days after your last day (${relievingDate.toISOString().slice(0, 10)})`,
+    )
+  }
+
   const days = await computeDays(input.startDate, input.endDate)
   if (days <= 0) {
     throw new BadRequestError('That date range has no working days to request leave for')
@@ -264,7 +280,7 @@ export async function cancelLeaveRequest(employeeId: string, id: string) {
   return markCancelled(id, existing.status)
 }
 
-/** HR cancels an employee's pending or approved leave, past ones included, but never their own. */
+/** HR cancels an employee's pending or approved leave, past ones included; their own only as the sole administrator. */
 export async function cancelLeaveRequestAsHr(
   employeeId: string,
   id: string,
@@ -275,8 +291,8 @@ export async function cancelLeaveRequestAsHr(
     select: { id: true, employeeId: true, status: true },
   })
   if (existing?.employeeId !== employeeId) throw new NotFoundError('Leave request')
-  // As with deciding: nobody cancels their own approved leave, an HR administrator included.
-  if (cancelledById === employeeId) {
+  // As with deciding: another administrator does it, unless there is none.
+  if (cancelledById === employeeId && (await hasOtherAdministrator(employeeId))) {
     throw new ForbiddenError('Another HR administrator must cancel your own leave')
   }
   assertCancellable(existing.status)
@@ -315,10 +331,17 @@ export async function decideLeaveRequest(
     select: { id: true, employeeId: true, status: true },
   })
   if (existing?.employeeId !== employeeId) throw new NotFoundError('Leave request')
-  // Owner decision (2026-12): nobody decides their own leave, an HR
-  // administrator included. Another administrator has to.
+  // Nobody decides their own leave, an HR administrator included. The one
+  // exception: a sole administrator may approve theirs, or it would wait for ever.
   if (decidedById === employeeId) {
-    throw new ForbiddenError('Another HR administrator must decide your own leave request')
+    if (await hasOtherAdministrator(employeeId)) {
+      throw new ForbiddenError('Another HR administrator must decide your own leave request')
+    }
+    if (status !== 'APPROVED') {
+      throw new ForbiddenError(
+        'You cannot reject your own leave request. Cancel it from your own Leaves page instead.',
+      )
+    }
   }
   if (existing.status !== HrLeaveRequestStatus.PENDING) {
     throw new BadRequestError('This request has already been decided')

@@ -1909,7 +1909,11 @@ export default async function ProjectDetailPage({
             </Field>
 
             <div style={fieldGridStyle}>
-              <Field label="Status" htmlFor="build-status">
+              <Field
+                label="Status"
+                htmlFor="build-status"
+                hint="A closed build takes no new bugs, test results or testers. Pick another status to reopen it."
+              >
                 <Select
                   id="build-status"
                   name="status"
@@ -2107,27 +2111,31 @@ export default async function ProjectDetailPage({
                   <Button href="/app/admin/testing?section=applications" variant="ghost" size="sm">
                     Review applications
                   </Button>
-                  <form action={setApplicationsOpen}>
-                    <input type="hidden" name="id" value={project.id} />
-                    <input type="hidden" name="buildId" value={activeBuildId} />
-                    <input
-                      type="hidden"
-                      name="open"
-                      value={buildDetail?.acceptsApplications ? 'false' : 'true'}
-                    />
-                    <SubmitButton variant="secondary" size="sm" pendingLabel="Saving…">
-                      {buildDetail?.acceptsApplications
-                        ? 'Close to applications'
-                        : 'Open to applications'}
-                    </SubmitButton>
-                  </form>
+                  {activeBuild?.status === 'CLOSED' ? null : (
+                    <form action={setApplicationsOpen}>
+                      <input type="hidden" name="id" value={project.id} />
+                      <input type="hidden" name="buildId" value={activeBuildId} />
+                      <input
+                        type="hidden"
+                        name="open"
+                        value={buildDetail?.acceptsApplications ? 'false' : 'true'}
+                      />
+                      <SubmitButton variant="secondary" size="sm" pendingLabel="Saving…">
+                        {buildDetail?.acceptsApplications
+                          ? 'Close to applications'
+                          : 'Open to applications'}
+                      </SubmitButton>
+                    </form>
+                  )}
                 </div>
               }
             >
               <Muted>
-                {buildDetail?.acceptsApplications
-                  ? `Verified testers can apply to ${activeBuild?.name ?? 'this build'}. Accepting one puts them on the roster.`
-                  : `${activeBuild?.name ?? 'This build'} is invite-only. Open it to let verified testers apply.`}
+                {activeBuild?.status === 'CLOSED'
+                  ? `${activeBuild.name} is closed, so it takes no new testers. Change its status to reopen it.`
+                  : buildDetail?.acceptsApplications
+                    ? `Verified testers can apply to ${activeBuild?.name ?? 'this build'}. Accepting one puts them on the roster.`
+                    : `${activeBuild?.name ?? 'This build'} is invite-only. Open it to let verified testers apply.`}
               </Muted>
             </Panel>
           ) : null}
@@ -2252,15 +2260,21 @@ export default async function ProjectDetailPage({
                     while you narrow it. Already-assigned testers are shown with their standing
                     rather than hidden.
                   </Muted>
-                  <div>
-                    <Button
-                      href={`/app/admin/projects/${project.id}/assign?buildId=${activeBuildId}`}
-                      variant="primary"
-                      iconLeft="users-round"
-                    >
-                      Open assignment workspace
-                    </Button>
-                  </div>
+                  {activeBuild?.status === 'CLOSED' ? (
+                    <Muted>
+                      {`${activeBuild.name} is closed, so it takes no new testers. Change its status to reopen it.`}
+                    </Muted>
+                  ) : (
+                    <div>
+                      <Button
+                        href={`/app/admin/projects/${project.id}/assign?buildId=${activeBuildId}`}
+                        variant="primary"
+                        iconLeft="users-round"
+                      >
+                        Open assignment workspace
+                      </Button>
+                    </div>
+                  )}
                 </div>
               </Panel>
 

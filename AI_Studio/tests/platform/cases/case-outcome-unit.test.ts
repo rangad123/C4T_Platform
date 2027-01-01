@@ -5,6 +5,9 @@
  * opened are counted apart from the pages. Pure: no database, no browser.
  */
 import { describe, expect, it } from "vitest";
+import { missingContext } from "../../../src/engine/intel/missing-context.js";
+import type { SourceRecord } from "../../../src/engine/intel/model.js";
+import { adviceOf } from "../../../src/platform/cases/outcome-types.js";
 import { mergeCaseRuns, runStatusOf, type CaseRunInput, type CaseRunPart } from "../../../src/platform/cases/outcome.js";
 
 const page = (path: string, title = `Title of ${path}`, purpose = "") => ({ path, url: `http://shop.test${path}`, title, purpose });
@@ -210,5 +213,52 @@ describe("each requirement's latest cases only (owner item 30)", () => {
         const o = mergeCaseRuns([run({ pages: [page("/")], cases: [{ ...kase("Sign out"), requirement: "REQ-2" }, { ...kase("Sign in"), requirement: "REQ-1, REQ-2" }, kase("Open the home page")] })], new Set(["REQ-1"]));
         expect(o.cases.map((c) => c.title)).toEqual(["Sign in", "Open the home page"]);
         expect(o.tree[0]!.cases).toBe(2);
+    });
+
+    it("the same case written again for a retired requirement stays while a run wrote it for an active one, or for none", () => {
+        const wrote = (requirement: string) => run({ pages: [page("/")], cases: [{ ...kase("Sign in"), requirement }] });
+        const left = (...refs: string[]) => mergeCaseRuns(refs.map(wrote), new Set(["REQ-1"])).cases.map((c) => [c.id, c.requirement]);
+        expect(left("REQ-1", "REQ-2")).toEqual([["TC-001", "REQ-1"]]);
+        expect(left("REQ-2", "REQ-1")).toEqual([["TC-001", "REQ-1"]]);
+        expect(left("", "REQ-2")).toEqual([["TC-001", ""]]);
+        expect(left("REQ-2", "")).toEqual([["TC-001", ""]]);
+        expect(left("REQ-2", "REQ-3")).toEqual([]);
+    });
+});
+
+describe("two cases of one run with one title and page", () => {
+    const signIn = (title: string, ...steps: string[]) => ({ ...kase(title), expected: [], steps: steps.map((action) => ({ action, expected: "" })) });
+    const list = (...inputs: CaseRunInput[]) => mergeCaseRuns(inputs).cases.map((c) => [c.id, c.title, c.steps.map((s) => s.action).join()]);
+    const first = () => run({ pages: [page("/")], cases: [signIn("Sign in", "password"), signIn("Sign in.", "passkey"), signIn("Sign out", "menu")] });
+    const both = [["TC-001", "Sign in", "password"], ["TC-001-2", "Sign in.", "passkey"], ["TC-002", "Sign out", "menu"]];
+
+    it("both stay when their steps differ, and no later number moves", () => {
+        const o = mergeCaseRuns([first()]);
+        expect(o.cases.map((c) => [c.id, c.title, c.steps[0]!.action])).toEqual(both);
+        expect([o.runs[0]!.addedCases, [...o.written.values()][0]]).toEqual([3, 3]);
+        expect(list(run({ cases: [signIn("Sign in", "password"), signIn("Sign in", "passkey")] })).map((c) => c[2])).toEqual(["password", "passkey"]);
+    });
+
+    it("are one when they say the same, or one says nothing more", () => {
+        expect(list(run({ cases: [signIn("Sign in", "password"), signIn("Sign in.", "password")] }))).toEqual([["TC-001", "Sign in.", "password"]]);
+        expect(list(run({ cases: [signIn("Sign in", "password"), signIn("Sign in")] }))).toEqual([["TC-001", "Sign in", "password"]]);
+    });
+
+    it("a later run that writes either again adds none and overwrites neither with the other", () => {
+        expect(list(first(), first())).toEqual(both);
+        expect(list(first(), run({ cases: [signIn("Sign in.", "passkey")] }))).toEqual(both);
+        expect(list(first(), run({ cases: [signIn("Sign in.", "a new passkey")] }))).toEqual([both[0], ["TC-001-2", "Sign in.", "a new passkey"], both[2]]);
+    });
+});
+
+describe("what a person can do about the understanding's notes (adviceOf)", () => {
+    // The real sentences of engine/intel/missing-context.ts: adviceOf knows them by their words, so one reworded there fails here.
+    it("knows each of them, and leaves none to the technical notes", () => {
+        const failed = { kind: "db_schema", ref: "schema.sql", status: "failed", error: "Too large." } as SourceRecord;
+        const endpoint = { origin: "observed" } as Parameters<typeof missingContext>[0]["endpoints"][number];
+        const notes = missingContext({ endpoints: [endpoint] }, [failed], { oldRunner: true }).map((m) => m.text);
+        expect(notes).toHaveLength(4);
+        const advice = adviceOf({ missing: notes, cases: [], uncovered: [] });
+        expect(advice).toEqual({ requirements: true, api: true, broken: [expect.stringContaining("older runner"), expect.stringContaining("schema.sql")], technical: [] });
     });
 });

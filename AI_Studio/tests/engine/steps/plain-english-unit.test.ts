@@ -46,11 +46,65 @@ describe("what is refused", () => {
         expect(refusalFor(text, off)).toBeUndefined();
     });
 
-    it("lets data-changing descriptions through when the project allows tests that change data, but still never payments or attacks", () => {
+    it.each([
+        "Confirm the order total is $20",
+        "Confirm that the order total is $20.50.",
+        "Check the order shows as paid",
+        "Verify the order status is paid",
+        "Open My orders and confirm the order total is $20",
+        "Go to checkout and confirm the order total is $1,020 at checkout",
+        "Confirm the payment page shows the total",
+        "Open my orders. Check the order shows as paid in My orders, then confirm the order number is 1001",
+        "Confirm the order total is $20 and the tax is $2",
+    ])("allows a check that only reads an order: %s", (text) => {
+        expect(refusalFor(text, off)).toBeUndefined();
+    });
+
+    it.each([
+        "Confirm the order",
+        "Confirm the payment",
+        "Confirm the order total",
+        "Confirm the order and check the total is $20",
+        "Confirm the order total is $20 and place the order",
+        "Confirm the order total is $20, then pay",
+        "Confirm the order total is $20 and order it",
+        "Confirm the order total is $20 and click Buy now",
+        "Confirm the order total is $20 by completing the purchase",
+        "Confirm the order total is $20 after checking out",
+        "Confirm the order total is $20 checkout now",
+        "Confirm the order total is $20 (place the order first)",
+        "Confirm the order total is $20\nSubmit the order",
+        "Confirm the order total is $20 & confirm it",
+        "Confirm the order total is charged to the card",
+        "Confirm the order total is paid",
+        "Confirm the order is paid",
+        "Make sure the order is paid",
+        "Confirm the order is placed",
+        "Confirm the purchase is made",
+        "Confirm the payment is successful",
+        "Confirm the order history shows a new order",
+        "Check the order shows as paid after you pay",
+        "Check the order shows as paid once the card is charged",
+        "Use PayPal and check the order shows as paid",
+        "Check that the user can pay",
+        "Go to the shop, order a mug and confirm the order total is $20",
+        "Open the cart and confirm the order",
+    ])("still refuses what may pay, order or confirm while changes are off: %s", (text) => {
+        expect(refusalFor(text, off)).toContain("pay for something");
+    });
+
+    it("names the setting that lets a described test pay", () => {
+        expect(refusalFor("Pay for the order with the test card", off)).toContain("“Include API tests that change data” is off");
+    });
+
+    it("lets data-changing descriptions through when the project allows tests that change data, and payments with test data, but never a card number in the words, or attacks", () => {
         const on = { allowChanges: true };
         expect(refusalFor("Delete my account and check I am logged out", on)).toBeUndefined();
         expect(refusalFor("POST /api/products with name Fork", on)).toBeUndefined();
-        expect(refusalFor("Pay for the order with the credit card", on)).toBeDefined();
+        expect(refusalFor("Pay for the order with the test card and check the thank-you page", on)).toBeUndefined();
+        expect(refusalFor("Place the order and check the confirmation", on)).toBeUndefined();
+        expect(refusalFor("Pay with card number 4242 4242 4242 4242", on)).toContain("full card number");
+        expect(refusalFor("Search for 4242424242424242 and check nothing is found", on)).toBeUndefined();
         expect(refusalFor("Try to brute force the login", on)).toBeDefined();
     });
 });

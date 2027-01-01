@@ -4,7 +4,7 @@
  * Evidence: the tree's pages and the project's requirements (project-level refs); the cases are the merged outcome of this agent's runs.
  */
 import type { CaseOutcome, CaseOutcomeCase } from "../../cases/outcome-types.js";
-import { adviceOf, outcomeCounts, templateOf } from "../../cases/outcome-types.js";
+import { adviceOf, templateOf } from "../../cases/outcome-types.js";
 import { claim, type Claim, type ReportSection } from "../agent-report.js";
 import type { EvidenceIndex } from "../evidence.js";
 import type { AgentSectionBuilder } from "./index.js";
@@ -146,20 +146,6 @@ export const testGenerationSections: AgentSectionBuilder<CaseOutcome> = {
         // What is absent has nothing to cite: said as advice, never as a bare fact.
         if (o.cases.length && !(o.uncovered?.length || o.cases.some(linked))) out.push(claim("recommendation", "No requirements were given, so the cases cannot be traced to requirements; add the requirements document to trace them.", [], "rules"));
         return out;
-    },
-    metrics: (o) => {
-        const c = outcomeCounts(o);
-        return {
-            pages: c.pages,
-            areas: c.areas,
-            cases: c.cases,
-            nodesWithoutCases: uncoveredNodes(o).empty.length,
-            boundaryCases: o.cases.filter((x) => hasData(x, "boundary")).length,
-            invalidCases: o.cases.filter((x) => hasData(x, "invalid")).length,
-            linkedCases: o.cases.filter(linked).length,
-            uncoveredRequirements: o.uncovered?.length ?? 0,
-            incompleteCases: o.cases.filter((x) => x.flags?.length).length,
-        };
     },
     verdict: (o) => {
         if (!o.runs.length) return "not-run";

@@ -108,7 +108,7 @@ export function AlertsPanel({ projectId, reloadKey }: { projectId: string; reloa
                         {log.data.map((l) => (
                             <li className="log-row" key={l.id}>
                                 <span className="what">
-                                    <strong>{l.event === "test" ? "Test message" : l.event.split(",").map((e) => EVENT_LABEL[e as AlertEvent]?.label ?? e).join(" · ")}</strong>
+                                    <strong>{l.event === "test" ? "Test message" : l.event === "new_findings" ? "New findings to review" : l.event.split(",").map((e) => EVENT_LABEL[e as AlertEvent]?.label ?? e).join(" · ")}</strong>
                                     <span className="muted"> → {l.channelName}</span>
                                     {l.summary && l.event !== "test" && <span className="t-meta" style={{ display: "block" }}>{l.summary}</span>}
                                     {l.status === "failed" && <span className="error-text" style={{ display: "block" }}>{l.error ?? "Not delivered"}{l.attempts > 1 ? ` (tried ${l.attempts} times)` : ""}</span>}

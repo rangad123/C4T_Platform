@@ -13,10 +13,10 @@ import { OPEN_WITHOUT_CREDENTIALS, unstatedTypeAccepted } from "../api/test-spec
 import { endsSession, endsSharedSession, RISKY_SKIPPED, riskyKindOf, SESSION_END_SKIPPED } from "./risky.js";
 import { RELATION_FAILURE_PREFIX } from "./relation.js";
 
-import { captchaFinding, savedSignInRanOutIn } from "../auth/captcha-run.js";
+import { captchaFinding, captchaOnOwnPage, savedSignInRanOutIn } from "../auth/captcha-run.js";
 import type { Browser } from "playwright";
 import { mapLanes, type EngineContext } from "../context.js";
-import { runInLanes, testAccountLane } from "./lanes.js";
+import { runInLanes, testAccountLanes } from "./lanes.js";
 import { LlmNotConfiguredError } from "../llm/provider.js";
 import { isBudgetExceeded } from "../llm/usage.js";
 import { deleteOperationsOfSpec, mergeOperations, runTagOf, withFreshRunTag } from "../cleanup/helper.js";
@@ -32,6 +32,7 @@ import { a11yFinding, notReachedReason } from "../a11y/specs.js";
 import { contractFinding } from "../contracts/specs.js";
 import { healthFinding } from "../health/specs.js";
 import { accessFinding } from "../identity/access.js";
+import { switchableAccounts } from "../identity/role-differences.js";
 import { signInFailure } from "../identity/signed-in.js";
 import { inputFinding } from "../inputs/specs.js";
 import { latencyFinding } from "../performance/latency.js";
@@ -52,7 +53,7 @@ import { testStepFault } from "./test-fault.js";
 import { deterministicRepairOn } from "../llm/without-ai.js";
 import type { MobileRunEnv } from "./mobile-runner.js";
 import type { IosRunEnv } from "../mobile/ios-runner.js";
-import { apiTokenNeeded, apiTokenRefused, apiTokenStoppedReason, tokenServedCalls, MISSING_API_TOKEN_REASON, missingApiTokenReason, SIGNED_IN_401_REASON } from "../evidence/failure-facts.js";
+import { API_NOT_SIGNED_IN, apiTokenNeeded, apiTokenRefused, apiTokenStoppedReason, tokenServedCalls, MISSING_API_TOKEN_REASON, missingApiTokenReason, SESSION_REFUSED_REASON } from "../evidence/failure-facts.js";
 import { hostOf, runStepRequests, secretsOfRun } from "../evidence/model.js";
 import { KNOWN_BUG_FIXED, markUnfinishedAsNotRun, parseAttemptNote, type FreshAccount, type RunEnv, type ScriptInput, type ScriptRun } from "./runner.js";
 import { writtenOnFreshAccount } from "../explore/clean-account.js";
@@ -274,7 +275,7 @@ export async function validateBatch(
     ctx.emit({ stage: "validation", kind: "validation_started", message: `Executing ${tests.length} generated scripts` });
     const inputs = scripts.map((s, i) => input(current[i]!, s));
     const mainAccount = Boolean(deps.env.credentials || deps.env.apiToken || deps.env.apiAuthHeader || deps.env.storageState);
-    const lanes = current.map((t) => (deps.accountLanes === false ? undefined : testAccountLane(t, mainAccount)));
+    const lanes = deps.accountLanes === false ? current.map(() => undefined) : testAccountLanes(current, mainAccount);
     const fresh = new Set(current.filter((t) => !t.custom && writtenOnFreshAccount(t.spec)).map((t) => t.spec.testId));
     const firstRuns = await runInLanes(inputs, lanes, deps.workers, (batch) => execute(ctx, deps, batch, deps.workers, fresh), (shared) =>
         ctx.emit({ stage: "validation", kind: "account_lanes", message: `${shared} tests that sign in as the same account run one at a time` }),
@@ -289,7 +290,9 @@ export async function validateBatch(
     // A passive security check never sends the token (generators/api.ts), so its pass says nothing about it.
     const tokenServed = current.some((t, i) => t.spec.kind === "api" && t.spec.source.origin !== "security-check" && firstRuns[i]!.status === "passed" && t.spec.steps.some((s) => s.action === "request" && s.auth !== "none"));
     const tokenStopped = refusedCount >= 2 && tokenServed && (deps.env.apiToken || deps.env.apiAuthHeader) ? apiTokenStoppedReason(refusedCount, current.filter((t) => t.spec.steps.some((s) => s.action === "request" && endsSession(s.method, s.path))).map((t) => t.spec.testId)) : undefined;
-    if (tokenStopped) ctx.emit({ stage: "validation", kind: "api_token_refused", level: "warn", message: tokenStopped });
+    if (refusedCount) ctx.emit({ stage: "validation", kind: "api_token_refused", level: "warn", message: tokenStopped ?? `The application answered 401 (not signed in) to the project's API token in ${refusedCount} API ${refusedCount === 1 ? "test" : "tests"}. If no protected call accepts the token, it is wrong or has run out: save a new one, then run again.` });
+    const notSignedIn = firstRuns.flatMap((r) => r.notes ?? []).find((n) => n.startsWith(API_NOT_SIGNED_IN));
+    if (notSignedIn) ctx.emit({ stage: "validation", kind: "api_sign_in_failed", level: "warn", message: notSignedIn });
 
     /**
      * Another run of one script (of `spec`, the test's own unless a repair tries another). Undefined when the job was cancelled before it
@@ -488,6 +491,7 @@ export async function validateBatch(
                         spec: t.spec,
                         run,
                         credentials: deps.env.credentials,
+                        ...(t.spec.steps.some((s) => s.action === "continueAs") ? { accounts: switchableAccounts(deps.env.roles, deps.env.credentials) } : {}),
                         attempt,
                         secrets: secretsOfRun(deps.env),
                         ...(t.rules?.length ? { rules: t.rules } : {}),
@@ -637,7 +641,7 @@ export async function validateBatch(
         return outcome;
     });
     await Promise.all(crashed);
-    const refused = outcomes.filter((o) => o.reason === MISSING_API_TOKEN_REASON || o.reason === SIGNED_IN_401_REASON).map((o) => o.spec.testId);
+    const refused = outcomes.filter((o) => o.reason === MISSING_API_TOKEN_REASON || o.reason === SESSION_REFUSED_REASON || (o.status === "FAILED_VALIDATION" && o.reason?.startsWith(API_NOT_SIGNED_IN))).map((o) => o.spec.testId);
     if (refused.length) ctx.emit({ stage: "validation", kind: "api_token_needed", level: "warn", message: apiTokenNeeded(refused) });
     // Cleanup never changes a test's result and never fails the job: it is reported in the ledger and as a plain job event.
     if (collector && deps.cleanup) {
@@ -672,9 +676,10 @@ export function classifyFailedRun(spec: TestSpec, run: ScriptRun): { status: "NE
     // a plain failure with its plain reason, not a finding and not something a repair could change.
     const noVision = visionUnavailable(spec, run);
     if (noVision) return { status: "FAILED_VALIDATION", reason: noVision };
-    // A page that loaded a captcha stopped the test: said plainly, never sent to repair (hard sign-ins, ../auth/captcha-run.ts).
+    // A page that loaded a captcha stopped the test: said plainly, never sent to repair (hard sign-ins, ../auth/captcha-run.ts). An
+    // accessibility or health check that finished on the application's own page was not stopped: what it found is kept (below).
     const captcha = captchaFinding(spec, run);
-    if (captcha) return { status: "NEEDS_REVIEW", reason: captcha };
+    if (captcha && !((a11yFinding(spec, run) ?? healthFinding(spec, run)) && captchaOnOwnPage(spec, run))) return { status: "NEEDS_REVIEW", reason: captcha };
     // A test that started from the saved sign-in and ended on the sign-in page: the sign-in ran out during the run, not the application's fault.
     const ranOut = savedSignInRanOutIn(spec, run);
     if (ranOut) return { status: "FAILED_VALIDATION", reason: ranOut };

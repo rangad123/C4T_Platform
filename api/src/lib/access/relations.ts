@@ -1,4 +1,4 @@
-import { AssignmentStatus, OrgMemberRole, Role } from '@prisma/client'
+import { AssignmentStatus, OrgMemberRole, Role, type Prisma } from '@prisma/client'
 import { prisma } from '../prisma.js'
 
 /**
@@ -86,6 +86,21 @@ function isTester(user: Express.AuthenticatedUser): boolean {
   return user.role === Role.TESTER
 }
 
+/**
+ * Accounts that keep `bug:reporter` on a bug they filed: testers, staff, and members of the
+ * organisation the bug's project belongs to. A tester moved to the customer side can no longer
+ * open what they once reported for another company (owner decision). As a
+ * filter, for who is told about the bug; `bugRelations` applies the same rule.
+ */
+export function reporterKeepsBugs(organisationId: string): Prisma.UserWhereInput {
+  return {
+    OR: [
+      { role: { in: [Role.TESTER, Role.ADMIN, Role.SUB_ADMIN] } },
+      { orgMemberships: { some: { organisationId } } },
+    ],
+  }
+}
+
 /** Assignment statuses that count as "currently working on it". */
 const ACTIVE_ASSIGNMENT: AssignmentStatus[] = [AssignmentStatus.ACCEPTED, AssignmentStatus.ACTIVE]
 
@@ -155,6 +170,7 @@ export async function projectRelations(
       },
       organisation: {
         select: {
+          deletedAt: true,
           members: { where: { userId: user.id }, select: { orgRole: true }, take: 1 },
         },
       },
@@ -165,7 +181,8 @@ export async function projectRelations(
 
   const relations = baseRelations(user)
 
-  const membership = project.organisation.members[0]
+  // An archived organisation opens nothing to its members (`liveTeamOf` in scopes.ts agrees).
+  const membership = project.organisation.deletedAt ? undefined : project.organisation.members[0]
   if (membership && isCustomerSide(user)) {
     relations.push('org:member', 'project:customer')
     if (membership.orgRole === OrgMemberRole.OWNER) relations.push('org:owner')
@@ -234,6 +251,7 @@ export async function bugRelations(
           managers: { where: { managerId: user.id }, select: { id: true }, take: 1 },
           organisation: {
             select: {
+              deletedAt: true,
               members: { where: { userId: user.id }, select: { orgRole: true }, take: 1 },
             },
           },
@@ -246,11 +264,20 @@ export async function bugRelations(
 
   const relations = baseRelations(user)
 
-  if (bug.reportedById === user.id) relations.push('bug:reporter')
+  // The same rule as `reporterKeepsBugs`.
+  if (
+    bug.reportedById === user.id &&
+    (!isCustomerSide(user) || bug.project.organisation.members.length > 0)
+  ) {
+    relations.push('bug:reporter')
+  }
 
-  // A bug on an archived project is gone for the customer, as the project is (`bugScope` keeps
-  // their lists the same).
-  const membership = bug.project.deletedAt ? undefined : bug.project.organisation.members[0]
+  // A bug on an archived project or organisation is gone for the customer, as the project is
+  // (`bugScope` keeps their lists the same).
+  const membership =
+    bug.project.deletedAt || bug.project.organisation.deletedAt
+      ? undefined
+      : bug.project.organisation.members[0]
   if (membership && isCustomerSide(user)) {
     relations.push('org:member', 'project:customer', 'bug:customer')
     if (membership.orgRole === OrgMemberRole.OWNER) relations.push('org:owner')

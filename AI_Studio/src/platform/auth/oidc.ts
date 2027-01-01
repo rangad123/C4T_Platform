@@ -61,7 +61,7 @@ export interface Discovery {
     authMethods: string[];
 }
 
-const trimSlash = (s: string) => s.replace(/\/+$/, "");
+export const trimSlash = (s: string) => s.replace(/\/+$/, "");
 const discoveryCache = new Map<string, { at: number; d: Discovery }>();
 const jwksCache = new Map<string, { at: number; keys: JsonWebKey[] }>();
 

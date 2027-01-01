@@ -7,7 +7,9 @@
  * An Accessibility agent's run keeps every rule at every impact (audit.ts A11Y_ALL_RULES_PREFIX, in the reason of a passed audit too), so a
  * page that passed the "serious" threshold still lists its moderate and minor issues. Older runs have the failure message only (serious and
  * up, five rules named). What axe could not decide by itself ("needs review") is listed apart as "Needs a person's check": counted on its
- * own, never an issue, never in the rules broken, never a failure. A page whose finding a person marked "not a bug" (candidate_findings) is dismissed: listed, never counted.
+ * own, never an issue, never in the rules broken, never a failure. A page whose finding a person marked "not a bug" (candidate_findings) is
+ * dismissed: listed, never counted. Every run makes new tests, so that holds for the page's later audits too, while they find nothing else
+ * (judgedAudits).
  *
  * Each page shows its newest result; a run that could not check a page leaves its older result standing, so each run grows the outcome.
  * Stopped runs count with what they checked.
@@ -16,9 +18,9 @@ import { A11Y_ALL_RULES_PREFIX, A11Y_FAILURE_PREFIX, A11Y_IMPACTS, A11Y_NEEDS_RE
 import { checkedPath, JOURNEY_END_TAG, STAYED_PREFIX } from "../../engine/a11y/specs.js";
 import { toFixLine } from "../../engine/a11y/words.js";
 import { CAPTCHA_FINDING_START } from "../../engine/auth/captcha.js";
-import { CandidateFindingStore } from "../findings/candidate-finding-store.js";
 import type { JobRow, TestRow } from "../repo.js";
-import type { AgentOutcomeCtx, AgentOutcomeModule } from "./types.js";
+import { dismissedTests } from "./dismissed.js";
+import type { AgentOutcomeCtx, WorkspaceOutcomeModule } from "./types.js";
 
 export interface A11yIssue {
     rule: string;
@@ -113,23 +115,13 @@ export function notAuditedOf(ctx: AgentOutcomeCtx, runs: readonly JobRow[], chec
     return left.length ? { notAudited: left } : {};
 }
 
-/** Why a page has no result: not run yet, or the first line of why it could not be checked. */
-export const notCheckedNote = (t: TestRow): string => {
-    const why = t.validationStatus === "FAILED_VALIDATION" && t.validationReason ? t.validationReason.split("\n")[0]!.slice(0, 300) : undefined;
-    return !why ? "Not checked yet." : why.startsWith("Not checked:") ? why : `Could not be checked: ${why}`;
+export const COULD_NOT_CHECK = "Could not be checked: ";
+/** Why a page has no result: not run yet, or the first line of why it could not be checked (a check something else stopped, such as a captcha, is kept for review). */
+export const notCheckedNote = (t: Pick<TestRow, "validationStatus" | "validationReason">): string => {
+    if (t.validationStatus !== "FAILED_VALIDATION" && t.validationStatus !== "NEEDS_REVIEW") return "Not checked yet.";
+    const why = (t.validationReason || "the check gave no reason").split("\n")[0]!.slice(0, 300);
+    return why.startsWith("Not checked:") ? why : `${COULD_NOT_CHECK}${why}`;
 };
-
-/** The tests a person marked "not a bug" (a finding of theirs in that state), each with the sentence the page shows. */
-export async function dismissedTests(ctx: AgentOutcomeCtx): Promise<Map<string, string>> {
-    const store = new CandidateFindingStore(ctx.p.sql);
-    const out = new Map<string, string>();
-    for (const f of await store.inStates(ctx.projectId, ["not_a_bug"])) {
-        if (!f.testId) continue;
-        const why = (await store.history(ctx.projectId, f.id)).filter((e) => e.to === "not_a_bug").at(-1)?.reason;
-        out.set(f.testId, `A person marked this not a bug${why ? `: ${why}` : "."}`);
-    }
-    return out;
-}
 
 /** The full list when the audit kept every rule (with what needs a person's check after its own line), else the failure message's lines. */
 function issuesOf(reason: string): { issues: A11yIssue[]; review: A11yIssue[]; moreRules: number } {
@@ -151,11 +143,53 @@ function issuesOf(reason: string): { issues: A11yIssue[]; review: A11yIssue[]; m
     return { issues, review, moreRules };
 }
 
+/** An audit a person judged: its page, what it had found by then, and the sentence of a "not a bug" (none: they judged it otherwise). */
+interface Judged {
+    path: string;
+    testId: string;
+    found: string;
+    note: string | undefined;
+}
+
+/** The audits whose finding a person judged, the newest judgement first. */
+async function judgedAudits(ctx: AgentOutcomeCtx): Promise<Judged[]> {
+    const notes = await dismissedTests(ctx);
+    if (!notes.size) return [];
+    const { sql, repo } = ctx.p;
+    const rows = await sql.all<{ id: string; at: string }>(
+        "SELECT f.test_id AS id, MAX(e.at) AS at FROM finding_events e JOIN candidate_findings f ON f.id = e.finding_id JOIN test_cases t ON t.id = f.test_id WHERE e.project_id = ? AND e.by_kind = 'person' AND t.type = 'accessibility' GROUP BY f.test_id ORDER BY MAX(e.at) DESC",
+        ctx.projectId,
+    );
+    const out: Judged[] = [];
+    for (const { id, at } of rows) {
+        const test = repo.getTest(id);
+        if (!test) continue;
+        // Run again since: the test holds the newer audit, so what the person judged is the last failure before they did.
+        const ran = await sql.all<{ ended: string; error: string | null }>("SELECT COALESCE(finished_at, started_at) AS ended, error FROM test_executions WHERE test_case_id = ? AND variant IS NULL AND environment IS NULL ORDER BY started_at DESC", id);
+        const again = ran.length > 0 && ran[0]!.ended > at;
+        out.push({ path: pathOf(test), testId: id, found: (again ? ran.find((r) => r.ended <= at && r.error)?.error : test.validationReason) ?? "", note: notes.get(id) });
+    }
+    return out;
+}
+
+/**
+ * Whether an audit's `reason` names nothing the judged one had not: each rule at the same impact, on the same elements. A failure message
+ * alone names only what fails the audit, so what is below that (`failAt`) is not compared with it; rules it only counts may be any.
+ */
+function foundBefore(j: Judged, testId: string, reason: string, failAt: number): boolean {
+    if (j.testId === testId && j.found === reason) return true;
+    const key = (i: A11yIssue) => JSON.stringify([i.rule, i.severity, i.elements, i.where]);
+    const before = new Set(issuesOf(j.found).issues.map(key));
+    const now = issuesOf(reason);
+    const all = j.found.includes(A11Y_ALL_RULES_PREFIX);
+    return before.size > 0 && !now.moreRules && now.issues.every((i) => before.has(key(i)) || (!all && worst(i.severity) < failAt));
+}
+
 const worst = (s: A11yImpact) => A11Y_IMPACTS.indexOf(s);
 const STATE_ORDER = { issues: 0, "not-checked": 1, dismissed: 2, clean: 3 } as const;
 
 async function build(ctx: AgentOutcomeCtx, runs: readonly JobRow[]): Promise<AccessibilityOutcome> {
-    const dismissed = await dismissedTests(ctx);
+    const judged = await judgedAudits(ctx);
     // The impact that fails each page's audit (its assert's `expected`, "serious" by default).
     const failAt = new Map<string, number>();
     const pages: A11yPage[] = newestPerPage(ctx, runs, "accessibility").map(({ path, test, run, jobId }) => {
@@ -166,10 +200,10 @@ async function build(ctx: AgentOutcomeCtx, runs: readonly JobRow[]): Promise<Acc
         const found = issuesOf(test.validationReason ?? "");
         if (!found.issues.length && !found.moreRules) {
             // Kept for review with no rule named: something else stopped the audit, so the page is not clean.
-            if (test.validationStatus === "NEEDS_REVIEW") return { ...base, state: "not-checked", note: `Could not be checked: ${(test.validationReason ?? "the audit gave no reason").split("\n")[0]!.slice(0, 300)}` };
+            if (test.validationStatus === "NEEDS_REVIEW") return { ...base, state: "not-checked", note: notCheckedNote(test) };
             return { ...base, review: found.review, state: "clean" };
         }
-        const why = dismissed.get(test.id);
+        const why = judged.find((j) => j.path === path && foundBefore(j, test.id, test.validationReason ?? "", failAt.get(path)!))?.note;
         return why ? { ...base, ...found, state: "dismissed", note: why } : { ...base, ...found, state: "issues" };
     });
     const top = (p: A11yPage) => Math.max(-1, ...p.issues.map((i) => worst(i.severity)));
@@ -190,7 +224,7 @@ async function build(ctx: AgentOutcomeCtx, runs: readonly JobRow[]): Promise<Acc
     };
 }
 
-export const outcome: AgentOutcomeModule<AccessibilityOutcome> = {
+export const outcome: WorkspaceOutcomeModule<AccessibilityOutcome> = {
     outcome: (ctx) => build(ctx, ctx.runs),
     runOutcome: async (ctx, jobId) => {
         const job = ctx.runs.find((r) => r.id === jobId);
@@ -201,4 +235,5 @@ export const outcome: AgentOutcomeModule<AccessibilityOutcome> = {
         const checked = o.pages.length - o.counts.notChecked;
         return [...(checked ? [toFixLine(o)] : []), ...pages(checked, "checked"), ...pages(o.counts.notChecked, "not checked"), ...pages(o.counts.needsCheck, "to look at by hand"), ...pages(o.counts.dismissed, "marked not a bug")].join(", ") || null;
     },
+    unresolved: (o) => (o.rules.some((r) => !r.belowLevel) ? "problems" : o.counts.notChecked || !o.pages.length ? "unclear" : null),
 };

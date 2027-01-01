@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { Badge, Button, Disclosure, ErrorState, ListSkeleton } from "../../components/ui";
 import { Modal } from "../../components/Modal";
 import { friendlyError, SEVERITY } from "../../lib/labels";
-import { relativeTime } from "../../lib/format";
+import { andList, relativeTime } from "../../lib/format";
 import { useFetch } from "../../lib/hooks";
 import { routes, useRoute } from "../../lib/router";
 import { bugPath, triageApi, triagePath } from "./api";
@@ -95,7 +95,6 @@ const REC_WORDS: Record<RecommendationKind, string> = { summary: "summary", clas
 const SHORT_REC = new Set<RecommendationKind>(["classification", "severity", "priority", "assignee"]);
 
 const word = (v: string | null): string | null => (v === null ? null : ((STATUS_WORDS as Record<string, string>)[v] ?? (SEVERITY_WORDS as Record<string, string>)[v] ?? (CATEGORY_WORDS as Record<string, string>)[v] ?? v));
-const and = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 const pct = (n: number | null) => (n === null ? null : `${n}% confident`);
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
 const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && !!x.trim()) : []);
@@ -320,7 +319,7 @@ function ReportFold({ detail }: { detail: BugDetail }) {
                         </div>
                     ))}
             </dl>
-            {absent.length > 0 && <p className="t-meta">Not given: {and(absent)}.</p>}
+            {absent.length > 0 && <p className="t-meta">Not given: {andList(absent)}.</p>}
         </Fold>
     );
 }
@@ -350,7 +349,7 @@ function AiNotesFold({ detail, ...rest }: Part) {
     const steps = o.rootCause ? [...new Set([...detail.plan.nextSteps, ...list(latest(detail, "investigation")?.value.steps)])] : [];
     const parts = [summary && "summary", impact && "impact", cause && "likely cause", steps.length > 0 && "next steps"].filter((x) => typeof x === "string");
     if (!parts.length) return null;
-    const title = and(parts);
+    const title = andList(parts);
     return (
         <Fold title={title[0]!.toUpperCase() + title.slice(1)}>
             {summary && (
@@ -480,7 +479,7 @@ function VerdictSection({ detail, can, busy, decide }: Part) {
     ]
         .filter(Boolean)
         .join(", ");
-    const names = (xs: Col[]) => and(xs.map((c) => c.label.toLowerCase()));
+    const names = (xs: Col[]) => andList(xs.map((c) => c.label.toLowerCase()));
     const byRun = cols.filter((c) => c.value && c.runSet);
     const byPeople = cols.filter((c) => c.value && !c.runSet);
     const why = [sev, pri, cls].find((r) => r?.rationale && cols.some((c) => c.rec === r && c.recValue === c.value))?.rationale;
@@ -890,7 +889,7 @@ function DecisionBar({ detail, team, busy, failure, decide }: { detail: BugDetai
                         key={a}
                         variant={i === 0 ? "primary" : "secondary"}
                         disabled={busy || (a === "APPROVE" && missing.length > 0)}
-                        tip={a === "APPROVE" && missing.length > 0 ? `Set the ${and(missing)} first.` : undefined}
+                        tip={a === "APPROVE" && missing.length > 0 ? `Set the ${andList(missing)} first.` : undefined}
                         onClick={() => (NOTE_ASK[a] || a === "SEND_RETEST" ? setAsk(a) : void decide({ action: a }))}
                     >
                         {label}

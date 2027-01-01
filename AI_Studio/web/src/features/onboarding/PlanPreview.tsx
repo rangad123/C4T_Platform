@@ -202,6 +202,7 @@ export function PlanPreview({ projectId, job, onChanged }: { projectId: string; 
                                                     <span>
                                                         <span className="title">{i.title}</span>
                                                         <span className="hint">{ideaHint(i)}</span>
+                                                        {i.whoDoesWhat && <span className="hint">{i.whoDoesWhat}</span>}
                                                         {i.path && i.path.length > 0 && <span className="hint" data-testid="idea-path">Path: {i.path.join(" → ")}</span>}
                                                     </span>
                                                 </label>

@@ -12,6 +12,7 @@ import { COMMENT_MARKER, headline, renderMarkdown } from "../../cli/render.js";
 import { redactText } from "../../shared/redact-text.js";
 import type { Platform } from "../bootstrap.js";
 import { trackerRequest, TrackerError } from "../issues/http.js";
+import { dismissedInJob } from "../quality/quarantine-service.js";
 import type { RunSummary } from "../quality/trends.js";
 import type { JobRow } from "../repo.js";
 import { leftOutTests } from "../runs/run-view.js";
@@ -68,6 +69,8 @@ export async function postRunFeedback(p: Platform, job: JobRow, summary: RunSumm
     if (!commit || !/^[0-9a-f]{7,64}$/.test(commit)) return undefined;
     const ev = p.db.get<{ pr: number | string; head_sha: string }>("SELECT pr, head_sha FROM pr_events WHERE project_id = ? AND queued = 'impact' AND head_sha LIKE ? ORDER BY received_at DESC LIMIT 1", job.projectId, `${commit}%`);
     if (!ev) return undefined;
+    // A problem a person marked not a bug counts as passed, as in the JUnit file.
+    const dismissed = new Map(dismissedInJob(p.repo, job).map((r) => [r.id, r.reason]));
     const tests: CiTest[] = summary.results.map((r) => ({
         id: r.id,
         testId: r.key,
@@ -76,10 +79,11 @@ export async function postRunFeedback(p: Platform, job: JobRow, summary: RunSumm
         kind: "",
         type: "",
         priority: "",
-        outcome: r.s === "p" ? "passed" : r.s === "r" ? "finding" : "failed",
+        outcome: r.s === "p" || dismissed.has(r.id) ? "passed" : r.s === "r" ? "finding" : "failed",
         validation: r.s === "p" ? "VALIDATED" : r.s === "r" ? "NEEDS_REVIEW" : "FAILED_VALIDATION",
         ...(r.why ? { reason: redactText(r.why, 600) } : {}),
-        ...(r.s === "r" ? { severity: r.sev ?? "medium", category: categorize(r.why) } : {}),
+        ...(dismissed.has(r.id) ? { notABug: { reason: redactText(dismissed.get(r.id)!, 600) } } : {}),
+        ...(r.s === "r" && !dismissed.has(r.id) ? { severity: r.sev ?? "medium", category: categorize(r.why) } : {}),
         ...(r.q ? { quarantine: { reason: "In quarantine: it runs but decides nothing.", expiresAt: "" } } : {}),
         durationMs: 0,
         attempts: 1,

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { familyCount, planFamilies, planFound, planTotal, type StoredPlan } from "../../engine/planning/preview.js";
+import { handOverLine } from "../../engine/identity/role-differences.js";
 import { FAMILY_LABEL } from "../../engine/mobile/explore/types.js";
 import { MobileTargetSchema } from "../../engine/mobile/target.js";
 import { startStateSentence } from "../../engine/mobile/state/clean-start.js";
@@ -144,7 +145,7 @@ export function registerPlanRoutes(ctx: RouteCtx): void {
             // What the AI made of the application: only when its understanding step ran.
             about: plan.analysed && (model.purpose || model.features.length) ? { siteType: model.siteType, purpose: model.purpose, features: model.features.slice(0, 8) } : null,
             pages: model.pages.slice(0, 50).map((pg) => ({ path: pg.path || "/", title: pg.title, type: pg.type })),
-            ideas: plan.scenarios.map((s) => ({ id: s.scenarioId, title: s.title, journey: s.journey ?? null, priority: s.priority, type: s.type })),
+            ideas: plan.scenarios.map((s) => ({ id: s.scenarioId, title: s.title, journey: s.journey ?? null, priority: s.priority, type: s.type, ...(s.handOver ? { whoDoesWhat: handOverLine(s.handOver) } : {}) })),
             // Only for an Android app explored on a phone: the screens found, the test ideas with their goal, family and path, what was skipped for safety and why.
             ...(plan.mobile && model.mobile ? { phone: { ...phoneAnswer(plan.mobile, model.mobile), ...phoneStartAnswer((app0?.config as { mobile?: unknown } | undefined)?.mobile, model.mobile.permissions) } } : {}),
             families: families.map((f) => ({ ...f, count: f.count, effective: familyCount(f, opts.targets) })),
@@ -191,6 +192,8 @@ export function registerPlanRoutes(ctx: RouteCtx): void {
             ...kept,
             ...Object.fromEntries(Object.entries(switches).filter(([, v]) => v !== undefined)),
             targets,
+            // "Change data" switched off since the plan was made stays off; a plan made without it never gains it.
+            ...(repo.getLatestApplicationPublic(id)?.config?.allowMutatingApiTests === true ? {} : { allowMutatingApiTests: false }),
             fromPlan: jobId,
             ...(body.excludeIdeas?.length ? { excludeIdeas: [...new Set(body.excludeIdeas)] } : {}),
             ...(carryFrom?.length ? { carryFrom } : {}),

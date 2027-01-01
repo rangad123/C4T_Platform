@@ -7,7 +7,7 @@
 import type { A11yImpact } from "../../../engine/a11y/audit.js";
 import { FOCUS_VISIBLE_RULE, KEYBOARD_TRAP_RULE } from "../../../engine/a11y/keyboard.js";
 import { IMPACT_WORDS, ruleWords } from "../../../engine/a11y/words.js";
-import type { A11yIssue, A11yPage, AccessibilityOutcome } from "../../agent-outcomes/accessibility.js";
+import { COULD_NOT_CHECK, type A11yIssue, type A11yPage, type AccessibilityOutcome } from "../../agent-outcomes/accessibility.js";
 import { claim, type Claim, type EvidenceRef, type ReportFinding, type ReportSection, type Severity } from "../agent-report.js";
 import type { EvidenceIndex } from "../evidence.js";
 import type { AgentSectionBuilder } from "./index.js";
@@ -130,7 +130,7 @@ export const accessibilitySections: AgentSectionBuilder<AccessibilityOutcome> = 
     findings: (o, ev) => o.rules.map((r) => findingOf(o, r, ev)),
     limitations: (o, ev) => {
         const out: Claim[] = [];
-        for (const p of o.pages.filter((x) => x.state === "not-checked")) out.push(...cited("fact", `${p.path} was not audited: ${firstLine(p.note?.replace(/^Could not be checked: /, ""), 200) || "no result yet"}.`, ids(auditRef(ev, p))));
+        for (const p of o.pages.filter((x) => x.state === "not-checked")) out.push(...cited("fact", `${p.path} was not audited: ${firstLine(p.note?.replace(COULD_NOT_CHECK, ""), 200) || "no result yet"}.`, ids(auditRef(ev, p))));
         for (const p of o.pages.filter((x) => x.state === "dismissed")) out.push(...cited("fact", `${p.path}: ${p.note}`, ids(auditRef(ev, p)), "person"));
         // The pages audited, as the rules section counts them; a page whose audit did not finish is one of those not audited.
         const unaudited = [...o.pages.filter((x) => x.state === "not-checked").map((x) => x.path), ...(o.notAudited ?? [])];
@@ -141,19 +141,6 @@ export const accessibilitySections: AgentSectionBuilder<AccessibilityOutcome> = 
             out.push(claim("recommendation", "An automated audit covers only part of WCAG: it cannot judge, for example, whether alternative text is meaningful, and its walk with the Tab key finds only keyboard traps and focus that cannot be seen, not whether every control works with a keyboard alone. Ask a person to check the main journeys with a keyboard and a screen reader.", [], "rules", "axe runs WCAG 2.0/2.1 A and AA rules only (best-practice rules are not run); the keyboard walk presses only Tab and Shift+Tab"));
         return out;
     },
-    metrics: (o) => ({
-        pages: o.pages.length,
-        pagesWithIssues: o.counts.issues,
-        pagesClean: o.counts.clean,
-        pagesNotChecked: o.counts.notChecked,
-        pagesNotAudited: o.notAudited?.length ?? 0,
-        pagesDismissed: o.counts.dismissed,
-        pagesNeedingCheck: o.counts.needsCheck,
-        rulesBroken: o.rules.length,
-        elements: o.rules.reduce((n, r) => n + r.elements, 0),
-        critical: o.rules.filter((r) => r.severity === "critical").length,
-        serious: o.rules.filter((r) => r.severity === "serious").length,
-    }),
     // Only issues at the impact that fails the audit are problems; the ones below it are to consider.
     verdict: (o) => (!o.runs ? "not-run" : o.rules.some((r) => !r.belowLevel) ? "problems-found" : !o.pages.length || o.counts.notChecked ? "incomplete" : "no-problems-found"),
 };

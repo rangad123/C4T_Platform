@@ -3,6 +3,7 @@
  * without a model: is the request allowed at all, is it about a page or an API call, and what are the title and the expected results.
  * The model only ever sees descriptions that passed `refusalFor`.
  */
+import { hasCardNumber } from "../../shared/redact-text.js";
 import { ScenarioSchema, type Scenario } from "../spec/schema.js";
 import type { ApiEndpointModel } from "../understanding/app-model.js";
 
@@ -31,7 +32,9 @@ const RULES: Rule[] = [
     {
         id: "payment",
         re: /\b(pay|pays|paying|paid)\b|\b(paypal|stripe|apple pay|google pay)\b|\b(enter|type|fill(?: in)?|use|submit|provide|add)\b[^.\n]{0,40}\b(?:credit|debit|payment)\s*card\b|\bcard number\b|\b(cvv|cvc)\b|\b(place|complete|confirm|finali[sz]e|make|submit)\b[^.\n]{0,20}\b(order|purchase|payment)\b/i,
-        reason: "We don’t build tests that pay for something or type in card details. Describe the steps up to the payment page and what the page should show.",
+        reason: "We don’t build tests that pay for something or type in card details while “Include API tests that change data” is off for this project. Switch it on under What the agents need, on the Requirements tab (only for a test environment), or describe the steps up to the payment page and what the page should show.",
+        // On, the writer's own payment rule holds, as for planned tests (web/author.ts): test data only, never a real card number.
+        onlyWhenChangesOff: true,
     },
     {
         id: "delete",
@@ -50,6 +53,29 @@ const RULES: Rule[] = [
         reason: "We don’t build tests that try to break in or attack the application. The security checks in an analysis look at that safely.",
     },
 ];
+
+// A sentence that only reads an order ("Confirm the order total is $20", "Check the order shows as paid") is not a payment, though "confirm
+// the order" alone is one. Every part of it must open a page, sign in or state a fact, and nothing in it may act: in doubt it stays refused.
+const PART_END = /[;!?\n]+|[.,:](?=\s|$)|\s[-–—]\s|\b(?:and|then|but|or|so|after|before|when|whenever|once|while|until|if|since|because)\b/i;
+const STATES = "(?:is|are|shows?|says?|reads?|equals?|matches|displays?|lists?|contains?|has|have)";
+const CHECKS = "(?:check|verify|confirm)\\s+(?:that\\s+)?";
+const READS = new RegExp(
+    `^(?:(?:open|go to|visit|view|navigate to|look at)\\s+|(?:sign|log) in\\b(?: with the test account)?|${CHECKS}(?:(?:the|my|this|an?|each|every)\\s+)?(?:order|purchase|payment)s?\\s+(?:` +
+        `(?:status\\s+(?:is|shows|says|reads)|shows?\\s+as|(?:is|are)\\s+(?:shown|listed|marked)\\s+as)\\b(?:\\s+["“']?paid["”']?(?=$|\\s+(?:on|in)\\s))?|` +
+        `(?:total|subtotal|amount|number|date|history|summary|details|list|page|reference|currency|tax|discount)s?\\s+${STATES}\\b)|` +
+        `(?:${CHECKS})?(?=(?:the|my)\\s+(?!order|purchase|payment)[\\w' -]{1,40}?\\s${STATES}\\s))`,
+    "i",
+);
+const ACTS =
+    /\b(?:pay|pays|paying|paid|payments?(?!\s+(?:page|screen|history|status)\b)|paypal|stripe|cards?|cvv|cvc|plac\w*|buy\w*|bought|purchas(?:ed|ing)|purchase(?!\s+history\b)|order(?:ed|ing)|order\s+(?:an?|the|it|now|some|me|one|two|three|\d+\s+[a-z]+)|check(?:ing|ed)?[\s-]+out|(?<!^(?:the\s+)?|\b(?:at|on|in)\s+(?:the\s+)?)checkout|withdraw\w*|spend\w*|upgrad\w*|submi\w*|complet\w*|finali[sz]\w*|finish\w*|confirm\w*|process\w*|proceed\w*|continu\w*|success\w*|accept\w*|approv\w*|authori[sz]\w*|charg\w*|debit\w*|deduct\w*|transfer\w*|transact\w*|settl\w*|book(?:ed|ing)?|reserv\w*|subscri\w*|donat\w*|renew\w*|refund\w*|sen[dt]|sending|creat\w*|make|makes|made|making|done|new|click\w*|press\w*|tap\w*|hit|push\w*|select\w*|enter\w*|fill\w*|typ(?:e|es|ed|ing)|add(?:s|ed|ing)?|to|by|via|upon|following|through|using|with|having)\b/i;
+
+function onlyReads(description: string): boolean {
+    const parts = description.split(PART_END).map((p) => p.trim()).filter(Boolean);
+    return parts.every((p) => READS.test(p) && !ACTS.test(p.replace(READS, "")));
+}
+
+const CARD_NUMBER =
+    "We don’t build tests from a description with a full card number in it. Leave the number out, and put your payment provider’s test card in Notes for the AI (Settings, General).";
 
 /** A data-changing HTTP call named in the sentence ("POST /orders"). */
 const CHANGING_CALL = /\b(POST|PUT|PATCH|DELETE)\s+\//i;
@@ -70,8 +96,10 @@ export function misuseRefusal(description: string): string | undefined {
 export function refusalFor(description: string, opts: { allowChanges: boolean }): string | undefined {
     for (const rule of RULES) {
         if (rule.onlyWhenChangesOff && opts.allowChanges) continue;
+        if (rule.id === "payment" && onlyReads(description)) continue;
         if (rule.re.test(description)) return rule.reason;
     }
+    if (opts.allowChanges && hasCardNumber(description) && RULES.some((r) => r.id === "payment" && r.re.test(description))) return CARD_NUMBER;
     if (!opts.allowChanges && changesDataCall(description)) {
         return "That call sends data to the application, and tests that change data are switched off for this project. Switch them on when you analyze the application, or describe a call that only reads (GET).";
     }
