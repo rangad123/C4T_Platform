@@ -108,6 +108,9 @@ describe("analyseBug", () => {
         expect(rec(kept, "severity").confidence).toBe(kept.aiConfidence);
         expect(rec(kept, "priority").confidence).toBe(kept.aiConfidence);
         expect(kept.aiConfidence).toBeLessThan(95);
+        // The same High, but the AI is under 50% sure: its view does not count, so the rules decided, whatever its other answers' confidence.
+        const unsure = await analyseBug(input({ llm: scripted([], { ...noFlags, SEVERITY: item({ severity: "HIGH" }, 45) }).llm, bug: bug({ id: "b1", number: 1, severity: "high" }) }));
+        expect([unsure.severity, rec(unsure, "severity").model, rec(unsure, "severity").confidence]).toEqual(["high", null, unsure.aiConfidence]);
         // The card names who decided: the AI where its view gave the value, the triage rules where they overruled it.
         expect([rec(agreed, "severity").model, rec(agreed, "priority").model]).toEqual(["scripted", "scripted"]);
         expect([rec(kept, "severity").model, rec(kept, "priority").model]).toEqual([null, null]);
