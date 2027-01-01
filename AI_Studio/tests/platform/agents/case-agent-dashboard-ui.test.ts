@@ -277,7 +277,8 @@ describe("the outcome page of a Test Case Generation project", () => {
         await dashboard(store);
         const o = (await api("GET", `/api/projects/${store}/outcome`)).body;
         expect(o.caseAgent).toBe(true);
-        // Open every node and count them.
+        // Open every node and count them, once the tree is drawn: count() does not wait, and 0 closed nodes would end the loop at once.
+        await pwExpect(page.locator('.ot-item[aria-expanded="false"]').first()).toBeVisible();
         for (let i = 0; i < 20; i++) {
             const closed = page.locator('.ot-item[aria-expanded="false"] > .ot-row .ot-chev');
             if ((await closed.count()) === 0) break;
