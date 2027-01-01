@@ -6,7 +6,7 @@ import type { Page } from "@playwright/test";
 import { describe, expect, it } from "vitest";
 import { notReachedReason, stayedStep } from "../../../src/engine/a11y/specs.js";
 import { renderScript } from "../../../src/engine/generators/index.js";
-import { loadHealthRuntime, type HealthCheck } from "../../../src/engine/health/checks.js";
+import { healthCheckOf, loadHealthRuntime, type HealthCheck } from "../../../src/engine/health/checks.js";
 import { SETTLE_HELPER_SOURCE } from "../../../src/engine/responsive/settle.js";
 import { TestSpecSchema } from "../../../src/engine/spec/schema.js";
 import { VISION_HELPER_SOURCE } from "../../../src/engine/vision/capture.js";
@@ -107,6 +107,28 @@ describe("health checks judge the page's own site", () => {
         const widget = "https://widget.chat.test/w.js";
         const frameDoc = response("https://www.youtube.com/embed/x", 200, "document", `<script src="${widget}"></script>`, { name: "frame" });
         expect(await check("https://app.acme.test", "https://app.acme.test/", "noConsoleErrors", [["response", doc], ["response", frameDoc], ["console", consoleError("widget error", widget)]])).toBeUndefined();
+    });
+
+    it("count only scripts and styles of such a host: a vendor's pictures and calls are not this site's, and its script is said as another host's", async () => {
+        const doc = response("https://shop.test/", 200, "document", '<script src="https://vendor.test/w.js"></script>');
+        const fails = (type: string, ...more: Array<[string, unknown]>) => check("https://shop.test", "https://shop.test/", "noFailedRequests", [["response", doc], ["response", response("https://vendor.test/x", 500, type)], ...more]);
+        for (const type of ["image", "fetch", "xhr"]) expect(await fails(type), type).toBeUndefined();
+        expect(await fails("stylesheet")).toContain("1 request to this site failed\n- [high] GET vendor.test/x returned HTTP 500");
+        const script = await fails("script");
+        expect(script).toBe("Page health check failed: 1 script from another host did not load\n- [high] Script from another host: GET vendor.test/x returned HTTP 500");
+        expect(healthCheckOf(script!)).toBe("noFailedRequests");
+        expect(await fails("script", ["response", response("https://shop.test/api", 500)])).toContain("1 request to this site failed and 1 script from another host did not load");
+    });
+
+    it("do not list a resource blocked for being insecure again as a failed request; another failure stays", async () => {
+        const request = (url: string, errorText = "") => ({ url: () => url, method: () => "GET", resourceType: () => "script", failure: () => ({ errorText }) });
+        const events: Array<[string, unknown]> = [
+            ["request", request("http://shop.test/old.js")],
+            ["requestfailed", request("http://shop.test/old.js", "mixed-content")],
+            ["requestfailed", request("https://shop.test/app.js", "net::ERR_CONNECTION_REFUSED")],
+        ];
+        expect(await check("https://shop.test", "https://shop.test/", "noMixedContent", events)).toContain("- [medium] http://shop.test/old.js");
+        expect(await check("https://shop.test", "https://shop.test/", "noFailedRequests", events)).toBe("Page health check failed: 1 request to this site failed\n- [high] GET /app.js failed (net::ERR_CONNECTION_REFUSED)");
     });
 
     it("follow a link's redirect within the site and judge where it lands", async () => {
