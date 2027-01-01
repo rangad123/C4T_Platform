@@ -1,9 +1,9 @@
 import { CalendarClock, History } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { PreflightResult } from "../../api";
 import { firstBlocker } from "../../../../src/engine/preflight/types.js";
 import { ProjectHub, type HubSection } from "../../components/ProjectHub";
-import { Badge, Callout, EmptyState, ErrorState, ListSkeleton } from "../../components/ui";
+import { Badge, Callout, Disclosure, EmptyState, ErrorState, ListSkeleton } from "../../components/ui";
 import { friendlyError, isActive } from "../../lib/labels";
 import { BadgeKey } from "../../components/Tooltip";
 import { useFetch } from "../../lib/hooks";
@@ -15,7 +15,7 @@ import { RunDetail } from "../runs/RunDetail";
 import { RelTime } from "../runs/RunTime";
 import type { AgentDetail, AgentId } from "../testing-agents/testing-agents";
 import { AgentDefaults } from "./AgentSettings";
-import { AGENT_VIEWS } from "./registry";
+import { AGENT_VIEWS, type AgentView } from "./registry";
 import { AgentReportView } from "./report/AgentReportView";
 import { PreflightCheck, RunAgentLink, RunBlocker } from "./Preflight";
 import { RunStatus } from "./RunStatus";
@@ -59,8 +59,13 @@ export function AgentPage({ id, agentId, tab, runId }: { id: string; agentId: st
                     {/* Where it stopped, why, what to do next, and Retry from the failed step (sheet 34.4, 34.5, 35.3, 35.7). */}
                     {agentId !== "test-generation" && a!.status === "failed" && a!.lastRun && <RunFailed projectId={id} agentId={agentId} job={a!.lastRun} title="The last run failed" onStarted={() => void ws.reload()} />}
                     {/* The report first (summary, key findings, what to do next), refetched when a run ends; the full outcome below it. */}
-                    {view && <AgentReportView key={`${a!.runs}-${a!.status}`} projectId={id} agentId={agentId} />}
-                    {view ? <view.Outcome projectId={id} /> : <NotShownYet name={a!.name} />}
+                    {view ? (
+                        <WithReport view={view} report={(a!.runs > 0 || !view.reportBelow) && <AgentReportView key={`${a!.runs}-${a!.status}`} projectId={id} agentId={agentId} />}>
+                            <view.Outcome projectId={id} />
+                        </WithReport>
+                    ) : (
+                        <NotShownYet name={a!.name} />
+                    )}
                     {/* What a check agent found, to Confirm, call Not a bug or file as an issue; shown only when it found any. */}
                     {/* Keyed like the report: it reads once, so a run that ends while the page is open would not show what it found. */}
                     {agentId !== "test-generation" && <CandidateFindings key={`${a!.runs}-${a!.status}`} projectId={id} agentId={agentId} byRules={a!.lastRun?.byRules} explores={false} />}
@@ -76,8 +81,9 @@ export function AgentPage({ id, agentId, tab, runId }: { id: string; agentId: st
                     // Keyed by the run: Retry opens the new run's page, whose parts must not keep the failed run's answers.
                     <div className="stack" key={runId}>
                         <RunFailedOf projectId={id} agentId={agentId} jobId={runId} onStarted={() => void ws.reload()} />
-                        {view && <AgentReportView key={`${runId}-${a!.status}`} projectId={id} agentId={agentId} runId={runId} />}
-                        {view?.Run ? <view.Run projectId={id} jobId={runId} /> : <RunDetail id={id} jobId={runId} />}
+                        <WithReport view={view} report={view && <AgentReportView key={`${runId}-${a!.status}`} projectId={id} agentId={agentId} runId={runId} />}>
+                            {view?.Run ? <view.Run projectId={id} jobId={runId} /> : <RunDetail id={id} jobId={runId} />}
+                        </WithReport>
                         {/* What this run knew and reused (RunDetail has it already); it shows itself only when the run recorded something.
                             Not on a Test Case Generation run: its page shows only what it added to the tree (founder, case-agent-run-ui OLD_RUN_WORDS). */}
                         {view?.Run && agentId !== "test-generation" && <ExplorerKnowledge projectId={id} jobId={runId} />}
@@ -124,6 +130,21 @@ export function AgentPage({ id, agentId, tab, runId }: { id: string; agentId: st
                 hrefOf={(k) => routes.projectAgent(id, agentId, k as AgentTab)}
             />
         </RunBlocker.Provider>
+    );
+}
+
+/** An agent's report and its own screen: the report first, or folded below when the screen already says it all (AgentView.reportBelow). */
+function WithReport({ view, report, children }: { view: AgentView | null; report: ReactNode; children: ReactNode }) {
+    return view?.reportBelow ? (
+        <>
+            {children}
+            {report && <Disclosure label="Full report, to read or download">{report}</Disclosure>}
+        </>
+    ) : (
+        <>
+            {report}
+            {children}
+        </>
     );
 }
 

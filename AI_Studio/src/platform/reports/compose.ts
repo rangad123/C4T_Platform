@@ -36,6 +36,8 @@ export interface SectionBuilder<T, I extends EvidenceSource = EvidenceSource> {
     limitations(o: T, ev: I): Claim[];
     metrics(o: T): Record<string, number>;
     verdict(o: T): Verdict;
+    /** Its findings are already one per problem: no patterns are looked for among them. */
+    grouped?: boolean;
 }
 
 export interface Analysis {
@@ -175,7 +177,7 @@ export async function composeAgentReport<I extends EvidenceSource>(ctx: AgentOut
     if (!builder) draft.sections.push(resultsFallback(headlineLine, runIds));
 
     // Analysis (patterns, causes, priorities): its sections join, its recommendations lead, its impact fills the findings that lack one.
-    const analysis = parts.analyse?.(draft);
+    const analysis = builder?.grouped ? undefined : parts.analyse?.(draft);
     if (analysis) {
         draft.sections.push(...analysis.sections.filter((s) => !TOP_LEVEL_KINDS.has(s.kind)));
         draft.recommendations = [...analysis.recommendations, ...draft.recommendations];

@@ -69,8 +69,9 @@ describe("the Localization report", () => {
         const rows = Object.fromEntries(cov.table!.rows.map((row) => [row.cells.page, row.cells]));
         expect(rows["/about"]).toMatchObject({ checked: "de, en", review: 1 });
         expect(r.metrics).toMatchObject({ pages: 2, locales: 2, findingsToReview: 2 });
-        const list = r.sections.find((x) => x.id === "l10n-findings")!;
-        expect(list.claims[0]!.text).toContain("none of them fails the run");
+        expect(r.limitations.map((c) => c.text).join(" ")).toContain("not as a failed check");
+        // The key findings are the whole list: no second table of them, and no patterns among findings that are already one per problem.
+        expect(r.sections.filter((x) => x.claims.length || x.table).map((x) => x.id)).toEqual(["scope", "l10n-coverage"]);
         expect(JSON.stringify([r.sections.map((x) => [x.claims, x.table]), r.findings, r.limitations])).not.toMatch(/no problems found|defect/i);
     });
 

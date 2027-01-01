@@ -248,6 +248,7 @@ export default defineConfig({
             "tests/web/r9-l10n2-web-unit.test.tsx",
             // Round 10 (localization): pages in another spelling of a chosen language, the run log's count, newer runs decide, source-language problems.
             "tests/platform/agents/r10-l10n-unit.test.ts",
+            "tests/platform/agents/l10n-problems-unit.test.ts",
             "tests/platform/runner/runner-refused-unit.test.ts",
             "tests/platform/runner-install/runner-browsers-unit.test.ts",
             "tests/platform/runner-install/runner-kit-node-unit.test.ts",

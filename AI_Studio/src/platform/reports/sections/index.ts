@@ -23,6 +23,8 @@ export interface AgentSectionBuilder<T> {
     limitations(o: T, ev: EvidenceIndex): Claim[];
     metrics(o: T): Record<string, number>;
     verdict(o: T): Verdict;
+    /** Its findings are already one per problem, so the report looks for no patterns among them (analysis.ts). */
+    grouped?: boolean;
 }
 
 export const REPORT_SECTIONS: Record<AgentId, AgentSectionBuilder<any> | null> = {

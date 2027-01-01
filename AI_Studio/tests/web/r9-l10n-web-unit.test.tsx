@@ -105,22 +105,41 @@ describe("l10nfix-6: the source language moves only with a word", () => {
 
 describe("l10nfix-7: one row across languages", () => {
     beforeEach(() => answers.clear());
-    const row = (over: Record<string, unknown>) => ({ id: "f1", jobId: "j1", title: 'Text is cut off. "Bluesky (@firefox.com)"', detector: "checks/overflow@1", category: "layout", severity: "major", confidence: 1, confidenceLabel: "high", page: "/de/", route: "/", where: [{ page: "/de/", route: "/" }], locale: "de", locales: ["de"], sourceToo: false, element: ".bluesky", expected: "fits", actual: "cut off", evidence: [], steps: [], shots: [], missingShots: 0, ...over });
+    const row = (over: Record<string, unknown>) => ({ id: "f1", jobId: "j1", title: 'Text is cut off. "Bluesky (@firefox.com)"', detector: "checks/overflow@1", category: "layout", severity: "major", confidence: 1, confidenceLabel: "high", page: "/de/", route: "/", where: [{ page: "/de/", route: "/" }], locale: "de", locales: ["de"], sourceToo: false, quiet: false, what: "The box is too small for its text.", fix: "Allow wrapping.", examples: [], element: ".bluesky", expected: "fits", actual: "cut off", evidence: [], steps: [], shots: [], missingShots: 0, ...over });
     const outcome = (findings: unknown[]) => {
         answers.set("/projects/p1/workspace/localization/runs", { data: [] });
         answers.set("/projects/p1/workspace/localization/outcome", { data: { runs: 1, locales: ["en-US", "de", "fr"], baselineLocale: "en-US", pages: [], findings, notes: [] } });
         return text(createElement(view.Outcome, { projectId: "p1" }));
     };
 
-    it("lists every language of the row, and says the source shows it too", () => {
+    it("a row the source shows too is under its own heading, with every language", () => {
         const out = outcome([row({ locales: ["de", "fr", "en-US"], sourceToo: true })]);
-        expect(out).toContain("<dt>Languages (3)</dt><dd>de, fr, en-US</dd>");
-        expect(out).toContain("Also in the source language (en-US), so the translation did not cause it: more likely the page&#x27;s own layout.");
+        expect(out).toContain("de, fr, en-US · 1 page");
+        expect(out).toContain("Also in the source language (1)");
+        expect(out).toContain("The translation did not cause this: look at the page’s own design.");
+        expect(out).not.toContain("Start here");
     });
 
-    it("a row only in a translation says nothing about the source", () => {
+    it("a row only in a translation comes first and says nothing about the source causing it", () => {
         const out = outcome([row({})]);
-        expect(out).toContain("<dt>Language</dt><dd>de</dd>");
-        expect(out).not.toContain("source language (en-US)");
+        expect(out).toContain("1 thing to look at");
+        expect(out).toContain("Start here (1)");
+        expect(out).toContain("Only in a translation: the source language (en-US) does not show it.");
+        expect(out).not.toContain("Also in the source language");
+    });
+
+    it("what a reader most likely does not see is folded, and is not one of the things to look at", () => {
+        const out = outcome([row({ quiet: true, sourceToo: true })]);
+        expect(out).toContain("Nothing to look at");
+        expect(out).toContain("Probably fine today (1)");
+        expect(out).not.toContain("Also in the source language");
+    });
+
+    it("says what the problem means, what to do, and each text with its language; what an engineer needs is under Technical details", () => {
+        const out = outcome([row({ examples: [{ text: "Lang", locale: "de", page: "/de/", element: "a" }, { text: "Longue", locale: "fr", page: "/fr/", element: "b" }] })]);
+        const [plain, technical] = out.split("Technical details") as [string, string];
+        for (const said of ["The box is too small for its text.", "Allow wrapping.", "“Lang”", "“Longue”"]) expect(plain).toContain(said);
+        for (const detail of [".bluesky", "cut off</dd>", "“Longue” on /fr/"]) expect(technical).toContain(detail);
+        expect(plain.split("<summary>").at(-1)).not.toContain(".bluesky");
     });
 });
