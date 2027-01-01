@@ -28,7 +28,7 @@
 import type { Platform } from "../bootstrap.js";
 import type { CaseOutcome, CaseOutcomeCase, CaseOutcomePage, CaseOutcomePriority, CaseOutcomeRun, CaseOutcomeRunStatus, CaseOutcomeTreeNode } from "./outcome-types.js";
 import { caseDataOf } from "../../engine/spec/schema.js";
-import { likeness, mayBeSame, SAME_PAGE_MATCH, wordsOfCase, type CaseWords } from "../../engine/manual/case-similarity.js";
+import { likeness, mayBeSame, OTHER_PAGE_MATCH, SAME_PAGE_MATCH, wordsOfCase, type CaseWords } from "../../engine/manual/case-similarity.js";
 import { isCaseAgentProject } from "./agent.js";
 import { loadStoredPlan } from "../explore/plan-store.js";
 import type { JobRow } from "../repo.js";
@@ -134,14 +134,20 @@ const later = <C extends Omit<CaseOutcomeCase, "id">>(had: C, c: Omit<CaseOutcom
 });
 
 /**
- * Marks the cases that may be the same as another of their page (or area), on both. Best pairs first; a case points back to one earlier
+ * Marks the cases that may be the same as another, on both: of their page (or area), and what one run wrote again on another page. Best pairs first; a case points back to one earlier
  * case, and only one case of a run points to the same one: a run does not write one check twice in two wordings as a rule.
  */
 function markAlike(cases: ReadonlyMap<string, CaseOutcomeCase>, runsOf: ReadonlyMap<string, readonly number[]>): void {
-    const byPlace = new Map<string, Array<{ c: CaseOutcomeCase; runs: readonly number[]; words: CaseWords }>>();
+    const link = (a: CaseOutcomeCase, b: CaseOutcomeCase) => {
+        if (b.maybeSame?.includes(a.id)) return;
+        b.maybeSame = [a.id, ...(b.maybeSame ?? [])];
+        a.maybeSame = [...(a.maybeSame ?? []), b.id];
+    };
+    type Alike = { c: CaseOutcomeCase; place: string; runs: readonly number[]; words: CaseWords };
+    const byPlace = new Map<string, Alike[]>();
     for (const [key, c] of cases) {
         const place = placeOf(key);
-        byPlace.set(place, [...(byPlace.get(place) ?? []), { c, runs: runsOf.get(key) ?? [], words: wordsOfCase({ ...c, page: place }) }]);
+        byPlace.set(place, [...(byPlace.get(place) ?? []), { c, place, runs: runsOf.get(key) ?? [], words: wordsOfCase({ ...c, page: place }) }]);
     }
     for (const list of byPlace.values()) {
         const pairs = list.flatMap((b, j) =>
@@ -157,8 +163,22 @@ function markAlike(cases: ReadonlyMap<string, CaseOutcomeCase>, runsOf: Readonly
             if (placed.has(b) || b.runs.some((r) => from.has(r))) continue;
             placed.add(b);
             pointedAt.set(a, new Set([...from, ...b.runs]));
-            b.c.maybeSame = [a.c.id, ...(b.c.maybeSame ?? [])];
-            a.c.maybeSame = [...(a.c.maybeSame ?? []), b.c.id];
+            link(a.c, b.c);
+        }
+    }
+    // What one run planned again from another page for the same requirement (a header search, a sign-in; planner.ts `repeats`): each points to
+    // the first of them.
+    const byRun = new Map<string, Alike[]>();
+    for (const list of byPlace.values()) for (const x of list) for (const r of x.runs) {
+        const k = `${r}\u0000${refsOf(x.c.requirement).sort().join()}`;
+        byRun.set(k, [...(byRun.get(k) ?? []), x]);
+    }
+    for (const list of byRun.values()) {
+        const firsts: Alike[] = [];
+        for (const b of list) {
+            const a = firsts.find((f) => f.place !== b.place && likeness(f.words, b.words) >= OTHER_PAGE_MATCH);
+            if (a) link(a.c, b.c);
+            else firsts.push(b);
         }
     }
 }

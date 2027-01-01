@@ -278,9 +278,9 @@ describe("the comment's text", () => {
 describe("letting the AI set Severity and Priority", () => {
     // Filed Medium / 3; the AI suggests High (severity) and P1 (= 2), each with the confidence given.
     const filed = () => workItem({ fields: { "Microsoft.VSTS.Common.Severity": "3 - Medium", "Microsoft.VSTS.Common.Priority": 3 } });
-    const sure = (severity: number, priority: number) => {
+    const sure = (severity: number, priority: number, model: string | null = "m") => {
         const a = analysis();
-        return { ...a, recommendations: a.recommendations.map((r) => (r.kind === "severity" ? { ...r, confidence: severity } : r.kind === "priority" ? { ...r, confidence: priority } : r)) };
+        return { ...a, recommendations: a.recommendations.map((r) => (r.kind === "severity" ? { ...r, model, confidence: severity } : r.kind === "priority" ? { ...r, model, confidence: priority } : r)) };
     };
     const SEV = "/fields/Microsoft.VSTS.Common.Severity";
     const PRI = "/fields/Microsoft.VSTS.Common.Priority";
@@ -309,6 +309,12 @@ describe("letting the AI set Severity and Priority", () => {
         expect(both.ops.find((o) => o.path === PRI)?.value).toBe(2);
         expect(both.comment).toContain("- Priority: 3 → 2 (set by the AI, 90%)");
         for (const o of both.ops) expect(o.path).not.toMatch(/System\.State/);
+    });
+
+    it("never sets a value the triage rules decided, however sure", () => {
+        const { out } = plan({ item: filed(), analysis: sure(95, 95, null), setFields: true });
+        expect([opAt(out.ops, SEV), opAt(out.ops, PRI)]).toEqual([undefined, undefined]);
+        expect(out.comment).toContain("- Severity: High (confidence 95%)");
     });
 
     it("leaves a field that already has the value, or that the work item does not have", () => {

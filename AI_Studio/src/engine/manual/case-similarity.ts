@@ -11,6 +11,7 @@
  *
  * Between runs SAME_PAGE_MATCH only decides which number a case gets (platform/cases/outcome.ts). No case is merged on it: a score cannot
  * tell a rewording from a case that differs by one word, so two alike cases both stay and are marked (owner 2027-01-01, `mayBeSame`).
+ * OTHER_PAGE_MATCH does the same for what one run wrote again from another page.
  */
 import { wordsOf } from "../requirements/index.js";
 

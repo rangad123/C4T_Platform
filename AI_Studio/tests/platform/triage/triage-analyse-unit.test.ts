@@ -102,12 +102,12 @@ describe("analyseBug", () => {
         expect(rec(agreed, "severity").confidence).toBe(80);
         expect(rec(agreed, "priority").confidence).toBe(60);
         expect(rec(agreed, "priority").rationale).toBe("The priority model suggests P2 from the severity. The AI said: Because.");
-        // DATA_LOSS keeps it Critical against the AI's High: the rules decided, so the AI's 80% is not shown as the suggestion's.
-        const kept = await analyseBug(input({ llm: scripted().llm }));
+        // DATA_LOSS keeps it Critical against the AI's High: the rules decided, so the AI's 95% is not shown as the suggestion's.
+        const kept = await analyseBug(input({ llm: scripted([], { ...ANALYSIS, SEVERITY: { ...ANALYSIS.SEVERITY, confidence: 95 } }).llm }));
         expect(kept.severity).toBe("critical");
         expect(rec(kept, "severity").confidence).toBe(kept.aiConfidence);
         expect(rec(kept, "priority").confidence).toBe(kept.aiConfidence);
-        expect(kept.aiConfidence).not.toBe(80);
+        expect(kept.aiConfidence).toBeLessThan(95);
         // The card names who decided: the AI where its view gave the value, the triage rules where they overruled it.
         expect([rec(agreed, "severity").model, rec(agreed, "priority").model]).toEqual(["scripted", "scripted"]);
         expect([rec(kept, "severity").model, rec(kept, "priority").model]).toEqual([null, null]);
