@@ -15,10 +15,10 @@ const PHONE_TOOLING = /fake-adb|fake-emulator|fake-taqwright|fake-xcrun|memory-d
 /** The files listed in the fast config (its `include` strings). */
 export function fastFiles(root = ROOT) {
     const text = fs.readFileSync(path.join(root, "vitest.fast.config.ts"), "utf8");
-    return [...new Set([...text.matchAll(/["'](tests\/[^"'*]+\.test\.ts)["']/g)].map((m) => m[1]))].sort();
+    return [...new Set([...text.matchAll(/["'](tests\/[^"'*]+\.test\.tsx?)["']/g)].map((m) => m[1]))].sort();
 }
 
-/** Every test file the default config runs (tests/**\/*.test.ts), as forward-slash paths relative to the repository. */
+/** Every test file the default config runs (tests/**\/*.test.ts and .tsx), as forward-slash paths relative to the repository. */
 export function allFiles(root = ROOT) {
     const out = [];
     const walk = (dir) => {
@@ -26,7 +26,7 @@ export function allFiles(root = ROOT) {
             const rel = `${dir}/${e.name}`;
             if (e.isDirectory()) {
                 if (e.name !== "fixtures" && e.name !== "node_modules") walk(rel);
-            } else if (e.name.endsWith(".test.ts")) out.push(rel);
+            } else if (/\.test\.tsx?$/.test(e.name)) out.push(rel);
         }
     };
     walk("tests");
