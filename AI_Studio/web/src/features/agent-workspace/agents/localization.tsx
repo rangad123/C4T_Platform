@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronRight, Languages, Sparkles } from "lucide-react";
+import { ArrowLeft, Languages, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { artifactUrl, type Job } from "../../../api";
 import { BadgeKey } from "../../../components/Tooltip";
@@ -13,6 +13,7 @@ import type { AgentView } from "../registry";
 import type { AgentSettingsAnswer } from "../AgentSettings";
 import { RunProgress } from "../RunStatus";
 import { RunAgentLink } from "../Preflight";
+import { plural, ResultCard, ResultGroup, ResultList, type ResultRow } from "../Results";
 
 const ID = "localization";
 
@@ -93,14 +94,13 @@ const pagesLine = (f: Finding) => {
     return pages.slice(0, PAGES_SHOWN).join(", ") + (pages.length > PAGES_SHOWN ? ` and ${pages.length - PAGES_SHOWN} more` : "");
 };
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /** Pictures and texts shown when a problem opens; the rest are under its technical details, up to EXAMPLES_SHOWN texts. */
 const SHOTS_SHOWN = 2;
 const TEXTS_SHOWN = 6;
 const EXAMPLES_SHOWN = 50;
 
 /** One problem: closed, what it is and where; open, what it means, what to do and a picture; under that, what an engineer needs to find it. */
-function FindingItem({ f }: { f: Finding }) {
+function rowOf(f: Finding): ResultRow {
     const alt = `${f.where.length > 1 ? "One of its pages" : (f.page ?? "The page")} in ${f.locale}`;
     const shots = (ids: string[]) => (
         <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
@@ -109,106 +109,83 @@ function FindingItem({ f }: { f: Finding }) {
             ))}
         </div>
     );
-    return (
-        <li style={{ borderTop: "1px solid var(--border-subtle)" }} data-testid="l10n-finding">
-            <details className="disclosure">
-                <summary>
-                    <ChevronRight size={16} className="chev" aria-hidden style={{ flexShrink: 0 }} />
-                    <span style={{ flex: 1, minWidth: 0 }}>
-                        <span style={{ display: "block", color: "var(--text-primary)", overflowWrap: "anywhere" }}>{f.title}</span>
-                        <span className="t-meta">
-                            {f.locales.join(", ")} · {plural(f.where.length, "page")}
-                            {f.confidenceLabel === "low" && " · Low confidence"}
-                        </span>
-                    </span>
-                    {!f.quiet && <Badge tone={SEV[f.severity].tone}>{SEV[f.severity].label}</Badge>}
-                </summary>
-                <div className="inner stack-sm">
-                    <p style={{ margin: 0, overflowWrap: "anywhere" }}>{f.what ?? `Expected: ${f.expected}. Found: ${f.actual}.`}</p>
-                    {f.examples.length > 1 && (
-                        <ul style={{ margin: 0, paddingLeft: 20 }} aria-label="The texts">
-                            {f.examples.slice(0, TEXTS_SHOWN).map((e) => (
-                                <li key={`${e.locale}-${e.text}`} style={{ overflowWrap: "anywhere" }}>
-                                    “{e.text}” <span className="t-meta">{e.locale}</span>
-                                </li>
-                            ))}
-                            {f.examples.length > TEXTS_SHOWN && <li className="t-meta">and {f.examples.length - TEXTS_SHOWN} more</li>}
-                        </ul>
+    return {
+        id: f.id,
+        title: f.title,
+        where: `${f.locales.join(", ")} · ${plural(f.where.length, "page")}${f.confidenceLabel === "low" ? " · Low confidence" : ""}`,
+        badge: f.quiet ? undefined : SEV[f.severity],
+        what: (
+            <div className="stack-sm">
+                <p style={{ margin: 0 }}>{f.what ?? `Expected: ${f.expected}. Found: ${f.actual}.`}</p>
+                {f.examples.length > 1 && (
+                    <ul style={{ margin: 0, paddingLeft: 20 }} aria-label="The texts">
+                        {f.examples.slice(0, TEXTS_SHOWN).map((e) => (
+                            <li key={`${e.locale}-${e.text}`}>
+                                “{e.text}” <span className="t-meta">{e.locale}</span>
+                            </li>
+                        ))}
+                        {f.examples.length > TEXTS_SHOWN && <li className="t-meta">and {f.examples.length - TEXTS_SHOWN} more</li>}
+                    </ul>
+                )}
+            </div>
+        ),
+        fix: f.fix,
+        extra: f.shots.length > 0 && shots(f.shots.slice(0, SHOTS_SHOWN)),
+        details: (
+            <>
+                <dl className="ws-inputs">
+                    <dt>{f.where.length > 1 ? `Pages (${f.where.length})` : "Page"}</dt>
+                    <dd className="mono" style={{ overflowWrap: "anywhere" }}>
+                        {f.where.length > 1 ? pagesLine(f) : (f.page ?? "No page named")}
+                    </dd>
+                    {f.element && (
+                        <>
+                            <dt>Element</dt>
+                            <dd className="mono" style={{ overflowWrap: "anywhere" }}>
+                                {f.element}
+                            </dd>
+                        </>
                     )}
-                    {f.fix && (
-                        <p style={{ margin: 0 }}>
-                            <strong>What to do:</strong> {f.fix}
-                        </p>
-                    )}
-                    {f.shots.length > 0 && shots(f.shots.slice(0, SHOTS_SHOWN))}
-                    <Disclosure label="Technical details">
-                        <div className="stack-sm">
-                            <dl className="ws-inputs">
-                                <dt>{f.where.length > 1 ? `Pages (${f.where.length})` : "Page"}</dt>
-                                <dd className="mono" style={{ overflowWrap: "anywhere" }}>
-                                    {f.where.length > 1 ? pagesLine(f) : (f.page ?? "No page named")}
-                                </dd>
-                                {f.element && (
-                                    <>
-                                        <dt>Element</dt>
-                                        <dd className="mono" style={{ overflowWrap: "anywhere" }}>
-                                            {f.element}
-                                        </dd>
-                                    </>
-                                )}
-                                <dt>Expected</dt>
-                                <dd style={{ overflowWrap: "anywhere" }}>{f.expected}</dd>
-                                <dt>Actual</dt>
-                                <dd style={{ overflowWrap: "anywhere" }}>{f.actual}</dd>
-                                <dt>Confidence</dt>
-                                <dd>{cap(f.confidenceLabel)}</dd>
-                            </dl>
-                            {f.examples.length > 1 && (
-                                <ul className="t-secondary" style={{ margin: 0, paddingLeft: 20 }} aria-label="Where each text is">
-                                    {f.examples.slice(0, EXAMPLES_SHOWN).map((e) => (
-                                        <li key={`${e.locale}-${e.text}`} style={{ overflowWrap: "anywhere" }}>
-                                            “{e.text}” on {e.page ?? "no page named"}: <span className="mono">{e.element ?? "no element named"}</span>
-                                        </li>
-                                    ))}
-                                    {f.examples.length > EXAMPLES_SHOWN && <li>and {f.examples.length - EXAMPLES_SHOWN} more</li>}
-                                </ul>
-                            )}
-                            {f.evidence.length > 0 && (
-                                <ul className="t-secondary" style={{ margin: 0, paddingLeft: 20 }} aria-label="Evidence">
-                                    {f.evidence.map((e, n) => (
-                                        <li key={n} style={{ overflowWrap: "anywhere" }}>
-                                            {e.summary}
-                                        </li>
-                                    ))}
-                                </ul>
-                            )}
-                            {f.steps.length > 0 && (
-                                <ol className="t-secondary" style={{ margin: 0, paddingLeft: 20 }} aria-label="Steps to see it again">
-                                    {f.steps.map((s, n) => (
-                                        <li key={n} style={{ overflowWrap: "anywhere" }}>
-                                            {s}
-                                        </li>
-                                    ))}
-                                </ol>
-                            )}
-                            {f.shots.length > SHOTS_SHOWN && shots(f.shots.slice(SHOTS_SHOWN))}
-                            {f.missingShots > 0 && <span className="t-meta">{f.missingShots === 1 ? "1 picture was" : `${f.missingShots} pictures were`} not kept.</span>}
-                        </div>
-                    </Disclosure>
-                </div>
-            </details>
-        </li>
-    );
-}
-
-function FindingList({ findings }: { findings: Finding[] }) {
-    return (
-        <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
-            {findings.map((f) => (
-                <FindingItem key={f.id} f={f} />
-            ))}
-        </ul>
-    );
+                    <dt>Expected</dt>
+                    <dd style={{ overflowWrap: "anywhere" }}>{f.expected}</dd>
+                    <dt>Actual</dt>
+                    <dd style={{ overflowWrap: "anywhere" }}>{f.actual}</dd>
+                    <dt>Confidence</dt>
+                    <dd>{cap(f.confidenceLabel)}</dd>
+                </dl>
+                {f.examples.length > 1 && (
+                    <ul className="t-secondary" style={{ margin: 0, paddingLeft: 20 }} aria-label="Where each text is">
+                        {f.examples.slice(0, EXAMPLES_SHOWN).map((e) => (
+                            <li key={`${e.locale}-${e.text}`} style={{ overflowWrap: "anywhere" }}>
+                                “{e.text}” on {e.page ?? "no page named"}: <span className="mono">{e.element ?? "no element named"}</span>
+                            </li>
+                        ))}
+                        {f.examples.length > EXAMPLES_SHOWN && <li>and {f.examples.length - EXAMPLES_SHOWN} more</li>}
+                    </ul>
+                )}
+                {f.evidence.length > 0 && (
+                    <ul className="t-secondary" style={{ margin: 0, paddingLeft: 20 }} aria-label="Evidence">
+                        {f.evidence.map((e, n) => (
+                            <li key={n} style={{ overflowWrap: "anywhere" }}>
+                                {e.summary}
+                            </li>
+                        ))}
+                    </ul>
+                )}
+                {f.steps.length > 0 && (
+                    <ol className="t-secondary" style={{ margin: 0, paddingLeft: 20 }} aria-label="Steps to see it again">
+                        {f.steps.map((s, n) => (
+                            <li key={n} style={{ overflowWrap: "anywhere" }}>
+                                {s}
+                            </li>
+                        ))}
+                    </ol>
+                )}
+                {f.shots.length > SHOTS_SHOWN && shots(f.shots.slice(SHOTS_SHOWN))}
+                {f.missingShots > 0 && <span className="t-meta">{f.missingShots === 1 ? "1 picture was" : `${f.missingShots} pictures were`} not kept.</span>}
+            </>
+        ),
+    };
 }
 
 /** What the last run could not check: how much, and what went wrong only when asked (the sentence is agent-outcomes/localization.ts scanNote). */
@@ -277,49 +254,43 @@ function OutcomeBody({ projectId, run }: { projectId: string; run?: string }) {
         <div className="stack" data-testid="l10n-outcome">
             {active && progress}
             {notes}
-            <section className="card card-pad stack" aria-labelledby="l10n-findings" data-testid="l10n-findings">
-                <div className="stack-sm">
-                    <h3 className="t-section" id="l10n-findings" style={{ margin: 0 }}>
-                        {now ? `${plural(now, "thing")} to look at` : "Nothing to look at"}
-                    </h3>
-                    <p className="t-secondary" style={{ margin: 0 }} data-testid="l10n-tested">
+            <ResultCard
+                id="l10n-findings"
+                testId="l10n-findings"
+                title={now ? `${plural(now, "thing")} to look at` : "Nothing to look at"}
+                summaryTestId="l10n-tested"
+                summary={
+                    <>
                         Checked: {plural(o.pages.length, "page")} in {plural(checkedIn.length, "language")} ({checkedIn.join(", ")}).
                         {now ? " Each one is for a person to judge; none of it is a failed test." : ""}
-                    </p>
-                </div>
-                {first.length > 0 && (
-                    <div className="stack-sm" data-testid="l10n-first">
-                        <h4 className="t-card" style={{ margin: 0 }}>
-                            Start here ({first.length})
-                        </h4>
-                        <p className="t-meta" style={{ margin: 0 }}>
-                            Only in a translation{o.baselineLocale ? `: the source language (${o.baselineLocale}) does not show ${first.length === 1 ? "it" : "them"}` : ""}.
-                        </p>
-                        <FindingList findings={first} />
-                    </div>
-                )}
-                {source.length > 0 && (
-                    <div className="stack-sm" data-testid="l10n-source-too">
-                        <h4 className="t-card" style={{ margin: 0 }}>
-                            Also in the source language ({source.length})
-                        </h4>
-                        <p className="t-meta" style={{ margin: 0 }}>
-                            The translation did not cause {source.length === 1 ? "this" : "these"}: look at the page’s own design.
-                        </p>
-                        <FindingList findings={source} />
-                    </div>
-                )}
+                    </>
+                }
+            >
+                <ResultGroup
+                    title="Start here"
+                    testId="l10n-first"
+                    rowTestId="l10n-finding"
+                    note={`Only in a translation${o.baselineLocale ? `: the source language (${o.baselineLocale}) does not show ${first.length === 1 ? "it" : "them"}` : ""}.`}
+                    rows={first.map(rowOf)}
+                />
+                <ResultGroup
+                    title="Also in the source language"
+                    testId="l10n-source-too"
+                    rowTestId="l10n-finding"
+                    note={`The translation did not cause ${source.length === 1 ? "this" : "these"}: look at the page’s own design.`}
+                    rows={source.map(rowOf)}
+                />
                 {quiet.length > 0 && (
                     <div data-testid="l10n-quiet">
                         <Disclosure label={`Probably fine today (${quiet.length})`}>
                             <p className="t-meta" style={{ margin: "0 0 12px" }}>
                                 A reader most likely sees nothing wrong here: text a few pixels taller than its box, or a place with no room for the longer text a translation often needs.
                             </p>
-                            <FindingList findings={quiet} />
+                            <ResultList rows={quiet.map(rowOf)} testId="l10n-finding" />
                         </Disclosure>
                     </div>
                 )}
-            </section>
+            </ResultCard>
             <section className="card card-pad" data-testid="l10n-grid">
                 <Disclosure label="Pages in each language">
                     <BadgeKey label="the grid’s words" entries={present.map((s) => ({ word: CELL[s].label, text: CELL[s].help }))} />
