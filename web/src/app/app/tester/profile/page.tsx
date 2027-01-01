@@ -363,6 +363,14 @@ const NOTICES: Record<string, NoticeCopy> = {
   'browser-added': { tone: 'success', message: 'Browser added.' },
   'browser-saved': { tone: 'success', message: 'Browser updated.' },
   'browser-removed': { tone: 'success', message: 'Browser removed.' },
+  'browser-version-mismatch': {
+    tone: 'error',
+    message: 'That version belongs to another browser. Pick a version of the browser you chose.',
+  },
+  'browser-duplicate': {
+    tone: 'error',
+    message: 'That browser and version are already on your profile.',
+  },
   'language-added': { tone: 'success', message: 'Language added.' },
   'language-removed': { tone: 'success', message: 'Language removed.' },
   'work-added': { tone: 'success', message: 'Role added.' },
@@ -432,6 +440,8 @@ export default async function TesterProfilePage({
     edit?: string
     view?: string
     notice?: string
+    /** The API's sentence for a generic `invalid` refusal (see `failureQuery`). */
+    detail?: string
     historyPage?: string
   }>
 }) {
@@ -669,7 +679,17 @@ export default async function TesterProfilePage({
       subtitle="What projects see when deciding whether to invite you, and how we reach you."
       tabs={<SectionTabs basePath="/app/tester/profile" tabs={SECTIONS} active={section} />}
     >
-      <Notice code={resolvedParams.notice} notices={NOTICES} />
+      <Notice
+        code={resolvedParams.notice}
+        notices={
+          resolvedParams.detail
+            ? {
+                ...NOTICES,
+                invalid: { tone: 'error', message: resolvedParams.detail.slice(0, 300) },
+              }
+            : NOTICES
+        }
+      />
 
       {!profile.user.emailVerifiedAt ? (
         <Panel

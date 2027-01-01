@@ -84,8 +84,9 @@ import {
   type TestCaseRow,
   type ProjectRatingRow,
   type BadgeOption,
+  testersToAssign,
 } from './constants'
-import type { ScenarioRow } from '@/lib/testing/workflow'
+import { CASE_PAGE_SIZE, casePageHref, type ScenarioRow } from '@/lib/testing/workflow'
 import { BarChart } from '@/components/admin/charts/BarChart'
 import { DonutChart } from '@/components/admin/charts/DonutChart'
 import {
@@ -167,6 +168,8 @@ export default async function ProjectDetailPage({
     buildId?: string
     /** Page of the Bugs tab. Named so it cannot collide with another list. */
     bugPage?: string
+    /** Page of the Test reports tab's cases. */
+    casePage?: string
     /** `build` narrows the Bugs tab to the active build; absent means all of them. */
     bugScope?: string
     /** The Bugs tab's own filters — see `ProjectBugFilters`. */
@@ -303,6 +306,7 @@ export default async function ProjectDetailPage({
   )
   const section = resolveSection(visibleSections, resolvedSearchParams.section)
   const bugPage = parsePage(resolvedSearchParams.bugPage)
+  const casePage = parsePage(resolvedSearchParams.casePage)
   /*
     ── WHY THE BUGS TAB SPANS THE PROJECT BY DEFAULT
 
@@ -388,8 +392,8 @@ export default async function ProjectDetailPage({
         : Promise.resolve(null),
       section === 'testing'
         ? loadList<TestCaseRow>('test-cases', {
-            page: 1,
-            limit: 50,
+            page: casePage,
+            limit: CASE_PAGE_SIZE,
             query: { buildId: activeBuildId },
           })
         : Promise.resolve({ error: 'forbidden' as const }),
@@ -536,9 +540,14 @@ export default async function ProjectDetailPage({
     'test-case-missing': { tone: 'error', message: 'That test case no longer exists.' },
     'test-case-forbidden': { tone: 'error', message: 'That test case is not yours to change.' },
     'test-case-failed': { tone: 'error', message: 'The test case could not be saved. Try again.' },
+    'test-case-assign-refused': { tone: 'error', message: 'The test case was not assigned.' },
     'material-invalid': {
       tone: 'error',
       message: 'That material was not accepted. Check the title and the file or link.',
+    },
+    'material-empty': {
+      tone: 'error',
+      message: 'Upload a document or paste a link — a material needs one of the two.',
     },
     'material-failed': {
       tone: 'error',
@@ -643,7 +652,7 @@ export default async function ProjectDetailPage({
       : resolvedSearchParams.notice === 'assignments-partial'
         ? {
             tone: 'warning',
-            message: `${plural(bulkCount)} updated. ${bulkFailed} could not be changed — reload to see where they stand. Someone who declined or was removed comes back only if the project has a free seat and they can still be assigned.`,
+            message: `${plural(bulkCount)} updated. ${bulkFailed} could not be changed — reload to see where they stand. Someone who declined or was removed comes back only if the project has a free seat and they can still be assigned. An invited tester is put to work only while the project takes testers and they can still be assigned.`,
           }
         : undefined
 
@@ -2320,6 +2329,7 @@ export default async function ProjectDetailPage({
                       <form action={removeMaterial}>
                         <input type="hidden" name="id" value={project.id} />
                         <input type="hidden" name="materialId" value={material.id} />
+                        <input type="hidden" name="buildId" value={activeBuildId} />
                         <ConfirmSubmit iconLeft="x" question={`Remove ${material.title}?`}>
                           Remove
                         </ConfirmSubmit>
@@ -2483,9 +2493,9 @@ export default async function ProjectDetailPage({
             ) : (
               <ul style={listResetStyle}>
                 {testCases.items.map((tc) => {
-                  const assignedIds = new Set(tc.assignments.map((a) => a.tester.id))
-                  const assignableTesters = project.assignments.filter(
-                    (a) => !assignedIds.has(a.tester.id),
+                  const assignableTesters = testersToAssign(
+                    project.assignments,
+                    new Set(tc.assignments.map((a) => a.tester.id)),
                   )
                   return (
                     <li
@@ -2556,7 +2566,7 @@ export default async function ProjectDetailPage({
                                 ))}
                               </ul>
                             )}
-                            {capabilities.canAssignTesters && assignableTesters.length > 0 ? (
+                            {capabilities.canManageTestCases && assignableTesters.length > 0 ? (
                               <form
                                 action={assignTestCase}
                                 style={{
@@ -2568,6 +2578,7 @@ export default async function ProjectDetailPage({
                                 <input type="hidden" name="id" value={project.id} />
                                 <input type="hidden" name="testCaseId" value={tc.id} />
                                 <input type="hidden" name="buildId" value={activeBuildId} />
+                                <input type="hidden" name="casePage" value={casePage} />
                                 <Select
                                   name="testerId"
                                   required
@@ -2643,6 +2654,15 @@ export default async function ProjectDetailPage({
                 })}
               </ul>
             )}
+            {'error' in testCases || testCases.meta.totalPages <= 1 ? null : (
+              <Pagination
+                page={testCases.meta.page}
+                totalPages={testCases.meta.totalPages}
+                total={testCases.meta.total}
+                limit={testCases.meta.limit}
+                hrefFor={(target) => casePageHref(detailPath, activeBuildId, target)}
+              />
+            )}
           </Panel>
 
           <Panel
@@ -2668,7 +2688,7 @@ export default async function ProjectDetailPage({
                         {sc._count.testCases} test case{sc._count.testCases === 1 ? '' : 's'}
                       </Caption>
                     </span>
-                    {capabilities.canAssignTesters ? (
+                    {capabilities.canManageTestCases ? (
                       <form action={deleteScenario}>
                         <input type="hidden" name="id" value={project.id} />
                         <input type="hidden" name="buildId" value={activeBuildId} />
@@ -2682,7 +2702,7 @@ export default async function ProjectDetailPage({
                 ))}
               </ul>
             )}
-            {capabilities.canAssignTesters ? (
+            {capabilities.canManageTestCases ? (
               <form
                 action={createScenario}
                 style={{
@@ -2705,7 +2725,7 @@ export default async function ProjectDetailPage({
             ) : null}
           </Panel>
 
-          {capabilities.canAssignTesters ? (
+          {capabilities.canManageTestCases ? (
             <Panel
               title="Add a test case"
               description="A scripted check testers on this build can be assigned to run."

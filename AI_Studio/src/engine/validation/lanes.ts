@@ -38,6 +38,20 @@ export function testAccountLane(t: { spec: { kind?: string; steps: unknown[]; te
     return t.spec.testData?.signInAs ? roleLane(t.spec.testData.signInAs) : mainAccount ? "main" : undefined;
 }
 
+/** A script's own limit as the generators write it: `test.setTimeout(180_000)` or `test.setTimeout(Math.max(test.info().timeout, 240000))`. */
+const OWN_LIMIT = /\btest\.setTimeout\((?:Math\.max\(test\.info\(\)\.timeout,\s*)?(\d[\d_]*)\)/g;
+/** The longest limit of its own a script is given in the run's total: the most a project may set per test. */
+const MAX_OWN_LIMIT_MS = 3_600_000;
+
+/**
+ * The time a whole run may take (runner.ts, and the watchdog in agent/task-runner.ts): each script's limit one after another, `times` over
+ * (browsers, attempts), and two minutes at least. A script that sets itself a longer limit than `perTestMs` counts with its own.
+ */
+export function runLimitMs(scripts: ReadonlyArray<{ content: string }>, times: number, perTestMs = 60_000): number {
+    const own = (content: string) => Math.min(MAX_OWN_LIMIT_MS, Math.max(0, ...[...content.matchAll(OWN_LIMIT)].map((m) => Number(m[1]!.replaceAll("_", "")))));
+    return Math.max(120_000, times * scripts.reduce((sum, s) => sum + Math.max(perTestMs, own(s.content)), 0));
+}
+
 /** How many items share their lane with another item (0: no lane needs keeping apart). */
 export function sharedLaneCount(lanes: ReadonlyArray<string | undefined>): number {
     return lanes.filter((l) => l !== undefined && lanes.indexOf(l) !== lanes.lastIndexOf(l)).length;

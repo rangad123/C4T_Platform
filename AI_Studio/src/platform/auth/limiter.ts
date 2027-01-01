@@ -2,7 +2,8 @@
  * Sign-in throttling, kept in memory (one platform process; a restart forgets it, which is acceptable for a guessing brake):
  * - per address: at most IP_LIMIT attempts in IP_WINDOW_MS (sign-in, setting a password from a link);
  * - per email: after FAILS_BEFORE_LOCK wrong passwords in a row the email is locked for LOCK_MS, for known and unknown emails alike,
- *   so the answer never tells whether an account exists.
+ *   so the answer never tells whether an account exists. Callers count an attempt as wrong (`failed`) before checking the password
+ *   and clear it (`succeeded`) when it was right, so attempts sent at the same time cannot all get past the lock.
  */
 export const IP_LIMIT = 20;
 export const IP_WINDOW_MS = 10 * 60_000;

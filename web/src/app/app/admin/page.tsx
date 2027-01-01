@@ -114,7 +114,17 @@ function buildNarrative(stats: StatsResponse, newLeads: number): string {
     notes.push('testers waiting to be paid')
   }
   if (notes.length === 0) {
-    return 'Nothing urgent right now — no critical bugs, no leads waiting, and nobody owed a payout.'
+    // Name only what this viewer can see: `leads` and `payouts` are null
+    // without lead.read and transaction.read, and "nobody owed a payout" was
+    // said to a sub-admin who cannot see payouts at all.
+    const clear = [
+      'no critical bugs',
+      ...(stats.leads ? ['no leads waiting'] : []),
+      ...(stats.payouts ? ['nobody owed a payout'] : []),
+    ]
+    const listed =
+      clear.length === 1 ? clear[0] : `${clear.slice(0, -1).join(', ')}, and ${clear.at(-1)}`
+    return `Nothing urgent right now — ${listed}.`
   }
   return `Needs attention: ${notes.join(', ')}.`
 }
@@ -170,7 +180,7 @@ export default async function AdminDashboardPage({
    * endpoint is briefly unavailable is worse than a dashboard missing one
    * panel, and `serverFetchPage` throws where `serverFetchOrNull` would not.
    */
-  let activity: ActivityItem[] = []
+  let activity: ActivityItem[] | null = null
   try {
     const { data } = await serverFetchPage<Omit<ActivityItem, 'href'> & { link: string | null }>(
       'notifications',
@@ -181,7 +191,7 @@ export default async function AdminDashboardPage({
       href: resolveNotificationHref(link, user.role),
     }))
   } catch {
-    activity = []
+    activity = null
   }
 
   if (!stats) {

@@ -46,8 +46,8 @@ export function PageSpeedCard({ testId, kind = "web" }: { testId: string; kind?:
                                     {METRIC_LABEL[m.metric] ?? m.metric}
                                     {METRIC_HELP[m.metric] && <HelpTip label={METRIC_LABEL[m.metric] ?? m.metric} text={METRIC_HELP[m.metric]} />}
                                 </span>
-                                <span className="speed-value">{formatValue(m)}</span>
-                                <span className="speed-budget">{m.budget === undefined ? "" : `budget ${formatValue({ ...m, value: m.budget })}`}</span>
+                                <span className="speed-value">{formatValue(m, m.budget)}</span>
+                                <span className="speed-budget">{m.budget === undefined ? "" : `budget ${formatValue({ ...m, value: m.budget }, m.value)}`}</span>
                                 {verdict !== "none" && <Badge tone={verdict === "good" ? "success" : "warning"}>{VERDICT_TEXT[verdict]}</Badge>}
                                 {points && (
                                     <svg className="speed-spark" width="120" height="28" viewBox="0 0 120 28" role="img" aria-label={`${METRIC_LABEL[m.metric] ?? m.metric} over the last ${series.length} runs`}>

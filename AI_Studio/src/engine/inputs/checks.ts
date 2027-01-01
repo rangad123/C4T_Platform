@@ -36,6 +36,8 @@ export const INPUT_FAILURE_PREFIX = "Input handling check failed:";
 export const INPUT_MARKER = '<i data-aitp-probe="1" onmouseover="void 0">aitp</i>';
 /** Forms probed per page and probes per form: bounded so the check stays quick and polite. */
 export const INPUT_MAX_FORMS = 2;
+/** The failure message's length limit: the runner keeps 800 characters of a step's error. */
+export const INPUT_MAX_CHARS = 760;
 /** Largest declared maxlength the limit check will really type out (N+10 characters are typed). */
 export const INPUT_MAX_LENGTH = 500;
 /** The upload probe's marker attribute; an element with it on the served file's page means the upload rendered as a web page. */
@@ -44,6 +46,7 @@ export const UPLOAD_MARKER = "data-c4t-upload-probe";
 export const INPUT_HELPER_SOURCE = String.raw`const INPUT_PREFIX = ${JSON.stringify(INPUT_FAILURE_PREFIX)};
 const INPUT_MAX_FORMS = ${INPUT_MAX_FORMS};
 const INPUT_MAX_LENGTH = ${INPUT_MAX_LENGTH};
+const INPUT_MAX_CHARS = ${INPUT_MAX_CHARS};
 const INPUT_TEXT_FIELDS = "input:not([type]),input[type=text],input[type=search],input[type=email],input[type=url],input[type=tel],textarea";
 const INPUT_PROBES = [
     { id: "markup", value: ${JSON.stringify(INPUT_MARKER)}, words: "HTML-like text is entered" },
@@ -330,6 +333,9 @@ async function inputAssert(page, mode) {
                     current = { form: form, probe: probe, start: Date.now() };
                     const f = page.locator("form").nth(form.index);
                     const fields = f.locator(INPUT_TEXT_FIELDS);
+                    // A form the app's script draws after "load" (once its data came) is not there yet: counted now, every probe after the
+                    // first (which waited for a quiet network) would be skipped unsent.
+                    await fields.first().waitFor({ state: "attached", timeout: 5000 }).catch(() => undefined);
                     // Only fields a visitor can type into: a hidden one (a honeypot, a widget's own input) cannot be filled, and waiting on it
                     // would end every probe of the form unsent.
                     const typed = [];
@@ -345,7 +351,9 @@ async function inputAssert(page, mode) {
                     await page.waitForLoadState("load", { timeout: 10000 }).catch(() => undefined);
                     await page.waitForTimeout(400);
                     const state = await page.evaluate(() => ({
-                        markup: !!document.querySelector("[data-aitp-probe][onmouseover]"),
+                        // The marker as an element, or its handler on the element whose quoted attribute it was echoed into (value="…"
+                        // unescaped): the typed quote ended the attribute, so the handler became the element's own.
+                        markup: !!document.querySelector("[data-aitp-probe][onmouseover]") || Array.from(document.querySelectorAll("[onmouseover]")).some((el) => el.getAttribute("onmouseover") === "void 0" && Array.from(el.attributes).some((a) => a.value.indexOf("data-aitp-probe") >= 0)),
                         blank: ((document.body && document.body.innerText) || "").trim().length === 0,
                     }));
                     if (probe.id === "markup" && state.markup) note("markup", "high", form, probe, "");
@@ -375,7 +383,7 @@ async function inputAssert(page, mode) {
     const rank = { high: 0, medium: 1, low: 2 };
     found.sort((a, b) => rank[a.severity] - rank[b.severity]);
     const where = (f) => "the form with the “" + f.form.label + "” field";
-    const lines = found.slice(0, 6).map((f) => {
+    const all = found.map((f) => {
         if (f.kind === "maxlength" || f.kind === "required" || f.kind === "type" || f.kind === "accept") return "- [" + f.severity + "] In " + where(f) + ", " + f.text;
         if (f.kind === "svg") return "- [high] In " + where(f) + ", an uploaded SVG image is served back from your site as a document (" + f.text + "), where any script it holds would run in visitors’ browsers. Serve uploads as downloads or from a separate domain, or refuse SVG.";
         if (f.kind === "upload") return "- [high] In " + where(f) + ", an uploaded .html file is served back as a web page from your site (" + f.text + "), so an upload could run in visitors’ browsers. Serve uploads as downloads or from a separate domain.";
@@ -384,8 +392,12 @@ async function inputAssert(page, mode) {
         if (f.kind === "script") return "- [medium] " + where(f) + " triggers a script error when " + f.probe.words + ": " + f.text;
         return "- [high] The page goes blank after " + where(f) + " is submitted when " + f.probe.words;
     });
-    if (found.length > 6) lines.push("- [low] ...and " + (found.length - 6) + " more");
-    throw new Error(INPUT_PREFIX + " " + found.length + (found.length === 1 ? " problem was" : " problems were") + " found in how this page handles input (" + forms.length + (forms.length === 1 ? " form" : " forms") + " tried)\n" + lines.join("\n"));
+    let text = INPUT_PREFIX + " " + found.length + (found.length === 1 ? " problem was" : " problems were") + " found in how this page handles input (" + forms.length + (forms.length === 1 ? " form" : " forms") + " tried)";
+    // Whole lines only, at most 6, within what the runner keeps of a step's error (800 characters), with room for the "...and N more" line.
+    let n = 0;
+    while (n < all.length && n < 6 && (n === 0 || text.length + 1 + all[n].length + (n + 1 < all.length ? 30 : 0) <= INPUT_MAX_CHARS)) text += "\n" + all[n++];
+    if (all.length > n) text += "\n- [low] ...and " + (all.length - n) + " more";
+    throw new Error(text);
 }
 `;
 

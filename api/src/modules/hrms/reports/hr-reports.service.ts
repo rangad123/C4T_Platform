@@ -1,7 +1,7 @@
 import { HrEmployeeStatus, type Prisma } from '@prisma/client'
 import { prisma } from '../../../lib/prisma.js'
 import { renderHtmlToPdf } from '../../../lib/hrms/hr-pdf.js'
-import { financialYearMonths } from '../../../lib/hrms/financial-year.js'
+import { financialYearMonths, monthDate } from '../../../lib/hrms/financial-year.js'
 import { logoImg } from '../../../lib/hrms/hr-logo.js'
 import {
   DEFAULT_PROFESSIONAL_TAX_MONTHLY,
@@ -127,9 +127,28 @@ async function generateTdsReport(query: GenerateReportQuery): Promise<string> {
 
 async function generateTimesheetReport(query: GenerateReportQuery): Promise<string> {
   const months = resolveMonths(query)
+  // Everyone employed at some point in the period, not only who is active
+  // today: a yearly report for last year used to leave out everyone who had
+  // left since, and counted archived records that the rest of HRMS hides.
+  const starts = months.map((month) => monthDate(query.financialYear, month))
+  const periodStart = new Date(Math.min(...starts.map((d) => d.getTime())))
+  const lastStart = new Date(Math.max(...starts.map((d) => d.getTime())))
+  const periodEnd = new Date(Date.UTC(lastStart.getUTCFullYear(), lastStart.getUTCMonth() + 1, 0))
   const employees = await prisma.hrEmployee.findMany({
-    where: { status: HrEmployeeStatus.ACTIVE, timesheetRequired: true },
-    select: { id: true, employeeCode: true, firstName: true, lastName: true },
+    where: {
+      deletedAt: null,
+      timesheetRequired: true,
+      joiningDate: { lte: periodEnd },
+      OR: [{ status: HrEmployeeStatus.ACTIVE }, { relievingDate: { gte: periodStart } }],
+    },
+    select: {
+      id: true,
+      employeeCode: true,
+      firstName: true,
+      lastName: true,
+      joiningDate: true,
+      relievingDate: true,
+    },
     orderBy: { employeeCode: 'asc' },
   })
 
@@ -144,7 +163,7 @@ async function generateTimesheetReport(query: GenerateReportQuery): Promise<stri
   const rows = await Promise.all(
     employees.map(async (employee) => {
       const summaries = await Promise.all(
-        months.map((month) => getMonthSummary(employee.id, query.financialYear, month)),
+        months.map((month) => getMonthSummary(employee.id, query.financialYear, month, employee)),
       )
       return {
         employee,

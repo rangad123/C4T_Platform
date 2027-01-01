@@ -202,7 +202,8 @@ describe("what the explorer knows, from a recorded exploration", () => {
         const viewer = await knowledge("t-viewer");
         expect(viewer.status).toBe(200);
         expect(viewer.body).not.toHaveProperty("cacheSavings");
-        expect(JSON.stringify(viewer.body)).not.toMatch(/cacheRead|cacheWrite|inputTokens|aiCalls|saved|6000|10000|4200/);
+        // The figures as whole numbers: a random id may hold the same digits.
+        expect(JSON.stringify(viewer.body)).not.toMatch(/cacheRead|cacheWrite|inputTokens|aiCalls|saved|(?<![\w-])(?:6000|10000|4200)(?![\w-])/);
         // The rest is the same for both.
         expect(viewer.body.siteMap).toEqual(seen.siteMap);
         expect(viewer.body.reused).toEqual(seen.reused);

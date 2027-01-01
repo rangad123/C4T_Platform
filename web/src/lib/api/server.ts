@@ -1,6 +1,7 @@
 import 'server-only'
-import { cookies } from 'next/headers'
+import { cookies, headers as requestHeaders } from 'next/headers'
 import { env } from '@/lib/env'
+import { authHeaders } from '@/lib/auth/request-context'
 import { ApiError, type ApiFailure, type ApiSuccess, type PageMeta } from './types'
 
 /**
@@ -14,7 +15,12 @@ import { ApiError, type ApiFailure, type ApiSuccess, type PageMeta } from './typ
  *     server would be a pointless extra hop through Next.
  *
  *  2. Cookies are forwarded manually. Server-side fetch carries no cookie jar,
- *     so the incoming request's cookies are read and passed on.
+ *     so the incoming request's cookies are read and passed on. So are the
+ *     visitor's address and user agent (`authHeaders`): without them every
+ *     call reached the API as this server, so the whole platform shared one
+ *     `globalLimiter` budget, the auth limits on `resend-verification` were
+ *     one bucket for every signed-in visitor, and every audit row written
+ *     from a Server Action recorded this server's loopback address.
  *
  * There is deliberately NO refresh-and-retry here. A Server Component cannot
  * set cookies, so a rotated refresh token would be minted and immediately lost
@@ -43,10 +49,12 @@ export async function serverFetch<T>(path: string, options: ServerRequestOptions
   const { body, query, headers, ...rest } = options
   const cookieStore = await cookies()
   const cookieHeader = cookieStore.toString()
+  const visitor = authHeaders(await requestHeaders())
 
   const response = await fetch(buildUrl(path, query), {
     ...rest,
     headers: {
+      ...visitor,
       ...(cookieHeader ? { cookie: cookieHeader } : {}),
       ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
       ...headers,
@@ -127,10 +135,12 @@ export async function serverFetchPage<T>(
   const { body, query, headers, ...rest } = options
   const cookieStore = await cookies()
   const cookieHeader = cookieStore.toString()
+  const visitor = authHeaders(await requestHeaders())
 
   const response = await fetch(buildUrl(path, query), {
     ...rest,
     headers: {
+      ...visitor,
       ...(cookieHeader ? { cookie: cookieHeader } : {}),
       ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
       ...headers,

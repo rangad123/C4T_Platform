@@ -91,10 +91,17 @@ function formPage(render: (typed: string) => string) {
             const want = [...sel.matchAll(/\[([\w-]+)\]/g)].map((m) => m[1]!);
             return tags().find((t) => want.every((w) => has(t.attrs, w))) ?? null;
         },
+        // "[onmouseover]": the elements with that attribute, each with its attributes as written (name="value" or a bare name).
+        querySelectorAll: (sel: string) =>
+            tags()
+                .map((t) => [...t.attrs.matchAll(/([^\s=]+)(?:="([^"]*)")?/g)].map((m) => ({ name: m[1]!, value: m[2] ?? "" })))
+                .filter((attributes) => attributes.some((a) => `[${a.name}]` === sel))
+                .map((attributes) => ({ attributes, getAttribute: (n: string) => attributes.find((a) => a.name === n)?.value ?? null })),
     };
     const loc: Record<string, unknown> = {
         nth: () => loc,
         first: () => loc,
+        waitFor: async () => undefined,
         locator: () => loc,
         count: async () => 1,
         isVisible: async () => true,

@@ -5,6 +5,7 @@
  * "not verified". Each keeps axe's own impact word (`severityLabel`: critical, serious, moderate, minor).
  */
 import type { A11yImpact } from "../../../engine/a11y/audit.js";
+import { FOCUS_VISIBLE_RULE, KEYBOARD_TRAP_RULE } from "../../../engine/a11y/keyboard.js";
 import type { A11yIssue, A11yPage, AccessibilityOutcome } from "../../agent-outcomes/accessibility.js";
 import { claim, type Claim, type EvidenceRef, type ReportFinding, type ReportSection, type Severity } from "../agent-report.js";
 import type { EvidenceIndex } from "../evidence.js";
@@ -88,19 +89,33 @@ function needsCheck(o: AccessibilityOutcome, ev: EvidenceIndex): ReportSection |
     };
 }
 
+/**
+ * How a person sees the issue again. The keyboard checks (a11y/keyboard.ts) are not axe rules: axe has no "keyboard-trap" or
+ * "focus-visible" rule to look for, so their steps are the key presses that show it.
+ */
+function stepsOf(rule: string, path: string, where: string): string[] {
+    if (rule === KEYBOARD_TRAP_RULE) return [`Open ${path} and press Tab again and again from the top of the page.`, `Focus stops moving or goes round in a loop at ${where}, and Shift+Tab does not take it out either.`];
+    if (rule === FOCUS_VISIBLE_RULE) return [`Open ${path} and press Tab to move through the page.`, `When ${where} has focus, nothing shows it: no outline, ring, underline or change of colour.`];
+    return [`Open ${path} and run an axe audit (WCAG 2.0/2.1 A and AA rules).`, `Look for rule "${rule}" on ${where}.`];
+}
+const isKeyboard = (rule: string) => rule === KEYBOARD_TRAP_RULE || rule === FOCUS_VISIBLE_RULE;
+
 function findingOf(o: AccessibilityOutcome, rule: AccessibilityOutcome["rules"][number], ev: EvidenceIndex): ReportFinding {
     const hits = withIssues(o).flatMap((p) => p.issues.filter((i) => i.rule === rule.rule).map((i) => ({ p, i })));
     const refs = ids(hits.map(({ p, i }) => ruleRef(ev, p, i)));
     const paths = hits.map(({ p }) => p.path);
+    const keyboard = isKeyboard(rule.rule);
     return {
         id: `rule:${rule.rule}`,
         title: `${rule.help} (${rule.rule})`,
         severity: SEVERITY[rule.severity],
         severityLabel: rule.severity,
-        severityBasis: `axe impact "${rule.severity}"`,
+        severityBasis: keyboard ? `keyboard check impact "${rule.severity}"` : `axe impact "${rule.severity}"`,
         impact: cited("observation", `${counted(rule.elements, "element")} on ${counted(rule.pages, "page")} ${rule.elements === 1 ? "breaks" : "break"} this rule; a "${rule.severity}" issue ${IMPACT[rule.severity]}.`, refs)[0] ?? null,
         confidence: null,
-        confidenceBasis: "An automated axe rule result (rule-based, not AI judgement): a fact, so it needs no replay",
+        confidenceBasis: keyboard
+            ? "An automated keyboard check (it pressed only Tab and Shift+Tab and noted where focus went; rule-based, not AI judgement): a fact, so it needs no replay"
+            : "An automated axe rule result (rule-based, not AI judgement): a fact, so it needs no replay",
         verified: false,
         ruleBased: true,
         ...(rule.belowLevel ? { toConsider: true } : {}),
@@ -109,25 +124,27 @@ function findingOf(o: AccessibilityOutcome, rule: AccessibilityOutcome["rules"][
         claims: hits.flatMap(({ p, i }) => cited("fact", `${p.path}: ${counted(i.elements, "element")}, first ${i.where}.`, ids(ruleRef(ev, p, i)))),
         recommendation: claim("recommendation", `${rule.help}: fix ${counted(rule.elements, "element")}${hits[0] ? ` (first ${hits[0].i.where} on ${hits[0].p.path})` : ""}${rule.pages > 1 ? `, probably in the shared template since ${rule.pages} pages break it` : ""}, then run the audit again.`, refs, "rules", "axe's rule description"),
         reproduction: null,
-        steps: [`Open ${paths[0] ?? "the page"} and run an axe audit (WCAG 2.0/2.1 A and AA rules).`, `Look for rule "${rule.rule}" on ${hits[0]?.i.where ?? "the page"}.`],
+        steps: stepsOf(rule.rule, paths[0] ?? "the page", hits[0]?.i.where ?? "the page"),
         evidence: refs,
         testId: hits[0]?.p.testId,
     };
 }
 
 export const accessibilitySections: AgentSectionBuilder<AccessibilityOutcome> = {
-    objective: () => "Audit each page of the application with axe against the WCAG 2.0 and 2.1 level A and AA rules, and list the rules each page breaks, the elements affected and how serious each is.",
+    objective: () => "Audit each page of the application with axe against the WCAG 2.0 and 2.1 level A and AA rules, walk through it with the Tab key for keyboard traps and focus that cannot be seen, and list the rules each page breaks, the elements affected and how serious each is.",
     sections: (o, ev) => [rules(o, ev), affectedPages(o, ev), needsCheck(o, ev)].filter((s): s is ReportSection => s !== null),
     findings: (o, ev) => o.rules.map((r) => findingOf(o, r, ev)),
     limitations: (o, ev) => {
         const out: Claim[] = [];
         for (const p of o.pages.filter((x) => x.state === "not-checked")) out.push(...cited("fact", `${p.path} was not audited: ${firstLine(p.note?.replace(/^Could not be checked: /, ""), 200) || "no result yet"}.`, ids(auditRef(ev, p))));
         for (const p of o.pages.filter((x) => x.state === "dismissed")) out.push(...cited("fact", `${p.path}: ${p.note}`, ids(auditRef(ev, p)), "person"));
-        if (o.notAudited?.length) out.push(claim("fact", `Audited ${counted(o.pages.length, "page")} of the ${o.pages.length + o.notAudited.length} the exploration found; not audited: ${listed(o.notAudited, 20)}. Each run audits a choice of key pages, so an issue on another page is not looked for.`, explored(ev, o.notAudited), "rules"));
+        // The pages audited, as the rules section counts them; a page whose audit did not finish is one of those not audited.
+        const unaudited = [...o.pages.filter((x) => x.state === "not-checked").map((x) => x.path), ...(o.notAudited ?? [])];
+        if (o.notAudited?.length) out.push(claim("fact", `Audited ${counted(o.pages.length - unaudited.length + o.notAudited.length, "page")} of the ${o.pages.length + o.notAudited.length} the exploration found; not audited: ${listed(unaudited, 20)}. Each run audits a choice of key pages, so an issue on another page is not looked for.`, explored(ev, o.notAudited), "rules"));
         const more = o.pages.reduce((n, p) => n + p.moreRules, 0);
         if (more) out.push(...cited("fact", `${counted(more, "more rule")} broken on older runs' pages ${more === 1 ? "is" : "are"} counted but not named; run the agent again to list ${more === 1 ? "it" : "them"}.`, ids(o.pages.filter((p) => p.moreRules).map((p) => auditRef(ev, p)))));
         if (o.pages.length)
-            out.push(claim("recommendation", "An automated audit covers only part of WCAG: it cannot judge, for example, whether alternative text is meaningful or a page works with a keyboard alone. Ask a person to check the main journeys with a keyboard and a screen reader.", [], "rules", "axe runs WCAG 2.0/2.1 A and AA rules only; best-practice rules are not run"));
+            out.push(claim("recommendation", "An automated audit covers only part of WCAG: it cannot judge, for example, whether alternative text is meaningful, and its walk with the Tab key finds only keyboard traps and focus that cannot be seen, not whether every control works with a keyboard alone. Ask a person to check the main journeys with a keyboard and a screen reader.", [], "rules", "axe runs WCAG 2.0/2.1 A and AA rules only (best-practice rules are not run); the keyboard walk presses only Tab and Shift+Tab"));
         return out;
     },
     metrics: (o) => ({

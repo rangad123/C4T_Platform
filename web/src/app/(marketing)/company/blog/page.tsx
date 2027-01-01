@@ -12,6 +12,8 @@ import { BLOG_INDEX, CLOSING_CTA } from '@/content'
 
 const PATH = '/company/blog'
 const PAGE_SIZE = 12
+/** The API's cap on `search` (`publicListPostsQuery`). */
+const SEARCH_MAX = 120
 
 export const metadata: Metadata = buildMetadata(PATH)
 
@@ -35,10 +37,23 @@ function pageHref(params: { category?: string; search?: string; page?: number })
 export default async function BlogIndexPage({
   searchParams,
 }: {
-  searchParams: Promise<{ category?: string; search?: string; page?: string }>
+  searchParams: Promise<{
+    category?: string | string[]
+    search?: string | string[]
+    page?: string | string[]
+  }>
 }) {
-  const params = await searchParams
-  const page = Math.max(1, Number.parseInt(params.page ?? '1', 10) || 1)
+  const raw = await searchParams
+  /*
+    Held to the API's own limits (category 100, search 120). A longer one, a
+    pasted link say, was a 422 and the whole page became the error screen; cut
+    to length it just finds nothing, or what the first 120 characters find.
+  */
+  const params = {
+    category: filterValue(raw.category, 100),
+    search: filterValue(raw.search, SEARCH_MAX),
+  }
+  const page = Math.max(1, Number.parseInt(firstValue(raw.page) ?? '1', 10) || 1)
   const hasFilters = Boolean(params.category ?? params.search)
 
   /*
@@ -170,7 +185,7 @@ export default async function BlogIndexPage({
                 */
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(min(320px, 100%), 1fr))',
                   gap: 'var(--space-grid-gap)',
                 }}
               >
@@ -200,6 +215,8 @@ export default async function BlogIndexPage({
                 aria-label="Pagination"
                 style={{
                   display: 'flex',
+                  // Every page gets a button, so a long blog must wrap on a phone.
+                  flexWrap: 'wrap',
                   justifyContent: 'center',
                   gap: 'var(--space-3)',
                   marginTop: 'var(--space-9)',
@@ -241,11 +258,23 @@ export default async function BlogIndexPage({
   )
 }
 
-/** `en-GB` explicitly — see the note on the same helper in the old static page. */
+/** A repeated query parameter arrives as an array; the first one counts. */
+function firstValue(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value
+}
+
+/** Trimmed and cut to `max`; an empty one is no filter. */
+function filterValue(value: string | string[] | undefined, max: number): string | undefined {
+  const text = firstValue(value)?.trim().slice(0, max)
+  return text === '' ? undefined : text
+}
+
+/** `en-GB` and India time explicitly — see the note on the same helper in `[slug]/page.tsx`. */
 function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString('en-GB', {
     day: 'numeric',
     month: 'long',
     year: 'numeric',
+    timeZone: 'Asia/Kolkata',
   })
 }

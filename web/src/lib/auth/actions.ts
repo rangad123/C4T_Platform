@@ -296,6 +296,12 @@ export async function resetPasswordAction(formData: FormData): Promise<void> {
     authRedirect(`/reset-password?token=${encodeURIComponent(token)}&error=${code}`)
   }
 
+  // The reset ended every session of the account (the API clears its own
+  // cookies, but that response came here, not to the browser). A browser that
+  // was still signed in kept the dead cookies, so Proxy bounced the sign-in
+  // page below to /app, /app back to a plain /login, and "Your password has
+  // been updated" never showed.
+  clearSessionCookies(await cookies())
   authRedirect('/login?notice=password_reset')
 }
 

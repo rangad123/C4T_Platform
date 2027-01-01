@@ -176,7 +176,8 @@ function resultInRun(p: Platform, t: TestRow, jobId: string): { result: CheckRes
     const steps = db.all<Row>("SELECT idx, title, status, error FROM test_execution_steps WHERE execution_id = ? ORDER BY idx", mine.id).map((x) => ({ index: Number(x.idx), title: String(x.title), status: String(x.status), ...(x.error ? { error: String(x.error) } : {}) }));
     const run = { status: mine.status, steps, error: mine.error ?? undefined } as unknown as ScriptRun;
     const found = securityFinding(t.spec, run) ?? accessFinding(t.spec, run);
-    return { result: found ? "problem" : "could-not-check", reason: redactText(found ?? String(mine.error ?? steps.find((x) => x.status === "failed")?.error ?? ""), 600) || null };
+    // As long as the current result's reason (1500): a shorter cut dropped the last problems of a five-line message from that run's counts.
+    return { result: found ? "problem" : "could-not-check", reason: redactText(found ?? String(mine.error ?? steps.find((x) => x.status === "failed")?.error ?? ""), 1500) || null };
 }
 
 /** The outcome over these runs; with `run`, that one run's part, each check as that run found it. */

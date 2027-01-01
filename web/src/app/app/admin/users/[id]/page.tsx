@@ -276,6 +276,22 @@ export default async function UserDetailPage({
   const isSubAdmin = user.role === 'SUB_ADMIN'
   const isSelf = viewer.id === user.id
   const displayName = personName(user)
+  /*
+    The API's own rules, so a form is offered only where its save can succeed:
+    only an administrator changes an administrator account (`assertMayManage`),
+    and a sub-admin's role, status and archive also need subadmin.manage
+    (archiving yourself does not). Without these, every save was refused.
+  */
+  const canEditAccount = canWrite && (viewer.role === 'ADMIN' || user.role !== 'ADMIN')
+  const canChangeAccess = canEditAccount && (!isSubAdmin || canManageSubAdmins)
+  const canArchive = canEditAccount && (!isSubAdmin || canManageSubAdmins || isSelf)
+  const accessNote = !canWrite
+    ? null
+    : !canEditAccount
+      ? 'Only an administrator can change an administrator account.'
+      : !canChangeAccess
+        ? "Changing a sub-admin's role or status needs the subadmin.manage permission."
+        : null
 
   // The grant set embedded in the detail read needs only user.read, so it stays
   // the fallback when the dedicated permissions endpoints are out of reach.
@@ -351,7 +367,9 @@ export default async function UserDetailPage({
       icon: 'building-2',
       count: membershipRows.length,
     },
-    ...(canWrite ? [{ value: 'danger', label: 'Danger zone', icon: 'shield-alert' as const }] : []),
+    ...(canArchive
+      ? [{ value: 'danger', label: 'Danger zone', icon: 'shield-alert' as const }]
+      : []),
   ]
   const resolvedParams = await searchParams
   const section = resolveSection(sections, resolvedParams.section)
@@ -386,7 +404,7 @@ export default async function UserDetailPage({
             title="Role"
             description="What this account can sign in as."
             actions={
-              canWrite ? (
+              canChangeAccess ? (
                 <Button
                   href={`${BASE}/${user.id}?section=${section}&edit=role`}
                   variant="primary"
@@ -399,6 +417,9 @@ export default async function UserDetailPage({
             }
           >
             <DescriptionList items={[{ label: 'Role', value: titleCase(user.role) }]} />
+            {accessNote ? (
+              <p style={{ ...noteStyle, marginTop: 'var(--space-4)' }}>{accessNote}</p>
+            ) : null}
           </Panel>
 
           <AiStudioAccessPanel
@@ -411,7 +432,7 @@ export default async function UserDetailPage({
             reason={resolvedParams.aiStudioReason}
           />
 
-          {canWrite ? (
+          {canChangeAccess ? (
             <Modal
               open={edit === 'role'}
               closedHref={`${BASE}/${user.id}?section=${section}`}
@@ -428,12 +449,13 @@ export default async function UserDetailPage({
                     id="role"
                     name="role"
                     defaultValue={user.role}
-                    options={
-                      // Moving someone into sub-admin needs subadmin.manage, as the API checks.
-                      canManageSubAdmins || isSubAdmin
-                        ? ROLE_OPTIONS
-                        : ROLE_OPTIONS.filter((option) => option.value !== 'SUB_ADMIN')
-                    }
+                    options={ROLE_OPTIONS.filter(
+                      (option) =>
+                        // As the API checks: only an administrator makes an
+                        // administrator, and moving into sub-admin needs subadmin.manage.
+                        (option.value !== 'ADMIN' || viewer.role === 'ADMIN') &&
+                        (option.value !== 'SUB_ADMIN' || canManageSubAdmins || isSubAdmin),
+                    )}
                   />
                 </Field>
                 <div style={{ display: 'flex', gap: 'var(--space-4)' }}>
@@ -452,7 +474,7 @@ export default async function UserDetailPage({
             title="Status"
             description="Anything other than active ends every live session for this account."
             actions={
-              canWrite ? (
+              canChangeAccess ? (
                 <Button
                   href={`${BASE}/${user.id}?section=${section}&edit=status`}
                   variant="primary"
@@ -467,7 +489,7 @@ export default async function UserDetailPage({
             <DescriptionList items={[{ label: 'Status', value: titleCase(user.status) }]} />
           </Panel>
 
-          {canWrite ? (
+          {canChangeAccess ? (
             <Modal
               open={edit === 'status'}
               closedHref={`${BASE}/${user.id}?section=${section}`}
@@ -592,7 +614,7 @@ export default async function UserDetailPage({
             title="Identity"
             description="The name, phone and locale on the account. Email addresses change through account recovery, not here."
             actions={
-              canWrite ? (
+              canEditAccount ? (
                 <Button
                   href={`${BASE}/${user.id}?section=identity&edit=identity`}
                   variant="primary"
@@ -617,16 +639,17 @@ export default async function UserDetailPage({
                   { label: 'Timezone', value: user.timezone ?? '' },
                 ]}
               />
-              {!canWrite ? (
+              {!canEditAccount ? (
                 <p style={noteStyle}>
-                  You can read this account but not change it. Editing needs the user.write
-                  permission.
+                  {canWrite
+                    ? 'Only an administrator can change an administrator account.'
+                    : 'You can read this account but not change it. Editing needs the user.write permission.'}
                 </p>
               ) : null}
             </div>
           </Panel>
 
-          {canWrite ? (
+          {canEditAccount ? (
             <Modal
               open={edit === 'identity'}
               closedHref={`${BASE}/${user.id}?section=identity`}
@@ -849,7 +872,7 @@ export default async function UserDetailPage({
         </>
       ) : null}
 
-      {section === 'danger' && canWrite ? (
+      {section === 'danger' && canArchive ? (
         <Panel
           title="Danger zone"
           description="Archiving is the only removal the platform offers, and it cannot be undone from here."

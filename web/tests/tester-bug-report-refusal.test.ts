@@ -83,6 +83,6 @@ test('a filed report still goes back to the project', async () => {
   const data = report()
   data.append('attachmentFileIds', 'f1')
   const { redirect } = await outcome(data)
-  assert.equal(redirect, '/app/tester/projects/p1?section=bugs&notice=reported')
+  assert.equal(redirect, '/app/tester/projects/p1?section=bugs&buildId=b1&notice=reported')
   assert.deepEqual((sent[0] as { attachmentFileIds: string[] }).attachmentFileIds, ['f1'])
 })

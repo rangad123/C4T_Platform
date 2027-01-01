@@ -35,7 +35,7 @@ const STATUS_OPTIONS = STATUSES.map((value) => ({ value, label: titleCase(value)
 export default async function NewOrganisationPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; name?: string }>
+  searchParams: Promise<{ name?: string }>
 }) {
   await requirePermission('organisation.write')
 
@@ -57,26 +57,7 @@ export default async function NewOrganisationPage({
         title="Profile"
         description="The minimum needed to create an organisation. Everything else can be filled in on the detail page."
       >
-        {params.error ? (
-          <div
-            role="alert"
-            style={{
-              marginBottom: 'var(--space-6)',
-              padding: 'var(--space-4) var(--space-5)',
-              border: '1px solid var(--border-default)',
-              borderRadius: 'var(--radius-input)',
-              background: 'var(--status-error-bg)',
-              color: 'var(--status-error-fg)',
-              fontSize: 'var(--type-body-sm-size)',
-              lineHeight: 1.45,
-            }}
-          >
-            {params.error === 'duplicate'
-              ? 'An organisation already uses that email or name. Pick another and try again.'
-              : "Couldn't create the organisation. Check the form and try again."}
-          </div>
-        ) : null}
-        <TrackedForm action={createOrganisationAction} style={formStyle}>
+        <TrackedForm action={createOrganisationAction} style={formStyle} keepInputOnRefusal>
           <div style={fieldGrid}>
             <Field
               label="Name"
@@ -166,7 +147,7 @@ export default async function NewOrganisationPage({
             htmlFor="notes"
             hint="Not visible to the customer. Used by the admin team only."
           >
-            <Textarea id="notes" name="notes" rows={4} />
+            <Textarea id="notes" name="notes" rows={4} maxLength={4000} />
           </Field>
 
           <div style={{ display: 'flex', gap: 'var(--space-3)' }}>

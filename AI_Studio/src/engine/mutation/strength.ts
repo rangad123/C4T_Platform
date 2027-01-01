@@ -6,6 +6,7 @@
 import type { Browser } from "playwright";
 import { mapLanes, throwIfAborted, type EngineContext } from "../context.js";
 import { runInLanes, testAccountLane } from "../validation/lanes.js";
+import { rewriteDataRules } from "../validation/repair.js";
 import { localExecutor, renderWithAdapter } from "../frameworks/index.js";
 import { firstN } from "../levels.js";
 import type { Scenario, TestSpec } from "../spec/schema.js";
@@ -23,6 +24,8 @@ export interface StrengthDeps extends FaultDeps {
     maxSteps?: number;
     /** The run's known secrets: what the app shows in the browser while a test is strengthened is masked with them. */
     secrets?: readonly string[];
+    /** The project's "Include API tests that change data": the stronger version is written under the same data rules (rewriteDataRules). */
+    dataChanges?: boolean;
     /** How many tests are checked (the level's strengthTests; Infinity: all). */
     limit: number;
 }
@@ -60,7 +63,7 @@ export async function checkStrength(ctx: EngineContext, deps: StrengthDeps, test
             throwIfAborted(ctx.signal);
             const note = strengthenNote(scores.get(t.spec.testId)!.missed);
             try {
-                const out = await authorWebSpec({ ctx, browser: deps.browser!, baseUrl: deps.baseUrl, model: deps.model, scenario: t.scenario!, credentials: deps.credentials, maxSteps: deps.maxSteps, ...(deps.secrets ? { secrets: [...deps.secrets] } : {}), resume: { prefix: t.spec.steps, failure: note, review: true } });
+                const out = await authorWebSpec({ ctx, browser: deps.browser!, baseUrl: deps.baseUrl, model: deps.model, scenario: t.scenario!, credentials: deps.credentials, maxSteps: deps.maxSteps, ...(deps.secrets ? { secrets: [...deps.secrets] } : {}), ...rewriteDataRules(t.spec, deps.dataChanges), resume: { prefix: t.spec.steps, failure: note, review: true } });
                 if (out.status !== "complete" || out.steps.length <= t.spec.steps.length) return [];
                 return [{ t, spec: { ...t.spec, steps: out.steps, testData: { ...t.spec.testData, ...out.testData } } as TestSpec }];
             } catch (err) {
@@ -83,7 +86,8 @@ export async function checkStrength(ctx: EngineContext, deps: StrengthDeps, test
             undefined,
             executor.keepsLanes === true,
         );
-        const passing = proposals.filter((_, i) => runs[i]?.status === "passed");
+        // The stronger version is replayed with faults too, so it must still be one that may be (its new steps may now save a record).
+        const passing = proposals.filter((p, i) => runs[i]?.status === "passed" && faultEligibility(p.spec, "VALIDATED").eligible);
         const again = await scoreTests(ctx, deps, passing.map((p) => p.spec));
         passing.forEach((p) => {
             const before = scores.get(p.spec.testId)!;

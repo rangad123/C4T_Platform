@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation'
 import { revalidateHrms } from '@/lib/hrms/revalidate'
 import { requireHrRole } from '@/lib/hrms/hr-session'
 import { hrActionFetch } from '@/lib/hrms/hr-action-fetch'
+import { hrActionDelete } from '@/lib/hrms/hr-action-delete'
 import { ApiError } from '@/lib/api/types'
 import { formString } from '@/lib/form-data'
 
@@ -31,7 +32,7 @@ export async function addHoliday(formData: FormData): Promise<void> {
 
 export async function deleteHoliday(id: string, formData: FormData): Promise<void> {
   await requireHrRole(['ADMIN'])
-  await hrActionFetch(`hrms/holidays/${id}`, { method: 'DELETE' })
+  await hrActionDelete(`hrms/holidays/${id}`)
   revalidateHrms(BASE)
   revalidateHrms('/employee/holidays')
   redirect(`${BASE}?year=${formString(formData, 'year')}`)

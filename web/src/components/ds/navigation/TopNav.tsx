@@ -67,7 +67,11 @@ export function TopNav({
       if (e.key !== 'Escape') return
       setOpen(null)
       setMobileOpen(false)
-      headerRef.current?.querySelector<HTMLElement>('[data-nav-trigger]')?.focus()
+      // On a phone the desktop triggers are hidden and cannot take focus, so
+      // focus went nowhere; the drawer's own toggle is where it came from.
+      headerRef.current
+        ?.querySelector<HTMLElement>(mobileOpen ? '.c4t-nav-mobile button' : '[data-nav-trigger]')
+        ?.focus()
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
@@ -467,10 +471,23 @@ export function TopNav({
               marginTop: 'var(--space-5)',
             }}
           >
-            <Button variant="primary" fullWidth href="/book-a-demo">
+            {/* Close on the way out, like the links above: the nav outlives the
+                page, so the drawer stayed open over the demo form or the
+                sign-in dialog. */}
+            <Button
+              variant="primary"
+              fullWidth
+              href="/book-a-demo"
+              onClick={() => setMobileOpen(false)}
+            >
               Book a demo
             </Button>
-            <Button variant="secondary" fullWidth href="/login">
+            <Button
+              variant="secondary"
+              fullWidth
+              href="/login"
+              onClick={() => setMobileOpen(false)}
+            >
               Sign in
             </Button>
           </div>

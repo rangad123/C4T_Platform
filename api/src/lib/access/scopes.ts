@@ -128,6 +128,8 @@ export function bugScope(user: Express.AuthenticatedUser): Prisma.BugWhereInput 
             { build: { testersCanSeeOtherBugs: true } },
             { build: { testersCanSeeOtherBugs: null }, project: { testersCanSeeOtherBugs: true } },
           ],
+          // An archived project's other reports go with the project (bugRelations agrees).
+          project: { deletedAt: null },
           build: {
             deletedAt: null,
             assignments: {

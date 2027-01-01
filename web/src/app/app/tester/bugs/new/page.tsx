@@ -541,6 +541,15 @@ export default async function NewTesterBugPage({
                 ))}
               </div>
             </Panel>
+          ) : customFields === null ? (
+            /* A failed read hid any required question, and the API then refused
+               the report for an answer the form never asked for. */
+            <Panel title="Extra details for this build">
+              <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
+                The client&apos;s extra questions for this build could not be loaded. Refresh before
+                you file, in case one of them is required.
+              </p>
+            </Panel>
           ) : null}
 
           <Panel

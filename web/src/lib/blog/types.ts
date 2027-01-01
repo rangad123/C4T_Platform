@@ -26,7 +26,9 @@ export interface BlogGalleryImage {
   position: number
 }
 
-export interface BlogPostDetail extends BlogPostSummary {
+export interface BlogPostDetail extends Omit<BlogPostSummary, 'category'> {
+  /** `isActive: false` is a retired category: still named, but its page is a 404. */
+  category: { name: string; slug: string; isActive?: boolean } | null
   /**
    * Present on every response, but only meaningfully checked on a preview
    * render — the public read path only ever returns an effectively-

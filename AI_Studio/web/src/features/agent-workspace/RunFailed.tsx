@@ -5,6 +5,7 @@ import { Button, Callout } from "../../components/ui";
 import { describeApiError, failedStage, friendlyError, isActive, retryNote } from "../../lib/labels";
 import { useFetch } from "../../lib/hooks";
 import { go, routes } from "../../lib/router";
+import { useHere } from "../auth/project-access";
 import { runStatusOf } from "./workspace";
 
 /**
@@ -16,6 +17,8 @@ export function RunFailed({ projectId, agentId, job, title = "This run failed", 
     const [error, setError] = useState<string | null>(null);
     const isFailed = runStatusOf(job) === "failed" && !!job.error;
     const keeps = useFetch<{ from: "pages" | "reading" | "start" }>(isFailed ? `/projects/${projectId}/workspace/${agentId}/runs/${job.jobId}/retry` : null);
+    // Retry starts a run (tests.generate): a person who may not is told why instead of a press the server refuses.
+    const noRetry = useHere(projectId).why("ai_studio.tests.generate");
     if (!isFailed) return null;
     const why = friendlyError(job.error);
     const stage = failedStage(job);
@@ -41,7 +44,7 @@ export function RunFailed({ projectId, agentId, job, title = "This run failed", 
                 title={title}
                 actions={
                     <>
-                        <Button size="sm" variant="primary" icon={RotateCcw} loading={busy} onClick={() => void retry()} data-testid="retry-run">
+                        <Button size="sm" variant="primary" icon={RotateCcw} loading={busy} disabled={Boolean(noRetry)} tip={noRetry} onClick={() => void retry()} data-testid="retry-run">
                             {busy ? "Retrying…" : "Retry"}
                         </Button>
                         {why.fix && <a href={why.fix.href}>{why.fix.label}</a>}

@@ -586,6 +586,26 @@ describe("a slow-down or a model that cannot take the request is not a used-up k
         expect(failed).toEqual([]);
     });
 
+    it("on a person's key, credit too low for one long answer leaves the shorter calls after it free to run, and pauses nothing (ai-calls-3)", async () => {
+        const calls: string[] = [];
+        const failed: string[] = [];
+        const afford = () => api(402, { error: { code: 402, message: "This request requires more credits, or fewer max_tokens. You requested up to 32000 tokens, but can only afford 2950. To increase, visit https://openrouter.ai/settings/credits" } });
+        const model = new ResilientModel([entry("own", [afford(), afford(), afford(), reply("verdict: yes")], calls)], { policy: fast, sleep: async () => {}, ownKey: { explain: (e) => e, onKeyFailed: (e) => void failed.push(e.cls) } });
+        const client = llmClientFromModel(model, "own");
+        for (let i = 0; i < 3; i++) await expect(client.text({ system: "s", prompt: "plan", maxOutputTokens: 32_000 })).rejects.toMatchObject({ cls: "credit" });
+        expect(await client.text({ system: "s", prompt: "judge", maxOutputTokens: 200 })).toBe("verdict: yes");
+        expect(calls).toEqual(["own", "own", "own", "own"]);
+        // The key shows it once; three refusals in a row (the pause threshold here) do not pause it.
+        expect(failed).toEqual(["credit"]);
+        expect(breakerStates().find((b) => b.key === "own")).toMatchObject({ open: false });
+        // Credit that is gone still stops the key's later calls at once.
+        const gone = new ResilientModel([entry("own2", [api(402, { error: { code: 402, message: "Insufficient credits" } })], calls)], { policy: fast, sleep: async () => {}, ownKey: { explain: (e) => e } });
+        const c2 = llmClientFromModel(gone, "own2");
+        await expect(c2.text({ system: "s", prompt: "p" })).rejects.toMatchObject({ cls: "credit" });
+        await expect(c2.text({ system: "s", prompt: "p" })).rejects.toMatchObject({ cls: "credit" });
+        expect(calls.filter((c) => c === "own2")).toHaveLength(1);
+    });
+
     it("on a person's key, Gemini's per-minute limit is waited out and asked again", async () => {
         const calls: string[] = [];
         const failed: string[] = [];

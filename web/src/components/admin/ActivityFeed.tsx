@@ -37,7 +37,15 @@ export interface ActivityItem {
  * length depend on how busy the week was. A fixed box with its own scrollbar
  * keeps the page stable and puts the whole history one gesture away.
  */
-export function ActivityFeed({ items }: { items: ActivityItem[] }) {
+export function ActivityFeed({ items }: { items: ActivityItem[] | null }) {
+  // Null is a failed read, which is not the same as nothing having happened.
+  if (items === null) {
+    return (
+      <p style={{ margin: 0, color: 'var(--text-muted)' }}>
+        Your activity could not be loaded. Refresh in a moment.
+      </p>
+    )
+  }
   if (items.length === 0) {
     return (
       <p style={{ margin: 0, color: 'var(--text-muted)' }}>

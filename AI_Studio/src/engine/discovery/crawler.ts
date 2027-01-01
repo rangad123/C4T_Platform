@@ -12,6 +12,7 @@
  *
  * Safety: never follows or clicks destructive-looking links/controls (logout, delete, pay...).
  */
+import { createHash } from "node:crypto";
 import type { ElementHandle, Frame, Page, Route, WebSocket } from "playwright";
 import type { EngineContext } from "../context.js";
 import { throwIfAborted } from "../context.js";
@@ -19,7 +20,7 @@ import { activityLine } from "../frames/activity.js";
 import type { ComponentModel, FormFieldModel, FormModel, PageModel, PageType, NavigationEdge } from "../understanding/app-model.js";
 import { ariaSnapshot, BrowserSession, settle } from "./browser.js";
 import { hasPasswordField, offersSignOut } from "./auth.js";
-import { pageKey, ROUTE_PARAM, routeHash, routeValue, type NetworkInterceptor } from "./network.js";
+import { pageKey, ROUTE_PARAM, routeHash, routePath, routeValue, type NetworkInterceptor } from "./network.js";
 import { captureSnapshot, FORMLESS_ATTR, FORMLESS_ID, mergeStructures, readStructures, tagFormless, type FormSnapshot, type PageStructures } from "./snapshot.js";
 import { FRAME_READ_LIMITS, readFrameElements } from "../web/frame-elements.js";
 import { captchaMessage, detectCaptcha, type CaptchaKind } from "../auth/captcha.js";
@@ -209,6 +210,19 @@ async function missingSaysNotFound(session: BrowserSession, like: string): Promi
     }
 }
 
+/** Addresses showing one document after which the crawl takes it for the site's fallback page, not a page of the app. */
+const SAME_DOCUMENT_ADDRESSES = 3;
+
+/**
+ * The document a page shows, as a short key: its title and all its visible text (not the snapshot's first 3,000 characters, which a long
+ * menu fills alike on every page). "" when it shows no text.
+ */
+async function documentKey(page: Page): Promise<string> {
+    const text = await page.evaluate(() => (document.body?.innerText ?? "").replace(/\s+/g, " ").trim()).catch(() => "");
+    if (!text) return "";
+    return createHash("sha256").update(`${await page.title().catch(() => "")}\n${text}`).digest("hex");
+}
+
 function classifyPage(url: string, title: string, aria: string, forms: FormModel[], isError: boolean): PageType {
     if (isError) return "error";
     const u = new URL(url);
@@ -261,10 +275,11 @@ export function classifyForm(f: FormSnapshot): FormModel["purpose"] {
     const who = f.fields.some((x) => x !== email && ["text", "tel", ""].includes(x.type) && /\b(user.?name|login|phone|mobile)\b|(?<!(company|organi[sz]ation|org|account|workspace|team|tenant|business|shop|store)[ _-]?)\bname\b/.test(fieldText(x)));
     if (hasPw && (pwCount > 1 || /confirm|repeat|signup|register|first.?name|last.?name/.test(text) || signUpAddress || (email && who))) return "signup";
     if (hasPw) return "login";
-    if (types.includes("search") || /search|query|\bq\b/.test(text)) return "search";
+    // A search asks for no email and no long text: "Name, Email, Phone, Your query" is an enquiry form, not a search box.
+    if ((types.includes("search") || /search|query|\bq\b/.test(text)) && !types.includes("email") && !types.includes("textarea")) return "search";
     // A postal address, not an email, web or IP address: "Email address" alone is a contact form or a newsletter box.
     if (/card|cvv|cvc|expir|billing|shipping|(?<!(?:e-?mail|web|ip)[\s_-]?)address|zip|postal/.test(text)) return "checkout";
-    if (/message|subject|comment/.test(text)) return "contact";
+    if (/message|subject|comment|quer(?:y|ies)|enquir|inquir/.test(text)) return "contact";
     return "other";
 }
 
@@ -1195,6 +1210,8 @@ export async function crawl(session: BrowserSession, ctx: EngineContext, opts: C
     let signedOut: string | undefined;
     /** Whether the site shows a "not found" page for an address it cannot have, asked once for paths and once for hash routes. */
     const missingNotFound = new Map<string, Promise<boolean>>();
+    /** The pages that showed each document (documentKey), and at how many addresses. */
+    const shown = new Map<string, { title: string; pages: PageModel[]; at: Set<string> }>();
     /** The page sent the crawl to the sign-in form (or answered 401). */
     const sentToSignIn = async (status: number, wanted: string) => status === 401 || (normalizeUrl(page.url(), opts.startUrl) !== wanted && (await hasPasswordField(page)));
     const understand = opts.pageUnderstanding !== false;
@@ -1250,6 +1267,8 @@ export async function crawl(session: BrowserSession, ctx: EngineContext, opts: C
     while (queue.length && pages.length < opts.maxPages) {
         throwIfAborted(ctx.signal);
         const next = queue.splice(nextIndex(queue, opened), 1)[0]!;
+        // Already read: a link that redirected here was opened first (/account to /account/profile, /about to /en-US/about).
+        if (visited.has(next.url)) continue;
         const pat = next.pat;
         const slug = slugPattern(next.url);
         if ((patternCount.get(pat) ?? 0) >= opts.maxPerPattern || (slug && (patternCount.get(slug) ?? 0) >= opts.maxPerPattern * 2)) {
@@ -1331,6 +1350,20 @@ export async function crawl(session: BrowserSession, ctx: EngineContext, opts: C
                 const kind = routeHash(new URL(page.url()).hash) ? "hash" : "path";
                 if (!missingNotFound.has(kind)) missingNotFound.set(kind, missingSaysNotFound(session, page.url()));
                 if (await missingNotFound.get(kind)) model.type = "error";
+            }
+            // One document at several addresses of different pages is the site's outage, maintenance or block page (www.mozilla.org's
+            // "temporarily unavailable", answered 200 at 25 addresses), not those pages: all of them are error pages, so none is checked. Home
+            // (the first page) is always kept: many sites show it at addresses they do not have (/careers) or at a few of its own (/home, /en).
+            // An address with a sort or search value is the same page; a sign-in form shown in place of each page stays a sign-in page.
+            if (model.type !== "error" && model.type !== "login" && model.type !== "register" && status < 400) {
+                const key = await documentKey(page);
+                if (key) {
+                    const doc = shown.get(key) ?? { title: model.title, pages: [], at: new Set<string>() };
+                    shown.set(key, doc);
+                    doc.pages.push(model);
+                    doc.at.add(routePath(model.url).replace(/\/+$/, "") || "/");
+                    if (doc.at.size >= SAME_DOCUMENT_ADDRESSES) for (const p of doc.pages) if (p !== pages[0]) p.type = "error";
+                }
             }
             // Same-origin frames (a frameset back office, an embedded admin panel) are pages of their own: their links and forms are read there.
             const frames: Array<{ url: string; name: string }> = [];
@@ -1419,6 +1452,18 @@ export async function crawl(session: BrowserSession, ctx: EngineContext, opts: C
         }
     }
     skipped += queue.length;
+    for (const doc of shown.values()) {
+        if (doc.at.size < SAME_DOCUMENT_ADDRESSES) continue;
+        const at = [...doc.at];
+        const home = doc.pages.find((p) => p === pages[0]);
+        ctx.emit({
+            stage: "discovery",
+            kind: "same_page_many_addresses",
+            level: "warn",
+            message: `The site showed the same page${doc.title ? ` ("${doc.title.slice(0, 80)}")` : ""} at ${at.length} different addresses (${at.slice(0, 5).join(", ")}${at.length > 5 ? ` and ${at.length - 5} more` : ""}). ${home ? `It may show this page for addresses it does not have, or it may have been down, or showing a maintenance or block page, so only ${home.path} was kept for the checks.` : "It may have been down, or showing a maintenance or block page, so these pages were not checked."}`,
+            data: { title: doc.title, paths: at.slice(0, 50) },
+        });
+    }
     // Reuse was switched off after some pages had taken earlier results: those are probed now, so nothing in this run rests on them.
     if (known?.off && known.reused.length) {
         const again = known.reused.splice(0);

@@ -4,6 +4,7 @@ import { api, type Job } from "../../api";
 import { Modal } from "../../components/Modal";
 import { Button, Callout } from "../../components/ui";
 import { describeApiError } from "../../lib/labels";
+import { useHere } from "../auth/project-access";
 import { announceRunsChanged, stopLabel, stopQuestion, type RunAnswer } from "./runs";
 import { CASE_STOP_QUESTION } from "./run-text";
 import "./runs.css";
@@ -71,6 +72,9 @@ export function StopDialog({ job, onClose, onConfirmed }: { job: Pick<Job, "jobI
 export function StopRun({ job, size = "md", onRequested }: { job: Pick<Job, "jobId" | "projectId" | "mode"> & { planOnly?: boolean; caseAgent?: boolean; agentId?: string }; size?: "sm" | "md"; onRequested?: () => void }) {
     const [asking, setAsking] = useState(false);
     const [requested, setRequested] = useState(false);
+    // The server stops a run only for a person who may run tests (DELETE /test-generation/:jobId): nobody else is offered a Stop it refuses.
+    const may = useHere(job.projectId).may("ai_studio.tests.run");
+    if (!may) return null;
     return (
         <>
             <Button size={size} variant="ghost" icon={X} loading={requested} disabled={requested} onClick={() => setAsking(true)}>

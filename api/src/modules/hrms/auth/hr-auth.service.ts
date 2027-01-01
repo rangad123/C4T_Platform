@@ -173,15 +173,28 @@ export async function login(
   const valid = await verifyPassword(record.passwordHash, input.password)
   if (!valid) {
     // A lock still set here has run out (a live one was refused above): start
-    // the count again, as the platform's sign-in does.
-    const nextCount = (record.lockedUntil ? 0 : record.failedLoginCount) + 1
-    await prisma.hrEmployee.update({
+    // the count again, as the platform's sign-in does. Conditional on the
+    // stale lock, so of a burst only the first one resets.
+    if (record.lockedUntil) {
+      await prisma.hrEmployee.updateMany({
+        where: { id: record.id, lockedUntil: { lte: new Date() } },
+        data: { failedLoginCount: 0, lockedUntil: null },
+      })
+    }
+    // Counted in the database, not from the value read above: wrong guesses
+    // sent at the same time all read the same count, so "read + 1" let a
+    // burst of any size add one and never reach the lock.
+    const { failedLoginCount } = await prisma.hrEmployee.update({
       where: { id: record.id },
-      data: {
-        failedLoginCount: nextCount,
-        lockedUntil: nextCount >= MAX_FAILED_LOGINS ? new Date(Date.now() + LOCKOUT_MS) : null,
-      },
+      data: { failedLoginCount: { increment: 1 } },
+      select: { failedLoginCount: true },
     })
+    if (failedLoginCount >= MAX_FAILED_LOGINS) {
+      await prisma.hrEmployee.update({
+        where: { id: record.id },
+        data: { lockedUntil: new Date(Date.now() + LOCKOUT_MS) },
+      })
+    }
     throw new UnauthorizedError('Incorrect email or password')
   }
 
@@ -454,19 +467,25 @@ export async function resetPassword(rawToken: string, newPassword: string): Prom
 
   const passwordHash = await hashPassword(newPassword)
 
-  await prisma.$transaction([
-    prisma.hrPasswordResetToken.update({ where: { id: stored.id }, data: { usedAt: new Date() } }),
+  await prisma.$transaction(async (tx) => {
+    // Claimed only while still unused, as the platform's reset does: two
+    // submits of one link (two tabs, a double press) both set a password.
+    const claimed = await tx.hrPasswordResetToken.updateMany({
+      where: { id: stored.id, usedAt: null },
+      data: { usedAt: new Date() },
+    })
+    if (claimed.count === 0) throw new BadRequestError('This reset link is invalid or already used')
     // Clearing the lockout matters here: someone who forgot their password has
     // usually just failed eight logins trying to remember it.
-    prisma.hrEmployee.update({
+    await tx.hrEmployee.update({
       where: { id: stored.employeeId },
       data: { passwordHash, failedLoginCount: 0, lockedUntil: null },
-    }),
-    prisma.hrSession.updateMany({
+    })
+    await tx.hrSession.updateMany({
       where: { employeeId: stored.employeeId, revokedAt: null },
       data: { revokedAt: new Date(), revokedReason: 'password_reset' satisfies HrRevokeReason },
-    }),
-  ])
+    })
+  })
   return stored.employeeId
 }
 

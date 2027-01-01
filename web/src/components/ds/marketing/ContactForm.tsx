@@ -138,6 +138,10 @@ export function ContactForm({
   }
 
   const err = state.errors ?? {}
+  // On a refusal the action hands back what was typed; React has just emptied
+  // the form, and these put it back. React ignores a new `defaultValue` on a
+  // drop-down already on the page, so those are keyed by the kept value.
+  const typed = state.values ?? {}
 
   return (
     <form
@@ -205,10 +209,22 @@ export function ContactForm({
         style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-5)' }}
       >
         <Field label="First name" required htmlFor="fn" error={err.firstName}>
-          <Input id="fn" name="firstName" required invalid={Boolean(err.firstName)} />
+          <Input
+            id="fn"
+            name="firstName"
+            defaultValue={typed.firstName}
+            required
+            invalid={Boolean(err.firstName)}
+          />
         </Field>
         <Field label="Last name" required htmlFor="ln" error={err.lastName}>
-          <Input id="ln" name="lastName" required invalid={Boolean(err.lastName)} />
+          <Input
+            id="ln"
+            name="lastName"
+            defaultValue={typed.lastName}
+            required
+            invalid={Boolean(err.lastName)}
+          />
         </Field>
       </div>
 
@@ -220,6 +236,7 @@ export function ContactForm({
           <Input
             id="we"
             name="email"
+            defaultValue={typed.email}
             type="email"
             autoComplete="email"
             placeholder="you@company.com"
@@ -234,10 +251,11 @@ export function ContactForm({
           needs.
         */}
         <PhoneNumberControls
+          key={typed.phoneDialCode ?? ''}
           id="ph"
           label="Contact number"
-          dialCode=""
-          number=""
+          dialCode={typed.phoneDialCode ?? ''}
+          number={typed.phoneNumber ?? ''}
           dialCodeOptions={dialCodeOptions}
           required
           error={err.phone}
@@ -252,20 +270,30 @@ export function ContactForm({
           <Input
             id="co"
             name="company"
+            defaultValue={typed.company}
             autoComplete="organization"
             required
             invalid={Boolean(err.company)}
           />
         </Field>
         <Field label="Team size" htmlFor="ts">
-          <Select id="ts" name="size" placeholder="Select" options={teamSizes} />
+          <Select
+            key={typed.size ?? ''}
+            id="ts"
+            name="size"
+            defaultValue={typed.size ?? ''}
+            placeholder="Select"
+            options={teamSizes}
+          />
         </Field>
       </div>
 
       <Field label="Where did you hear about us?" htmlFor="ha" error={err.heardAbout}>
         <Select
+          key={typed.heardAbout ?? ''}
           id="ha"
           name="heardAbout"
+          defaultValue={typed.heardAbout ?? ''}
           placeholder="Select"
           options={heardAboutOptions}
           invalid={Boolean(err.heardAbout)}
@@ -273,7 +301,13 @@ export function ContactForm({
       </Field>
 
       <Field label="What do you need tested?" htmlFor="msg" error={err.message}>
-        <Textarea id="msg" name="message" rows={3} invalid={Boolean(err.message)} />
+        <Textarea
+          id="msg"
+          name="message"
+          rows={3}
+          defaultValue={typed.message}
+          invalid={Boolean(err.message)}
+        />
       </Field>
 
       {/* Bot trap. Hidden from sight AND from assistive technology, and excluded

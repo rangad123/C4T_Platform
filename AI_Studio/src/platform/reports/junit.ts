@@ -15,6 +15,8 @@ export interface JunitCase {
     quarantine?: { reason: string };
     /** A finding the gate lets through (`ai-test --fail-on`): a passing case with this text in its output. */
     belowGate?: string;
+    /** Not run because a shared part it uses changed after approval, and the gate fails on that (`ai-test`): a failure with this reason. */
+    held?: string;
 }
 
 // XML 1.0 forbids most control characters, even escaped, and lone surrogates (a 300-character cut can split an emoji).
@@ -35,9 +37,19 @@ export function buildJunit(suiteName: string, tests: JunitCase[]): string {
         time += secs;
         const open = `    <testcase classname="${esc(t.suite)}" name="${esc(`${t.testKey}: ${t.title}`)}" time="${secs.toFixed(3)}">`;
         const props = `\n      <properties><property name="validation" value="${t.validationStatus}"/><property name="kind" value="${t.kind}"/><property name="priority" value="${t.priority}"/></properties>`;
+        if (t.held !== undefined) {
+            failures++;
+            return `${open}${props}\n      <failure type="held-back" message="${esc(t.held.split("\n")[0]!.slice(0, 300))}">${esc(t.held)}</failure>\n    </testcase>`;
+        }
         if (!last) {
             skipped++;
             return `${open}${props}\n      <skipped message="not executed"/>\n    </testcase>`;
+        }
+        // A risky check that skipped itself, or a test changed since it last ran: its newest run says nothing about it now.
+        if (last.status === "skipped" || t.validationStatus === "PENDING") {
+            skipped++;
+            const why = last.status === "skipped" ? (last.error ?? "skipped") : (t.validationReason ?? "not run since it was changed");
+            return `${open}${props}\n      <skipped message="${esc(why.split("\n")[0]!.slice(0, 300))}"/>\n    </testcase>`;
         }
         if ((last.status !== "passed" || t.validationStatus === "NEEDS_REVIEW") && t.quarantine) {
             skipped++;

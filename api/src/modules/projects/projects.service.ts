@@ -13,17 +13,20 @@ import { NotFoundError, ForbiddenError, BadRequestError, ConflictError } from '.
 import { buildMeta, buildOrderBy, toSkipTake } from '../../lib/pagination.js'
 import { isAdminSide } from '../../middleware/authorize.js'
 import {
+  bugScope,
   isScopedSubAdmin,
   projectScope,
   scopedOrganisationFilter,
 } from '../../lib/access/scopes.js'
-import { projectRelations, type RelationSet } from '../../lib/access/relations.js'
+import { projectRelations, STAFF_ACCOUNT, type RelationSet } from '../../lib/access/relations.js'
 import { briefBuilds } from '../../lib/access/build-brief.js'
+import { LIVE_TEAM_ROW, teamOwnerIds } from '../../lib/access/team.js'
 import { authorize, can } from '../../lib/access/policy.js'
 import { assertEmailVerified } from '../../lib/access/verification.js'
 import {
   assertAssignable,
   assertMayTakeWork,
+  profileMayFile,
   refreshTesterAggregates,
   ACCEPTED_BUG_STATUSES,
 } from '../testers/testers.service.js'
@@ -188,6 +191,29 @@ const buildSelect = {
 } satisfies Prisma.BuildSelect
 
 /**
+ * The bugs a project or build read counts: only those the caller's own bug list
+ * shows (`bugScope`), as the build summary and the reports count. A tester on a
+ * build that hides other testers' reports was told how many everyone had filed.
+ */
+function visibleBugCount(user: Express.AuthenticatedUser) {
+  return { where: { deletedAt: null, AND: [bugScope(user)] } }
+}
+
+function projectSelectFor(user: Express.AuthenticatedUser) {
+  return {
+    ...projectSelect,
+    _count: { select: { ...projectSelect._count.select, bugs: visibleBugCount(user) } },
+  } satisfies Prisma.ProjectSelect
+}
+
+function buildSelectFor(user: Express.AuthenticatedUser) {
+  return {
+    ...buildSelect,
+    _count: { select: { ...buildSelect._count.select, bugs: visibleBugCount(user) } },
+  } satisfies Prisma.BuildSelect
+}
+
+/**
  * Resolves which build a read or write should be scoped to.
  *
  * `requested` is untrusted input (a query param or a form field) — it must
@@ -344,7 +370,13 @@ export async function listProjects(user: Express.AuthenticatedUser, query: ListP
       ? {
           assignments: {
             some: {
-              testerId: query.testerId,
+              // Testers never see each other (`project.read_team`): a tester
+              // names only themselves here, or another tester's id would say
+              // which of the caller's projects that tester is on.
+              testerId:
+                user.role === Role.TESTER && query.testerId !== user.id
+                  ? '__no_access__'
+                  : query.testerId,
               // Absent = "ever assigned", the work-history reading this filter
               // was built for. See `testerAssignmentStatus` in the schema.
               ...(query.testerAssignmentStatus?.length
@@ -368,7 +400,7 @@ export async function listProjects(user: Express.AuthenticatedUser, query: ListP
   const [items, total] = await Promise.all([
     prisma.project.findMany({
       where,
-      select: projectSelect,
+      select: projectSelectFor(user),
       orderBy: buildOrderBy(query.sort, query.order, PROJECT_SORT_FIELDS, 'createdAt'),
       ...toSkipTake(query),
     }),
@@ -452,7 +484,7 @@ export async function getProject(
   const project = await prisma.project.findFirst({
     where: { id, deletedAt: null },
     select: {
-      ...projectSelect,
+      ...projectSelectFor(user),
       instructions: true,
       builds: {
         where: { deletedAt: null },
@@ -617,6 +649,9 @@ export async function getProject(
       canChangeStatus: can(user, 'project.change_status', relations),
       canAssignTesters: can(user, 'project.assign_testers', relations),
       canManageMaterials: can(user, 'project.manage_materials', relations),
+      // Writing test cases and scenarios and handing cases out: what those writes check, which is
+      // not the right to staff the project.
+      canManageTestCases: can(user, 'testcase.manage', relations),
       // Inviting a teammate from the project page is an organisation invitation.
       canInviteTeam: can(user, 'organisation.manage_members', relations),
       // Being active on SOME build grants the `bug.create` relation
@@ -625,11 +660,14 @@ export async function getProject(
       // And the project must be open for work: `createBug` refuses a paused,
       // completed or unapproved one, so offering the button there led to a
       // report form that could never be filed.
+      // And the tester's profile is active: `createBug` and test results refuse
+      // a tester sent back to pending, who still holds the row.
       canReportBug:
         isProjectOpenForWork(project.status) &&
         can(user, 'bug.create', relations) &&
         myAssignment !== null &&
-        ACTIVE_ASSIGNMENT_STATUSES.includes(myAssignment.status),
+        ACTIVE_ASSIGNMENT_STATUSES.includes(myAssignment.status) &&
+        (await profileMayFile(user.id)),
       myAssignmentStatus: myAssignment?.status ?? null,
     },
   }
@@ -647,13 +685,14 @@ async function projectContacts(
 ) {
   const [owners, managers] = await Promise.all([
     prisma.organisationMember.findMany({
-      where: { organisationId, orgRole: OrgMemberRole.OWNER },
+      // Only owners still on the team: a row left on a closed account or a tester is nobody to ask.
+      where: { organisationId, orgRole: OrgMemberRole.OWNER, ...LIVE_TEAM_ROW },
       select: {
         user: { select: { id: true, firstName: true, lastName: true, email: true, role: true } },
       },
     }),
     prisma.managerAssignment.findMany({
-      where: { projectId },
+      where: { projectId, manager: STAFF_ACCOUNT },
       select: {
         manager: { select: { id: true, firstName: true, lastName: true, email: true, role: true } },
       },
@@ -787,7 +826,7 @@ export async function createProject(
         ? { managers: { create: { manager: { connect: { id: user.id } } } } }
         : {}),
     },
-    select: projectSelect,
+    select: projectSelectFor(user),
   })
 
   return project
@@ -847,7 +886,7 @@ export async function updateProject(
   return prisma.project.update({
     where: { id },
     data: input,
-    select: projectSelect,
+    select: projectSelectFor(user),
   })
 }
 
@@ -901,8 +940,15 @@ export async function changeStatus(
     }
   }
 
-  const updated = await prisma.project.update({
-    where: { id },
+  /*
+    Written only if the status is still the one the checks above read. Two moves
+    at once (a customer submitting and cancelling a draft in two tabs, or two
+    admins approving and cancelling) both passed the checks against the same
+    status, and the later write won: a CANCELLED project, which has no way out,
+    came back as SUBMITTED, and both sides were told both things.
+  */
+  const moved = await prisma.project.updateMany({
+    where: { id, status: project.status, deletedAt: null },
     data: {
       status,
       ...(status === ProjectStatus.SUBMITTED ? { submittedAt: new Date() } : {}),
@@ -927,30 +973,35 @@ export async function changeStatus(
         ? { completedAt: new Date(), progressPercent: 100 }
         : {}),
     },
-    select: projectSelect,
+  })
+  if (moved.count === 0) {
+    throw new ConflictError(
+      'This project changed status while you were looking at it. Refresh the page and try again.',
+    )
+  }
+  const updated = await prisma.project.findUniqueOrThrow({
+    where: { id },
+    select: projectSelectFor(user),
   })
 
-  // Tell the assigned testers and the customer's owners.
+  // Tell the assigned testers and the customer's owners. A row on an archived build grants
+  // nothing (owner decision, round 9 question 19), so its tester is not told: the link would 404.
   const [assignments, owners] = await Promise.all([
     prisma.projectAssignment.findMany({
       where: {
         projectId: id,
         status: { in: [AssignmentStatus.ACCEPTED, AssignmentStatus.ACTIVE] },
+        build: { deletedAt: null },
       },
       select: { testerId: true },
     }),
-    prisma.organisationMember.findMany({
-      where: { organisationId: project.organisationId, orgRole: OrgMemberRole.OWNER },
-      select: { userId: true },
-    }),
+    teamOwnerIds(project.organisationId),
   ])
 
   // Not the person who made the change: a customer submitting their own
   // draft was told (and emailed) that it is now submitted.
   await createNotifications(
-    [...assignments.map((a) => a.testerId), ...owners.map((o) => o.userId)].filter(
-      (userId) => userId !== user.id,
-    ),
+    [...assignments.map((a) => a.testerId), ...owners].filter((userId) => userId !== user.id),
     {
       type: 'PROJECT_STATUS_CHANGED',
       title: `Project "${project.title}" is now ${status.toLowerCase().replace('_', ' ')}`,
@@ -1074,7 +1125,7 @@ export async function listFeatures(
       id: true,
       name: true,
       createdAt: true,
-      _count: { select: { bugs: { where: { deletedAt: null } } } },
+      _count: { select: { bugs: visibleBugCount(user) } },
     },
     orderBy: { name: 'asc' },
   })
@@ -1736,13 +1787,23 @@ export async function updateAssignment(
       set ACTIVE on a full project, or a suspended one put back to work.
     */
     const revived = SEAT_RELEASED.includes(assignment.status) && !SEAT_RELEASED.includes(status)
-    if (revived) {
+    /*
+      Moving an invitation on to ACCEPTED or ACTIVE answers it for the tester, so it takes the
+      checks the tester's own acceptance takes (`respondToAssignment`): a paused, completed or
+      cancelled project takes nobody on, and a tester suspended or sent back to pending since
+      the invitation cannot be put to work. The seat is already held.
+    */
+    const answersInvitation =
+      assignment.status === AssignmentStatus.INVITED && ACTIVE_ASSIGNMENT_STATUSES.includes(status)
+    if (revived || answersInvitation) {
       if (!isProjectOpenForRostering(assignment.project.status)) {
         throw new ConflictError(
           'Testers cannot be added to a paused, completed or cancelled project',
         )
       }
       await assertAssignable(testerId, tx)
+    }
+    if (revived) {
       await assertSeatsFor(tx, projectId, assignment.project.maxTesters, [testerId], buildId)
     }
 
@@ -1911,7 +1972,7 @@ export async function listBuilds(user: Express.AuthenticatedUser, projectId: str
   }
   const builds = await prisma.build.findMany({
     where: { projectId, deletedAt: null },
-    select: buildSelect,
+    select: buildSelectFor(user),
     orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
   })
   const seesBrief = await briefBuilds(user, projectId, resolved.relations)
@@ -1952,7 +2013,7 @@ export async function getBuild(
   }
   const build = await prisma.build.findFirst({
     where: { id: buildId, projectId, deletedAt: null },
-    select: buildSelect,
+    select: buildSelectFor(user),
   })
   if (!build) throw new NotFoundError('Build')
   const seesBrief = await briefBuilds(user, projectId, resolved.relations)
@@ -1991,7 +2052,7 @@ export async function createBuild(
 
   return prisma.build.create({
     data: { ...input, projectId },
-    select: buildSelect,
+    select: buildSelectFor(user),
   })
 }
 
@@ -2031,7 +2092,7 @@ export async function updateBuild(
     if (clash) throw new ConflictError('A build with this name already exists on this project')
   }
 
-  return prisma.build.update({ where: { id: buildId }, data: input, select: buildSelect })
+  return prisma.build.update({ where: { id: buildId }, data: input, select: buildSelectFor(user) })
 }
 
 /**
@@ -2056,7 +2117,7 @@ export async function copyBuild(
 
   const source = await prisma.build.findFirst({
     where: { id: buildId, projectId, deletedAt: null },
-    select: buildSelect,
+    select: buildSelectFor(user),
   })
   if (!source) throw new NotFoundError('Build')
 
@@ -2104,7 +2165,7 @@ export async function copyBuild(
         testersCanSeeOtherBugs: source.testersCanSeeOtherBugs,
         testDocumentFileId: source.testDocumentFileId,
       },
-      select: buildSelect,
+      select: buildSelectFor(user),
     })
 
     if (features.length === 0) return copy
@@ -2114,7 +2175,7 @@ export async function copyBuild(
     })
     // `copy`'s `_count.features` was snapshotted before the createMany above —
     // re-read so the response the caller sees matches what actually happened.
-    return tx.build.findUniqueOrThrow({ where: { id: copy.id }, select: buildSelect })
+    return tx.build.findUniqueOrThrow({ where: { id: copy.id }, select: buildSelectFor(user) })
   })
 }
 

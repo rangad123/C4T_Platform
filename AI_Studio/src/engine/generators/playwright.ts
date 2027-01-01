@@ -25,7 +25,7 @@ const needsTotp = (spec: TestSpec) => usesTotp(JSON.stringify(spec)) || signsInA
 import { INPUT_HELPER_SOURCE } from "../inputs/checks.js";
 import { VISION_HELPER_SOURCE } from "../vision/capture.js";
 import { SETTLE_HELPER_SOURCE } from "../responsive/settle.js";
-import { PERF_HELPER_SOURCE } from "../performance/checks.js";
+import { PERF_HELPER_SOURCE, PERF_TEST_TIMEOUT_MS } from "../performance/checks.js";
 import { assertCredentialsStayHome, CREDENTIAL_ORIGIN_HELPER_SOURCE, specUsesCredentials, stepUsesCredentials } from "../spec/credential-origin.js";
 import { RUN_ADDRESS_HELPER_SOURCE, RUN_ADDRESS_IMPORT } from "../spec/run-address.js";
 import { describeStep, type Step, type TestSpec } from "../spec/schema.js";
@@ -318,8 +318,9 @@ function renderAssert(step: Extract<Step, { action: "assert" }>, snapshotName: s
             // Probing reloads the page for every try, so the default 60 s test limit is not enough.
             return `test.setTimeout(180_000);\n        await inputAssert(page, ${lit(typeof step.expected === "string" ? step.expected : "safe")});`;
         case "pageSpeed":
-            // The measured values are attached to the run: that is the speed history.
-            return `await pageSpeedAssert(page, ${lit(typeof step.expected === "string" ? step.expected : "")}, (name, body) => test.info().attach(name, { body, contentType: "application/json" }));`;
+            // The measured values are attached to the run: that is the speed history. Three fresh loads may each take their own 60 s: in
+            // the default 60 s test limit a page that loads in 12 s ran out of time and was "not measured" instead of reported as slow.
+            return `test.setTimeout(Math.max(test.info().timeout, ${PERF_TEST_TIMEOUT_MS}));\n        await pageSpeedAssert(page, ${lit(typeof step.expected === "string" ? step.expected : "")}, (name, body) => test.info().attach(name, { body, contentType: "application/json" }));`;
         case "screenshot": {
             // Compared with the approved baseline the validator places at __baselines__/<snapshotName>.
             const target = step.locator ? locatorCall("page", step.locator) : "page";

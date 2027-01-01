@@ -13,6 +13,7 @@ export default defineConfig({
             "tests/engine/authoring/q6-generation-unit.test.ts",
             "tests/engine/authoring/r8-generation-unit.test.ts",
             "tests/engine/authoring/r9-generation-unit.test.ts",
+            "tests/engine/authoring/r10-generation-unit.test.ts",
             "tests/platform/reliability/claim-apart-unit.test.ts",
             "tests/engine/llm/temperature-refusal-unit.test.ts",
             "tests/platform/reliability/kept-config-unit.test.ts",
@@ -28,9 +29,14 @@ export default defineConfig({
             // Round 8 (webui): buttons that do not send their form, failed reads said, a code run followed past a failed look.
             "tests/web/r8-webui-screens-unit.test.ts",
             "tests/web/r8-webui-logic-unit.test.ts",
+            // Round 10 (web-settings): failed reads said on settings screens, schedule times in server time, saved sign-ins follow their account.
+            "tests/web/r10-web-settings-unit.test.ts",
+            "tests/platform/r10-web-settings-unit.test.ts",
+            "tests/web/r10-web-workspace-unit.test.ts",
             // Round 9 (reports): failed reads said on the Run panel, Runs, settings and access screens; Workspace rows not "Plan ready".
             "tests/web/r9-reports-screens-unit.test.ts",
             "tests/platform/reports/r9-reports-unit.test.ts",
+            "tests/platform/reports/r10-reports-unit.test.ts",
             "tests/platform/runs/checkpoint-cap-unit.test.ts",
             "tests/platform/reports/report-analysis-unit.test.ts",
             "tests/engine/discovery/unique-parallel-unit.test.ts",
@@ -54,11 +60,13 @@ export default defineConfig({
             "tests/engine/identity/account-lanes-runner-unit.test.ts",
             "tests/engine/identity/admin-api-r4-unit.test.ts",
             "tests/engine/checks/performance-unit.test.ts",
+            "tests/engine/checks/performance-r10-unit.test.ts",
             "tests/engine/checks/page-checks-site-unit.test.ts",
             "tests/engine/checks/detection-q5-unit.test.ts",
             "tests/engine/checks/detection-q6-unit.test.ts",
             "tests/engine/checks/detection-r8-unit.test.ts",
             "tests/engine/checks/detection-r9-unit.test.ts",
+            "tests/engine/checks/detection-r10-unit.test.ts",
             "tests/engine/findings/owner-decisions-r9-unit.test.ts",
             "tests/engine/checks/quality-checks-owner-unit.test.ts",
             "tests/engine/discovery/strength-lanes-unit.test.ts",
@@ -227,6 +235,8 @@ export default defineConfig({
             "tests/platform/runner-install/runner-kit-unit.test.ts",
             "tests/platform/runner-install/runner-kit-l10n-unit.test.ts",
             "tests/platform/agents/localization-agent-unit.test.ts",
+            // Round 10 (pipelines): the l10n engine's selector engine works in pages when loaded through tsx.
+            "tests/engine/localization/l10n-selector-under-tsx-unit.test.ts",
             "tests/platform/agents/l10n-web-routes-unit.test.ts",
             "tests/platform/agents/l10n2-web-unit.test.ts",
             "tests/web/l10n-web-unit.test.tsx",
@@ -236,6 +246,8 @@ export default defineConfig({
             // Round 9 (l10nfix2): redirected pages' steps, runs that could not check every page, one limitation, grouped re-checks.
             "tests/platform/agents/r9-l10n2-unit.test.ts",
             "tests/web/r9-l10n2-web-unit.test.tsx",
+            // Round 10 (localization): pages in another spelling of a chosen language, the run log's count, newer runs decide, source-language problems.
+            "tests/platform/agents/r10-l10n-unit.test.ts",
             "tests/platform/runner/runner-refused-unit.test.ts",
             "tests/platform/runner-install/runner-browsers-unit.test.ts",
             "tests/platform/runner-install/runner-kit-node-unit.test.ts",
@@ -446,6 +458,7 @@ export default defineConfig({
             "tests/engine/api/backend-ops-unit.test.ts",
             "tests/engine/api/api-tests-r6-unit.test.ts",
             "tests/engine/api/api-tests-r8-unit.test.ts",
+            "tests/engine/api/api-tests-r10-unit.test.ts",
             "tests/platform/runs/concurrency-unit.test.ts",
             "tests/engine/api/ui-api-correlation-unit.test.ts",
             "tests/engine/checks/security-functional-unit.test.ts",
@@ -492,6 +505,7 @@ export default defineConfig({
             "tests/engine/authoring/planner-salvage-unit.test.ts",
             "tests/engine/authoring/r9-workflows-unit.test.ts",
             "tests/engine/authoring/r9-d2-unit.test.ts",
+            "tests/engine/authoring/r10-workflows-unit.test.ts",
             "tests/engine/authoring/analyzer-split.test.ts",
             "tests/engine/authoring/analyzer-shared-nav-unit.test.ts",
             "tests/engine/explore/objective-form-dedupe-unit.test.ts",
@@ -567,6 +581,8 @@ export default defineConfig({
             "tests/engine/identity/access-q3-unit.test.ts",
             "tests/engine/checks/security-q3-unit.test.ts",
             "tests/engine/checks/security-fix-wording-unit.test.ts",
+            // Round 10 (security): failure messages fit the runner's 800 characters, worst first.
+            "tests/engine/checks/security-r10-unit.test.ts",
             "tests/security/assessment-q3-unit.test.ts",
             "tests/platform/cases/creation-run-version-unit.test.ts",
             "tests/engine/impact/impact-page-code-unit.test.ts",
@@ -609,6 +625,9 @@ export default defineConfig({
             // Round 9 (discovery): not-found views, hash- and query-routed pages in the access and signed-in checks.
             "tests/engine/discovery/soft-not-found-unit.test.ts",
             "tests/engine/identity/routed-pages-unit.test.ts",
+            // Round 10 (discovery): one document at many addresses, key pages of query-routed apps.
+            "tests/engine/discovery/same-document-unit.test.ts",
+            "tests/engine/discovery/key-pages-unit.test.ts",
             // Bug Triage lane N: notifications, Jira, the report (browser-free).
             "tests/platform/integrations/notification-store-unit.test.ts",
             "tests/platform/triage/triage-notify-rules-unit.test.ts",
@@ -627,6 +646,7 @@ export default defineConfig({
             "tests/platform/triage/triage-r8.test.ts",
             "tests/platform/triage/triage-r9.test.ts",
             "tests/platform/triage/triage-d3.test.ts",
+            "tests/platform/triage/triage-r10.test.ts",
             // Bug Triage lane S1: schema, project type, workflow, import, the triage API.
             "tests/migrations/migration-80.test.ts",
             "tests/migrations/migration-81.test.ts",

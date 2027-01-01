@@ -1,5 +1,3 @@
-import { revalidatePath } from 'next/cache'
-import { redirect } from 'next/navigation'
 import { DetailShell } from '@/components/admin/DetailShell'
 import { Panel } from '@/components/admin/Panel'
 import { EmptyState } from '@/components/ds/admin/EmptyState'
@@ -14,12 +12,11 @@ import { TrackedForm } from '@/components/ds/forms/TrackedForm'
 import { serverFetch } from '@/lib/api/server'
 import { ApiError } from '@/lib/api/types'
 import { hasPermission, requirePermission } from '@/lib/auth/session'
-import { formString, formTrimmed } from '@/lib/form-data'
-import { combinePhoneFromForm } from '@/lib/phone/combine'
 import { titleCase } from '@/lib/admin/format'
 import { CountrySelect } from '@/components/ds/forms/CountrySelect'
 import { ROLES } from '@/lib/domain/enums'
 import styles from './page.module.css'
+import { createAccount } from './actions'
 
 /**
  * `/app/admin/users/new` — the admin-created account, including the Sub-Admin
@@ -41,8 +38,6 @@ const BASE = '/app/admin/users'
 const MIN_PASSWORD_LENGTH = 12
 
 const ROLE_OPTIONS = ROLES.map((role) => ({ value: role, label: titleCase(role) }))
-
-type RoleValue = (typeof ROLES)[number]
 
 interface PermissionEntry {
   /** Absent when the API falls back to its in-code catalogue. */
@@ -72,10 +67,6 @@ const noteStyle = {
   lineHeight: 1.55,
 }
 
-function isRole(value: string): value is RoleValue {
-  return (ROLES as readonly string[]).includes(value)
-}
-
 function groupCatalogue(catalogue: readonly PermissionEntry[]) {
   const groups: { group: string; items: PermissionEntry[] }[] = []
   for (const entry of catalogue) {
@@ -86,81 +77,8 @@ function groupCatalogue(catalogue: readonly PermissionEntry[]) {
   return groups
 }
 
-/**
- * POSTs the account and returns its id.
- *
- * A duplicate email (409), a schema rejection (422) and a role or permission
- * the viewer may not hand out (403) are ordinary outcomes of a human filling in
- * a form, so they come back to this page as a query flag and render inline.
- * Everything else is a genuine fault and propagates to the error
- * boundary. Nothing is created in either case.
- */
-async function postUser(body: Record<string, unknown>): Promise<string> {
-  try {
-    const created = await serverFetch<{ id: string }>('users', { method: 'POST', body })
-    return created.id
-  } catch (err) {
-    if (err instanceof ApiError && err.status === 409) redirect(`${BASE}/new?error=email-taken`)
-    if (err instanceof ApiError && err.status === 422) redirect(`${BASE}/new?error=rejected`)
-    if (err instanceof ApiError && err.status === 403) redirect(`${BASE}/new?error=forbidden`)
-    throw err
-  }
-}
-
-async function createAccount(formData: FormData): Promise<void> {
-  'use server'
-  await requirePermission('user.write')
-
-  const role = formTrimmed(formData, 'role')
-  if (!isRole(role)) throw new Error(`Unknown role: ${role}`)
-
-  const email = formTrimmed(formData, 'email')
-  const password = formString(formData, 'password')
-  const firstName = formTrimmed(formData, 'firstName')
-  const lastName = formTrimmed(formData, 'lastName')
-  const phone = combinePhoneFromForm(formData)
-  const countryCode = formTrimmed(formData, 'countryCode').toUpperCase()
-
-  const permissionCodes = [
-    ...new Set(
-      formData
-        .getAll('permissionCodes')
-        .filter((value): value is string => typeof value === 'string')
-        .map((value) => value.trim())
-        .filter((value) => value.length > 0),
-    ),
-  ]
-
-  const id = await postUser({
-    email,
-    password,
-    role,
-    firstName,
-    ...(lastName ? { lastName } : {}),
-    ...(phone ? { phone } : {}),
-    ...(countryCode.length === 2 ? { countryCode } : {}),
-    // Meaningful only for a sub-admin; sending them for any other role would be
-    // noise in the audit entry.
-    ...(role === 'SUB_ADMIN' && permissionCodes.length > 0 ? { permissionCodes } : {}),
-    activateImmediately: formString(formData, 'activateImmediately') !== '',
-  })
-
-  revalidatePath(BASE)
-  redirect(`${BASE}/${id}`)
-}
-
-export default async function NewUserPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ error?: string }>
-}) {
+export default async function NewUserPage() {
   const viewer = await requirePermission('user.write', `${BASE}/new`)
-  const { error } = await searchParams
-
-  const emailError =
-    error === 'email-taken' ? 'An account with this email already exists.' : undefined
-  const rejected = error === 'rejected'
-  const forbidden = error === 'forbidden'
 
   let catalogue: PermissionEntry[] = []
   let catalogueError: 'forbidden' | 'unknown' | null = null
@@ -217,31 +135,13 @@ export default async function NewUserPage({
         </Panel>
       }
     >
-      <TrackedForm action={createAccount} style={formStyle}>
-        {rejected || forbidden ? (
-          <div
-            role="alert"
-            style={{
-              padding: 'var(--space-5)',
-              borderRadius: 'var(--radius-card)',
-              background: 'var(--status-error-bg)',
-              color: 'var(--status-error-fg)',
-              fontSize: 'var(--type-body-sm-size)',
-              lineHeight: 1.55,
-            }}
-          >
-            {forbidden
-              ? 'No account was created. Only an administrator can create an administrator, creating a sub-admin needs subadmin.manage, and you can only grant permissions you hold.'
-              : 'The API rejected those details, so no account was created. Check the email address, the password length and the country code, then enter the details again.'}
-          </div>
-        ) : null}
-
+      <TrackedForm action={createAccount} style={formStyle} keepInputOnRefusal>
         <Panel
           title="Sign-in"
           description="How the account holder gets in, and what they can reach once they are in."
         >
           <div style={fieldGridStyle}>
-            <Field label="Email" htmlFor="email" required error={emailError}>
+            <Field label="Email" htmlFor="email" required>
               <Input
                 id="email"
                 name="email"
@@ -249,7 +149,6 @@ export default async function NewUserPage({
                 iconLeft="mail"
                 maxLength={255}
                 required
-                invalid={emailError !== undefined}
                 autoComplete="off"
                 placeholder="name@company.com"
               />
@@ -281,12 +180,13 @@ export default async function NewUserPage({
               <Select
                 id="role"
                 name="role"
-                options={
-                  // Making a sub-admin needs subadmin.manage, as the API checks.
-                  hasPermission(viewer, 'subadmin.manage')
-                    ? ROLE_OPTIONS
-                    : ROLE_OPTIONS.filter((option) => option.value !== 'SUB_ADMIN')
-                }
+                options={ROLE_OPTIONS.filter(
+                  (option) =>
+                    // As the API checks: only an administrator makes an
+                    // administrator, and a sub-admin needs subadmin.manage.
+                    (option.value !== 'ADMIN' || viewer.role === 'ADMIN') &&
+                    (option.value !== 'SUB_ADMIN' || hasPermission(viewer, 'subadmin.manage')),
+                )}
                 placeholder="Choose a role"
                 defaultValue=""
                 required

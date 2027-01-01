@@ -293,10 +293,11 @@ export const CAREERS_PANELS = {
     title: 'Looking to test with us instead?',
     cta: 'Become a tester',
     /**
-     * The prototype sent this to Contact. There is no tester-signup route in the
-     * README map — content.md's `/testers` section was cut — so it stays on
-     * Contact rather than pointing at a redirect.
+     * Tester sign-up, the same place the footer's "Become a tester" goes. The
+     * prototype sent this to Contact, when there was no tester sign-up; there
+     * is now, and the demo form is for customers, so a tester who used it
+     * never got an account.
      */
-    href: '/book-a-demo',
+    href: '/register?role=tester',
   },
 } as const

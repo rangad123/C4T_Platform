@@ -90,6 +90,7 @@ export function ProjectTests({ id }: { id: string }) {
     const [deleting, setDeleting] = useState<TestSummary | null>(null);
     /** Said to a screen reader after a move: where the script went. */
     const [moved, setMoved] = useState("");
+    const moving = useRef(false);
     const name = project.data?.name;
     useOnFinish(isActive(project.data?.latestJob?.status), () => {
         void tests.reload();
@@ -164,11 +165,14 @@ export function ProjectTests({ id }: { id: string }) {
      * it, and the list, review and "run all" follow it). The focus stays on the same button, or on the other one at the end of the list.
      */
     async function move(t: TestSummary, items: TestSummary[], dir: "up" | "down") {
+        // One move at a time: each works out the whole order from the list on screen, which is old until the last move's reload.
+        if (moving.current) return;
         const at = items.findIndex((x) => x.id === t.id);
         const other = items[dir === "up" ? at - 1 : at + 1];
         if (!other) return;
         const order = all.map((x) => x.id).filter((x) => x !== t.id);
         order.splice(order.indexOf(other.id) + (dir === "up" ? 0 : 1), 0, t.id);
+        moving.current = true;
         try {
             await api(`/projects/${id}/tests/order`, { method: "PUT", body: { testIds: order } });
             await tests.reload();
@@ -179,7 +183,9 @@ export function ProjectTests({ id }: { id: string }) {
             });
         } catch (e) {
             setNotice({ tone: "danger", text: `The order was not changed: ${describeApiError(e)}` });
-            void tests.reload();
+            await tests.reload();
+        } finally {
+            moving.current = false;
         }
     }
 
@@ -271,6 +277,12 @@ export function ProjectTests({ id }: { id: string }) {
                     />
                 )}
                 <RunStrip projectId={id} />
+                {/* Without these reads a draft waiting for review looks like any script, and every script as covering no requirement. */}
+                {((reqLinks.error && !reqLinks.data) || (reviews.error && !reviews.data)) && (
+                    <Callout tone="warning" title="Part of this list could not be read" actions={<Button size="sm" onClick={() => void Promise.all([reqLinks.reload(), reviews.reload()])}>Try again</Button>}>
+                        {[reqLinks.error && !reqLinks.data ? "Which requirements each script covers is not shown." : "", reviews.error && !reviews.data ? "Which scripts are drafts waiting for review is not shown." : ""].filter(Boolean).join(" ")}
+                    </Callout>
+                )}
                 {isActive(job?.status) && (job?.mode === "generate" || job?.mode === "plain" || job?.mode === undefined) && (
                     <Callout tone="info" title={explores ? "Tests are still being created" : job?.caseId ? "Test scripts are being made from your test cases" : "Test scripts are being written"} actions={<a className="btn btn-sm" href={explores ? routes.project(id) : routes.run(id, job!.jobId)}>View progress</a>}>
                         {explores ? "New tests appear here as soon as they’re ready." : "New test scripts appear here as soon as they’re ready."}
@@ -406,7 +418,7 @@ export function ProjectTests({ id }: { id: string }) {
                                                                     t={t}
                                                                     projectId={id}
                                                                     app={project.data?.mobile?.appPackage ?? undefined}
-                                                                    reqs={reqsOf.get(t.id) ?? []}
+                                                                    reqs={reqLinks.error && !reqLinks.data ? null : (reqsOf.get(t.id) ?? [])}
                                                                     review={reviewOf.get(t.id)}
                                                                     selection={selection}
                                                                     manage={{
@@ -501,12 +513,12 @@ interface RowManage {
     onDelete: () => void;
 }
 
-function ScriptRowView({ t, projectId, app, reqs, review, selection, manage }: { t: TestSummary; projectId: string; /** The project’s Android app: shown after Phone on a phone test. */ app?: string; reqs: RequirementLink[]; review: ScriptRow | undefined; selection: TestSelection; manage: RowManage }) {
+function ScriptRowView({ t, projectId, app, reqs, review, selection, manage }: { t: TestSummary; projectId: string; /** The project’s Android app: shown after Phone on a phone test. */ app?: string; /** null: the links could not be read. */ reqs: RequirementLink[] | null; review: ScriptRow | undefined; selection: TestSelection; manage: RowManage }) {
     const [renaming, setRenaming] = useState(false);
     const managed = manage.canEdit || manage.canDelete;
     const tone = { VALIDATED: "var(--status-success-fg)", NEEDS_REVIEW: "var(--status-warning-fg)", FAILED_VALIDATION: "var(--status-error-fg)", PENDING: "var(--text-muted)", VALIDATING: "var(--status-info-fg)" }[t.validationStatus];
     const word = reviewWord(projectId, review);
-    const shownReqs = reqs.slice(0, 2);
+    const shownReqs = (reqs ?? []).slice(0, 2);
     return (
         <div
             className={`list-row script-row${managed ? " can-manage" : ""}`}
@@ -578,8 +590,8 @@ function ScriptRowView({ t, projectId, app, reqs, review, selection, manage }: {
                         {r.ref}
                     </a>
                 ))}
-                {reqs.length > shownReqs.length && <span className="t-meta" title={reqs.slice(2).map((r) => r.ref).join(", ")}>+{reqs.length - shownReqs.length}</span>}
-                {reqs.length === 0 && <span className="t-meta">None</span>}
+                {reqs && reqs.length > shownReqs.length && <span className="t-meta" title={reqs.slice(2).map((r) => r.ref).join(", ")}>+{reqs.length - shownReqs.length}</span>}
+                {reqs === null ? <span className="t-meta" title="The requirement links could not be read">Not read</span> : reqs.length === 0 && <span className="t-meta">None</span>}
             </span>
             <span className="sr-status">
                 <StatusBadge status={t.validationStatus} />

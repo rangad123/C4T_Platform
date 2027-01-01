@@ -97,6 +97,9 @@ export function checkScreenA11y(snap: { elements: readonly ScreenElement[]; widt
         // Cut by the edge of the screen or of a scrolling list: only part of it is visible, its real size is unknown.
         const cut = e.bounds[1] <= 0 || e.bounds[3] >= h || els.some((s) => s.scrollable && s !== e && inside(e.bounds, s.bounds) && (e.bounds[1] === s.bounds[1] || e.bounds[3] === s.bounds[3]));
         if (cut) continue;
+        // The same sideways (a row of chips or a carousel cut at its side): only its width was cut, so a tall enough one is not judged.
+        const cutSide = e.bounds[0] <= 0 || e.bounds[2] >= w || els.some((s) => s.scrollable && s !== e && inside(e.bounds, s.bounds) && (e.bounds[0] === s.bounds[0] || e.bounds[2] === s.bounds[2]));
+        if (cutSide && hd >= MIN_TARGET_DP - 0.5) continue;
         const label = spoken(e) || undefined;
         issues.push({ rule: "small-target", severity: "low", message: `${cap(nameOf(e, w, h, label))} is ${Math.round(wd)} × ${Math.round(hd)} dp; touch targets should be at least ${MIN_TARGET_DP} × ${MIN_TARGET_DP} dp` });
     }

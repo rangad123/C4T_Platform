@@ -4,7 +4,7 @@
  * says type="button", so nothing is sent or changed. A press that leaves the page is undone by opening the page again.
  */
 import type { Page } from "playwright";
-import { inventory, measureStable, type RawIssue } from "./detect.js";
+import { FIRST_TOGGLE, SAFE, inventory, measureStable, type RawIssue } from "./detect.js";
 import { stabilise } from "./settle.js";
 
 /** `evidence`: the picture taken when the check saw the defect (the page changes after it: menus close, dialogs are dismissed). */
@@ -17,8 +17,6 @@ const shot = async (shoot: Shoot | undefined, issue: InteractionIssue): Promise<
 };
 /** An id as a CSS selector: React's useId ids (":r1:") are not valid after a bare "#". */
 const byId = (id: string) => `[id="${id.replace(/["\\]/g, "\\$&")}"]`;
-
-const SAFE = ":not([type=submit]):not([disabled]):not([aria-disabled=true])";
 
 /** Press a control by selector or nth match; true when it was pressed. Leaves `url` again if the press navigated. */
 async function press(page: Page, selector: string, nth: number, url: string): Promise<boolean> {
@@ -40,26 +38,29 @@ async function press(page: Page, selector: string, nth: number, url: string): Pr
 
 const linksShown = async (page: Page, hrefs: readonly string[]) => {
     const now = await inventory(page);
-    return { shown: now.navLinks.filter((h) => hrefs.includes(h)), toggle: now.toggle };
+    return { shown: now.navLinks.filter((h) => hrefs.includes(h)), toggle: now.toggle, unsure: now.toggleUnsure };
 };
 
 /**
- * Detector 10: the site navigation at this size. Desktop showed `desktopNav` (3 or more links); here none is on the screen. A toggle must
- * exist, open a menu with at least one of those links on the screen and not covered, and close again.
+ * Detector 10: the site navigation at this size. Desktop showed `desktopNav`; here 3 or more of those links are gone from the screen (the
+ * logo's link to the home page and a sign-in link usually stay in the header). With none left on the screen a toggle must exist; a toggle
+ * there must open a menu with at least one of the gone links on the screen and not covered, and close again.
  */
 export async function checkNavigation(page: Page, url: string, desktopNav: readonly string[], shoot?: Shoot): Promise<InteractionIssue[]> {
-    if (desktopNav.length < 3) return [];
     const before = await linksShown(page, desktopNav);
-    if (before.shown.length) return [];
+    const gone = desktopNav.filter((h) => !before.shown.includes(h));
+    if (gone.length < 3) return [];
+    // Some links still shown and no button that says menu: the others may have moved on purpose (a footer, a bottom bar), so nothing is said.
+    if ((!before.toggle || before.unsure) && before.shown.length) return [];
     if (!before.toggle) {
         return [await shot(shoot, { kind: "nav-broken", name: "the site navigation", severity: "high", confidence: "high", detail: `At desktop size the page shows ${desktopNav.length} navigation links; here none is on the screen and there is no menu button to reach them.`, steps: ["Look for the site's navigation links or a menu button"] })];
     }
-    const toggleSel = before.toggle === "__first-toggle__" ? `header button${SAFE}, nav button${SAFE}, button[aria-expanded]${SAFE}` : before.toggle;
+    const toggleSel = before.toggle === "__first-toggle__" ? FIRST_TOGGLE : before.toggle;
     const steps = [`Tap the menu button (${toggleSel === before.toggle ? toggleSel : "the first menu button"})`];
     if (!(await press(page, toggleSel, 0, url))) return [await shot(shoot, { kind: "nav-broken", selector: before.toggle === "__first-toggle__" ? undefined : before.toggle, name: "the menu button", severity: "high", confidence: "medium", detail: "The menu button could not be pressed: it is covered, off the screen or not responding.", steps })];
     let open: string[] = [];
     for (let i = 0; i < 5 && !open.length; i++) {
-        open = (await linksShown(page, desktopNav)).shown;
+        open = (await linksShown(page, gone)).shown;
         if (!open.length) await page.waitForTimeout(200);
     }
     const expanded = await page.locator(toggleSel).first().getAttribute("aria-expanded").catch(() => null);
@@ -72,10 +73,10 @@ export async function checkNavigation(page: Page, url: string, desktopNav: reado
     for (const c of covered) issues.push(await shot(shoot, { ...c, kind: "nav-broken", steps: [...steps, `Tap ${c.name}`] }));
     await page.keyboard.press("Escape").catch(() => undefined);
     await page.waitForTimeout(300);
-    if ((await linksShown(page, desktopNav)).shown.length) {
+    if ((await linksShown(page, gone)).shown.length) {
         await press(page, toggleSel, 0, url);
         await page.waitForTimeout(300);
-        if ((await linksShown(page, desktopNav)).shown.length) issues.push(await shot(shoot, { kind: "nav-broken", selector: before.toggle === "__first-toggle__" ? undefined : before.toggle, name: "the menu", severity: "medium", confidence: "medium", detail: "The open menu closes neither with Escape nor with its button, so it keeps covering the page.", steps: [...steps, "Press Escape", "Tap the menu button again"] }));
+        if ((await linksShown(page, gone)).shown.length) issues.push(await shot(shoot, { kind: "nav-broken", selector: before.toggle === "__first-toggle__" ? undefined : before.toggle, name: "the menu", severity: "medium", confidence: "medium", detail: "The open menu closes neither with Escape nor with its button, so it keeps covering the page.", steps: [...steps, "Press Escape", "Tap the menu button again"] }));
     }
     return issues;
 }

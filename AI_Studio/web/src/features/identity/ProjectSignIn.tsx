@@ -58,6 +58,9 @@ export function ProjectSignInPanel({ projectId, byHand }: { projectId: string; b
             projectId={projectId}
             data={got.data}
             apiAccess={inputs.data?.applies ? inputs.data.apiAccess : null}
+            /* Unread, it was simply left out: a project tested by the AI agent then showed no API access and said nothing. */
+            apiError={inputs.error && !inputs.data ? describeApiError(inputs.error) : undefined}
+            onRetryApi={() => void inputs.reload()}
             byHand={byHand}
             justSaved={stamp > 0}
             onSaved={async () => {
@@ -72,7 +75,7 @@ type Key = "password" | "totpSecret";
 
 const NO_API_ACCESS: AgentInputs["apiAccess"] = { hasToken: false, oauth2: null };
 
-function SignInCard({ projectId, data, apiAccess, byHand, justSaved, onSaved }: { projectId: string; data: ProjectSignIn; apiAccess: AgentInputs["apiAccess"] | null; byHand?: ReactNode; justSaved: boolean; onSaved: () => Promise<void> }) {
+function SignInCard({ projectId, data, apiAccess, apiError, onRetryApi, byHand, justSaved, onSaved }: { projectId: string; data: ProjectSignIn; apiAccess: AgentInputs["apiAccess"] | null; /** Why the API access part is not shown: its read failed. */ apiError?: string; onRetryApi?: () => void; byHand?: ReactNode; justSaved: boolean; onSaved: () => Promise<void> }) {
     const may = useHere(projectId).may("ai_studio.project.settings");
     // The sign-in is saved with the application's address: none yet, nothing to save it with.
     const canEdit = may && data.site !== null;
@@ -146,6 +149,11 @@ function SignInCard({ projectId, data, apiAccess, byHand, justSaved, onSaved }: 
                 hint="Only if the login asks for a one-time code from an authenticator app. Paste the setup key (letters and digits) shown when the test account was set up. Tests type the current code where a step uses {{credentials.totp}}."
             />
             {apiAccess && apiForm.fields(canEdit)}
+            {apiError && (
+                <Callout tone="warning" title="The API access could not be read" actions={<Button size="sm" onClick={onRetryApi}>Try again</Button>}>
+                    {apiError} The user name and password above still save.
+                </Callout>
+            )}
 
             {error && <Callout tone="danger" title="We couldn’t save the sign-in">{error}</Callout>}
             {justSaved && !error && <Callout tone="success">Saved. Tests use this sign-in from their next run.</Callout>}

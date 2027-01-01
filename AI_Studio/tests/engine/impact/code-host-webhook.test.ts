@@ -290,7 +290,7 @@ describe("pull request feedback", () => {
         await services.onJobFinished(platform.repo.getJob(job.id)!);
         await services.flush();
         const checks = gh.requests.filter((r) => r.url === "/repos/acme/shop/check-runs" && r.body?.head_sha === head);
-        expect(checks.map((c) => [c.body.conclusion, c.body.output.title])).toEqual([["failure", "1 tests run · 0 passed · 1 could not be validated"]]);
+        expect(checks.map((c) => [c.body.conclusion, c.body.output.title])).toEqual([["failure", "1 test run · 0 passed · 1 could not be validated"]]);
         expect(gh.comments.get(12)?.map((c) => c.body)).toEqual([expect.stringContaining("WEB-001")]);
     });
 

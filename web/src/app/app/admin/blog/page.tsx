@@ -1,4 +1,4 @@
-import { requirePermission } from '@/lib/auth/session'
+import { hasPermission, requirePermission } from '@/lib/auth/session'
 import { serverFetchOrNull } from '@/lib/api/server'
 import { AdminListPage } from '@/components/admin/AdminListPage'
 import { ListFilters } from '@/components/admin/ListFilters'
@@ -60,7 +60,7 @@ export default async function BlogPostsPage({
     order?: string
   }>
 }) {
-  await requirePermission('blog.read')
+  const viewer = await requirePermission('blog.read')
 
   const params = await searchParams
   const status = STATUSES.includes(params.status as (typeof STATUSES)[number])
@@ -166,12 +166,16 @@ export default async function BlogPostsPage({
               sort={{ name: 'sort', orderName: 'order', options: SORT_OPTIONS, value: sort, order }}
             />
           </div>
-          <Button href={`${BASE}/categories`} variant="secondary" iconLeft="tag">
-            Categories
-          </Button>
-          <Button href={`${BASE}/new`} variant="primary" iconLeft="plus">
-            New post
-          </Button>
+          {hasPermission(viewer, 'blog.manage_categories') ? (
+            <Button href={`${BASE}/categories`} variant="secondary" iconLeft="tag">
+              Categories
+            </Button>
+          ) : null}
+          {hasPermission(viewer, 'blog.write') ? (
+            <Button href={`${BASE}/new`} variant="primary" iconLeft="plus">
+              New post
+            </Button>
+          ) : null}
         </div>
       }
     />

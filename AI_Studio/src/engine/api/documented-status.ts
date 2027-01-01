@@ -37,7 +37,9 @@ export function happyStatus(ep: Pick<ApiEndpointModel, "spec" | "source" | "stat
 export function answersJson(ep: Pick<ApiEndpointModel, "spec" | "source" | "responseSchema">): boolean {
     if (ep.source === "network") return Boolean((ep.responseSchema as { type?: unknown } | undefined)?.type);
     const typed = (ep.spec?.responses ?? []).filter((r) => r.contentType);
-    return typed.length > 0 && typed.every((r) => /json/i.test(r.contentType!));
+    // Spring's springdoc writes "*/*" for every answer it does not know the type of: one with an object or list schema is data, not a page.
+    const data = (r: (typeof typed)[number]) => r.contentType === "*/*" && ["object", "array"].includes((r.schema as { type?: string } | undefined)?.type ?? "");
+    return typed.length > 0 && typed.every((r) => /json/i.test(r.contentType!) || data(r));
 }
 
 interface EndpointDoc {

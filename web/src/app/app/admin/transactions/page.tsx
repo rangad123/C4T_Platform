@@ -147,8 +147,19 @@ export default async function TransactionsPage({
   const order = params.order === 'asc' ? 'asc' : params.order === 'desc' ? 'desc' : undefined
   const page = parsePage(params.page)
 
-  // What the API's `listQuery` expects — keyed `category`.
-  const apiQuery = { category, type, paymentMethod, financeYear, month, sort, order }
+  // What the API's `listQuery` expects — keyed `category`. The organisation
+  // wallet's escrow rows (locked for a build, released) are left out: they are
+  // not tester money, and the wallet page lists them.
+  const apiQuery = {
+    category,
+    type,
+    paymentMethod,
+    financeYear,
+    month,
+    sort,
+    order,
+    excludeEscrow: 'true',
+  }
   // What a page URL (pagination, filter resubmission, CSV export) needs to
   // carry so the NEXT request reconstructs the same tab — keyed `section`,
   // matching what `resolveSection` reads back above. These are deliberately

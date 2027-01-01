@@ -4,7 +4,7 @@ import { can } from './policy.js'
 import { TESTER_RELATIONS, type RelationSet } from './relations.js'
 
 /** The roster rows that open a build's brief: the same as `project:tester_active` and `_past`. */
-const ON_THE_BUILD: AssignmentStatus[] = [
+export const ON_THE_BUILD: AssignmentStatus[] = [
   AssignmentStatus.ACCEPTED,
   AssignmentStatus.ACTIVE,
   AssignmentStatus.COMPLETED,

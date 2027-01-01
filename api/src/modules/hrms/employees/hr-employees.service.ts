@@ -5,12 +5,7 @@ import { todayInIndia } from '../../../lib/hrms/hr-calendar.js'
 import { generateTemporaryPassword } from '../../../lib/hrms/hr-temporary-password.js'
 import { searchTerms } from '../../../lib/search.js'
 import { hashPassword, verifyPassword } from '../../../lib/password.js'
-import {
-  NotFoundError,
-  ConflictError,
-  UnauthorizedError,
-  BadRequestError,
-} from '../../../lib/errors.js'
+import { AppError, NotFoundError, ConflictError, BadRequestError } from '../../../lib/errors.js'
 import { buildMeta, buildOrderBy, toSkipTake } from '../../../lib/pagination.js'
 import {
   encryptHrFinancialDetails,
@@ -353,6 +348,16 @@ export async function updateEmployee(id: string, input: UpdateEmployeeInput) {
 }
 
 /**
+ * A wrong password on a step-up check. Not UNAUTHORIZED: the HRMS web reads that
+ * as an expired token, refreshes and sends the same password again, so every
+ * typo was tried twice (as on change-password). Each route that checks one
+ * carries `hrChangePasswordLimiter`, which counts these 401s.
+ */
+function wrongPassword(): AppError {
+  return new AppError(401, 'WRONG_PASSWORD', 'Incorrect password')
+}
+
+/**
  * An employee filling in their own details after accepting their invitation.
  *
  * Goes through `updateEmployee`, so the partial merge of encrypted financial
@@ -370,7 +375,7 @@ export async function updateOwnDetails(employeeId: string, input: UpdateOwnDetai
       select: { passwordHash: true },
     })
     if (!me || !currentPassword || !(await verifyPassword(me.passwordHash, currentPassword))) {
-      throw new UnauthorizedError('Incorrect password')
+      throw wrongPassword()
     }
   }
 
@@ -524,7 +529,7 @@ export async function revealFinancialDetails(
     select: { passwordHash: true },
   })
   if (!admin || !(await verifyPassword(admin.passwordHash, password))) {
-    throw new UnauthorizedError('Incorrect password')
+    throw wrongPassword()
   }
 
   const employee = await prisma.hrEmployee.findFirst({

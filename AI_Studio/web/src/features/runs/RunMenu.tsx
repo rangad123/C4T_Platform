@@ -5,6 +5,7 @@ import { Button, Callout, Disclosure } from "../../components/ui";
 import { useConfig, useFetch } from "../../lib/hooks";
 import { useHere } from "../auth/project-access";
 import { describeApiError } from "../../lib/labels";
+import { plural } from "../../lib/format";
 import type { RunnerChoice } from "../runners/runners";
 import { PRODUCTION_WARNING, type Environment } from "../environments/environments";
 import { announceRunsChanged, planSentence, useActiveRun } from "./runs";
@@ -119,6 +120,7 @@ export function RunMenu({ projectId, scope = "project", tests = [], selectedIds 
     const [retry, setRetry] = useState(false);
     const [starting, setStarting] = useState(false);
     const [error, setError] = useState<unknown>(null);
+    const [leftOutByServer, setLeftOutByServer] = useState<string[]>([]);
 
     // The choices and how many tests each holds, from the project's tests as they are now.
     const choice = useMemo(() => {
@@ -133,6 +135,7 @@ export function RunMenu({ projectId, scope = "project", tests = [], selectedIds 
     useEffect(() => {
         if (!open) return;
         setError(null);
+        setLeftOutByServer([]);
         if (scope !== "project") return;
         setWhat(choice.picked.length ? "selected" : choice.failing.length ? "failing" : "all");
         setGroup((g) => g || choice.groups[0]?.name || "");
@@ -258,7 +261,11 @@ export function RunMenu({ projectId, scope = "project", tests = [], selectedIds 
                 const all = scope === "project" && what === "all" && !variantsPicked.length && !retry;
                 out = await api<Started>(`/projects/${projectId}/runs`, { method: "POST", body: { ...(all ? {} : { testIds: ids }), ...(retry ? { retryFailures: 1 } : {}), ...(variantsPicked.length ? { variants: variantsPicked } : {}) } });
             }
-            setOpen(false);
+            // Tests the server left out (unreadable, not executable here, no phone app set up) are named with why; the panel stays
+            // open to say so, since the run's page lists only the tests it runs.
+            const left = (out.skipped ?? []).map((s) => s.reason);
+            setLeftOutByServer(left);
+            if (!left.length) setOpen(false);
             announceRunsChanged(out.jobId);
             onStarted?.(out.jobId);
         } catch (e) {
@@ -429,9 +436,19 @@ export function RunMenu({ projectId, scope = "project", tests = [], selectedIds 
                         </p>
                     )}
                     {error !== null && <RunStartError error={error} />}
+                    {leftOutByServer.length > 0 && (
+                        <Callout tone="warning" title={`The run started without ${plural(leftOutByServer.length, "test")}`}>
+                            <ul className="stack-sm" style={{ margin: 0, paddingLeft: 18 }} data-testid="run-left-out">
+                                {leftOutByServer.slice(0, 10).map((r) => (
+                                    <li key={r}>{r}</li>
+                                ))}
+                            </ul>
+                            {leftOutByServer.length > 10 && <p className="t-meta">and {leftOutByServer.length - 10} more.</p>}
+                        </Callout>
+                    )}
                     <div className="run-foot">
                         <Button onClick={() => setOpen(false)}>Close</Button>
-                        <Button variant="primary" icon={Play} loading={starting} disabled={noPermission || off || count === 0 || (needsConfirm && !confirmProduction) || busyRun || envsPending || runnerPending || Boolean(problem)} onClick={() => void start()}>
+                        <Button variant="primary" icon={Play} loading={starting} disabled={leftOutByServer.length > 0 || noPermission || off || count === 0 || (needsConfirm && !confirmProduction) || busyRun || envsPending || runnerPending || Boolean(problem)} onClick={() => void start()}>
                             Start run
                         </Button>
                     </div>

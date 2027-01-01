@@ -1,4 +1,4 @@
-import { requirePermission } from '@/lib/auth/session'
+import { hasPermission, requirePermission } from '@/lib/auth/session'
 import { DetailShell } from '@/components/admin/DetailShell'
 import { serverFetchOrNull } from '@/lib/api/server'
 import { Panel } from '@/components/admin/Panel'
@@ -228,7 +228,10 @@ export default async function CatalogPage({
 }: {
   searchParams: Promise<{ all?: string; error?: string; section?: string }>
 }) {
-  await requirePermission('tester.read')
+  const viewer = await requirePermission('tester.read')
+  // Every add and retire needs catalog.write; without it the forms were offered
+  // and each one was refused.
+  const canWrite = hasPermission(viewer, 'catalog.write')
   const params = await searchParams
   const showAll = params.all === 'true'
   const section = resolveSection(SECTIONS, params.section)
@@ -292,6 +295,18 @@ export default async function CatalogPage({
         active={activeGroup.key}
       />
 
+      {!canWrite ? (
+        <p
+          style={{
+            margin: 0,
+            color: 'var(--text-secondary)',
+            fontSize: 'var(--type-body-sm-size)',
+          }}
+        >
+          You can read these lists. Changing them needs the catalog.write permission.
+        </p>
+      ) : null}
+
       {params.error ? (
         <p
           role="alert"
@@ -354,48 +369,56 @@ export default async function CatalogPage({
             </ul>
           )}
 
-          <form action={addModelAction} style={INLINE_FORM}>
-            <Field label="Brand" htmlFor="brandId">
-              <Select
-                id="brandId"
-                name="brandId"
-                required
-                options={catalog.brands.map((b) => ({ value: b.id, label: b.name }))}
-              />
-            </Field>
-            <Field label="Model" htmlFor="modelName">
-              <Input id="modelName" name="name" required maxLength={160} placeholder="Galaxy S25" />
-            </Field>
-            <Field label="Type" htmlFor="modelType">
-              <Select
-                id="modelType"
-                name="type"
-                required
-                defaultValue="MOBILE"
-                options={DEVICE_TYPES.map((v) => ({ value: v, label: titleCase(v) }))}
-              />
-            </Field>
-            <Field label="Default OS" htmlFor="defaultOsId">
-              <Select
-                id="defaultOsId"
-                name="defaultOsId"
-                defaultValue=""
-                options={[
-                  { value: '', label: 'None' },
-                  ...catalog.operatingSystems.map((o) => ({
-                    value: o.id,
-                    label: `${o.name} (${titleCase(o.kind)})`,
-                  })),
-                ]}
-              />
-            </Field>
-            <Field label="RAM (GB)" htmlFor="ramGb">
-              <Input id="ramGb" name="ramGb" maxLength={20} style={{ width: 90 }} />
-            </Field>
-            <SubmitButton variant="secondary" iconLeft="plus" pendingLabel="Adding…">
-              Add model
-            </SubmitButton>
-          </form>
+          {canWrite ? (
+            <form action={addModelAction} style={INLINE_FORM}>
+              <Field label="Brand" htmlFor="brandId">
+                <Select
+                  id="brandId"
+                  name="brandId"
+                  required
+                  options={catalog.brands.map((b) => ({ value: b.id, label: b.name }))}
+                />
+              </Field>
+              <Field label="Model" htmlFor="modelName">
+                <Input
+                  id="modelName"
+                  name="name"
+                  required
+                  maxLength={160}
+                  placeholder="Galaxy S25"
+                />
+              </Field>
+              <Field label="Type" htmlFor="modelType">
+                <Select
+                  id="modelType"
+                  name="type"
+                  required
+                  defaultValue="MOBILE"
+                  options={DEVICE_TYPES.map((v) => ({ value: v, label: titleCase(v) }))}
+                />
+              </Field>
+              <Field label="Default OS" htmlFor="defaultOsId">
+                <Select
+                  id="defaultOsId"
+                  name="defaultOsId"
+                  defaultValue=""
+                  options={[
+                    { value: '', label: 'None' },
+                    ...catalog.operatingSystems.map((o) => ({
+                      value: o.id,
+                      label: `${o.name} (${titleCase(o.kind)})`,
+                    })),
+                  ]}
+                />
+              </Field>
+              <Field label="RAM (GB)" htmlFor="ramGb">
+                <Input id="ramGb" name="ramGb" maxLength={20} style={{ width: 90 }} />
+              </Field>
+              <SubmitButton variant="secondary" iconLeft="plus" pendingLabel="Adding…">
+                Add model
+              </SubmitButton>
+            </form>
+          ) : null}
         </Panel>
       ) : null}
 
@@ -411,14 +434,16 @@ export default async function CatalogPage({
               </li>
             ))}
           </ul>
-          <form action={addBrandAction} style={INLINE_FORM}>
-            <Field label="Brand name" htmlFor="brandName">
-              <Input id="brandName" name="name" required maxLength={120} placeholder="OnePlus" />
-            </Field>
-            <SubmitButton variant="secondary" iconLeft="plus" pendingLabel="Adding…">
-              Add brand
-            </SubmitButton>
-          </form>
+          {canWrite ? (
+            <form action={addBrandAction} style={INLINE_FORM}>
+              <Field label="Brand name" htmlFor="brandName">
+                <Input id="brandName" name="name" required maxLength={120} placeholder="OnePlus" />
+              </Field>
+              <SubmitButton variant="secondary" iconLeft="plus" pendingLabel="Adding…">
+                Add brand
+              </SubmitButton>
+            </form>
+          ) : null}
         </Panel>
       ) : null}
 
@@ -457,23 +482,25 @@ export default async function CatalogPage({
                             : 'No versions yet'}
                         </span>
                       </span>
-                      <form
-                        action={addOsVersionAction}
-                        style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center' }}
-                      >
-                        <input type="hidden" name="osId" value={o.id} />
-                        <Input
-                          name="version"
-                          required
-                          maxLength={60}
-                          placeholder="Add version"
-                          style={{ width: 130 }}
-                          aria-label={`Add a version to ${o.name}`}
-                        />
-                        <SubmitButton variant="ghost" size="sm" pendingLabel="Adding…">
-                          Add
-                        </SubmitButton>
-                      </form>
+                      {canWrite ? (
+                        <form
+                          action={addOsVersionAction}
+                          style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center' }}
+                        >
+                          <input type="hidden" name="osId" value={o.id} />
+                          <Input
+                            name="version"
+                            required
+                            maxLength={60}
+                            placeholder="Add version"
+                            style={{ width: 130 }}
+                            aria-label={`Add a version to ${o.name}`}
+                          />
+                          <SubmitButton variant="ghost" size="sm" pendingLabel="Adding…">
+                            Add
+                          </SubmitButton>
+                        </form>
+                      ) : null}
                     </li>
                   ))}
                 </ul>
@@ -503,34 +530,38 @@ export default async function CatalogPage({
                       : 'No versions yet'}
                   </span>
                 </span>
-                <form
-                  action={addBrowserVersionAction}
-                  style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center' }}
-                >
-                  <input type="hidden" name="browserId" value={b.id} />
-                  <Input
-                    name="version"
-                    required
-                    maxLength={60}
-                    placeholder="Add version"
-                    style={{ width: 130 }}
-                    aria-label={`Add a version to ${b.name}`}
-                  />
-                  <SubmitButton variant="ghost" size="sm" pendingLabel="Adding…">
-                    Add
-                  </SubmitButton>
-                </form>
+                {canWrite ? (
+                  <form
+                    action={addBrowserVersionAction}
+                    style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center' }}
+                  >
+                    <input type="hidden" name="browserId" value={b.id} />
+                    <Input
+                      name="version"
+                      required
+                      maxLength={60}
+                      placeholder="Add version"
+                      style={{ width: 130 }}
+                      aria-label={`Add a version to ${b.name}`}
+                    />
+                    <SubmitButton variant="ghost" size="sm" pendingLabel="Adding…">
+                      Add
+                    </SubmitButton>
+                  </form>
+                ) : null}
               </li>
             ))}
           </ul>
-          <form action={addBrowserAction} style={INLINE_FORM}>
-            <Field label="Browser name" htmlFor="browserName">
-              <Input id="browserName" name="name" required maxLength={120} placeholder="Opera" />
-            </Field>
-            <SubmitButton variant="secondary" iconLeft="plus" pendingLabel="Adding…">
-              Add browser
-            </SubmitButton>
-          </form>
+          {canWrite ? (
+            <form action={addBrowserAction} style={INLINE_FORM}>
+              <Field label="Browser name" htmlFor="browserName">
+                <Input id="browserName" name="name" required maxLength={120} placeholder="Opera" />
+              </Field>
+              <SubmitButton variant="secondary" iconLeft="plus" pendingLabel="Adding…">
+                Add browser
+              </SubmitButton>
+            </form>
+          ) : null}
         </Panel>
       ) : null}
 
@@ -549,20 +580,22 @@ export default async function CatalogPage({
               </li>
             ))}
           </ul>
-          <form action={addProfessionAction} style={INLINE_FORM}>
-            <Field label="Profession" htmlFor="professionName">
-              <Input
-                id="professionName"
-                name="name"
-                required
-                maxLength={120}
-                placeholder="QA engineer"
-              />
-            </Field>
-            <SubmitButton variant="secondary" iconLeft="plus" pendingLabel="Adding…">
-              Add profession
-            </SubmitButton>
-          </form>
+          {canWrite ? (
+            <form action={addProfessionAction} style={INLINE_FORM}>
+              <Field label="Profession" htmlFor="professionName">
+                <Input
+                  id="professionName"
+                  name="name"
+                  required
+                  maxLength={120}
+                  placeholder="QA engineer"
+                />
+              </Field>
+              <SubmitButton variant="secondary" iconLeft="plus" pendingLabel="Adding…">
+                Add profession
+              </SubmitButton>
+            </form>
+          ) : null}
         </Panel>
       ) : null}
 
@@ -581,14 +614,22 @@ export default async function CatalogPage({
               </li>
             ))}
           </ul>
-          <form action={addIndustryAction} style={INLINE_FORM}>
-            <Field label="Industry" htmlFor="industryName">
-              <Input id="industryName" name="name" required maxLength={120} placeholder="Fintech" />
-            </Field>
-            <SubmitButton variant="secondary" iconLeft="plus" pendingLabel="Adding…">
-              Add industry
-            </SubmitButton>
-          </form>
+          {canWrite ? (
+            <form action={addIndustryAction} style={INLINE_FORM}>
+              <Field label="Industry" htmlFor="industryName">
+                <Input
+                  id="industryName"
+                  name="name"
+                  required
+                  maxLength={120}
+                  placeholder="Fintech"
+                />
+              </Field>
+              <SubmitButton variant="secondary" iconLeft="plus" pendingLabel="Adding…">
+                Add industry
+              </SubmitButton>
+            </form>
+          ) : null}
         </Panel>
       ) : null}
 
@@ -604,35 +645,39 @@ export default async function CatalogPage({
                 {!h.isActive ? (
                   <span style={{ fontSize: 'var(--type-caption-size)' }}>· Retired</span>
                 ) : null}
-                <form action={setHeardAboutActiveAction}>
-                  <input type="hidden" name="id" value={h.id} />
-                  <input type="hidden" name="active" value={h.isActive ? 'false' : 'true'} />
-                  <SubmitButton
-                    variant="ghost"
-                    size="sm"
-                    pendingLabel="Saving…"
-                    aria-label={`${h.isActive ? 'Retire' : 'Restore'} ${h.name}`}
-                  >
-                    {h.isActive ? 'Retire' : 'Restore'}
-                  </SubmitButton>
-                </form>
+                {canWrite ? (
+                  <form action={setHeardAboutActiveAction}>
+                    <input type="hidden" name="id" value={h.id} />
+                    <input type="hidden" name="active" value={h.isActive ? 'false' : 'true'} />
+                    <SubmitButton
+                      variant="ghost"
+                      size="sm"
+                      pendingLabel="Saving…"
+                      aria-label={`${h.isActive ? 'Retire' : 'Restore'} ${h.name}`}
+                    >
+                      {h.isActive ? 'Retire' : 'Restore'}
+                    </SubmitButton>
+                  </form>
+                ) : null}
               </li>
             ))}
           </ul>
-          <form action={addHeardAboutAction} style={INLINE_FORM}>
-            <Field label="Answer" htmlFor="heardAboutName">
-              <Input
-                id="heardAboutName"
-                name="name"
-                required
-                maxLength={120}
-                placeholder="YouTube"
-              />
-            </Field>
-            <SubmitButton variant="secondary" iconLeft="plus" pendingLabel="Adding…">
-              Add answer
-            </SubmitButton>
-          </form>
+          {canWrite ? (
+            <form action={addHeardAboutAction} style={INLINE_FORM}>
+              <Field label="Answer" htmlFor="heardAboutName">
+                <Input
+                  id="heardAboutName"
+                  name="name"
+                  required
+                  maxLength={120}
+                  placeholder="YouTube"
+                />
+              </Field>
+              <SubmitButton variant="secondary" iconLeft="plus" pendingLabel="Adding…">
+                Add answer
+              </SubmitButton>
+            </form>
+          ) : null}
         </Panel>
       ) : null}
 
@@ -655,11 +700,12 @@ export default async function CatalogPage({
               </li>
             ))}
           </ul>
-          <form action={addNetworkAction} style={INLINE_FORM}>
-            <Field label="Carrier" htmlFor="networkName">
-              <Input id="networkName" name="name" required maxLength={120} placeholder="Orange" />
-            </Field>
-            {/*
+          {canWrite ? (
+            <form action={addNetworkAction} style={INLINE_FORM}>
+              <Field label="Carrier" htmlFor="networkName">
+                <Input id="networkName" name="name" required maxLength={120} placeholder="Orange" />
+              </Field>
+              {/*
               The format is shown by example, not by a hint under the input.
 
               `INLINE_FORM` bottom-aligns its children so the controls sit on
@@ -668,15 +714,16 @@ export default async function CatalogPage({
               label and input above everyone else's. Carrier beside it already
               says "Orange" the same way; this now matches it.
             */}
-            <Field label="Country" htmlFor="networkCountry">
-              {/* Was a 90px box wanting a two-letter code from memory, which
+              <Field label="Country" htmlFor="networkCountry">
+                {/* Was a 90px box wanting a two-letter code from memory, which
                   is how one carrier ends up filed under GB, gb and UK. */}
-              <CountrySelect id="networkCountry" placeholder="Any country" />
-            </Field>
-            <SubmitButton variant="secondary" iconLeft="plus" pendingLabel="Adding…">
-              Add carrier
-            </SubmitButton>
-          </form>
+                <CountrySelect id="networkCountry" placeholder="Any country" />
+              </Field>
+              <SubmitButton variant="secondary" iconLeft="plus" pendingLabel="Adding…">
+                Add carrier
+              </SubmitButton>
+            </form>
+          ) : null}
         </Panel>
       ) : null}
 
@@ -708,20 +755,22 @@ export default async function CatalogPage({
               </li>
             ))}
           </ul>
-          <form action={addSkillCategoryAction} style={INLINE_FORM}>
-            <Field label="Category name" htmlFor="skillCategoryName">
-              <Input
-                id="skillCategoryName"
-                name="name"
-                required
-                maxLength={120}
-                placeholder="Domain knowledge"
-              />
-            </Field>
-            <SubmitButton variant="secondary" iconLeft="plus" pendingLabel="Adding…">
-              Add category
-            </SubmitButton>
-          </form>
+          {canWrite ? (
+            <form action={addSkillCategoryAction} style={INLINE_FORM}>
+              <Field label="Category name" htmlFor="skillCategoryName">
+                <Input
+                  id="skillCategoryName"
+                  name="name"
+                  required
+                  maxLength={120}
+                  placeholder="Domain knowledge"
+                />
+              </Field>
+              <SubmitButton variant="secondary" iconLeft="plus" pendingLabel="Adding…">
+                Add category
+              </SubmitButton>
+            </form>
+          ) : null}
         </Panel>
       ) : null}
 
@@ -758,28 +807,30 @@ export default async function CatalogPage({
               </div>
             ))}
           </div>
-          <form action={addSkillAction} style={INLINE_FORM}>
-            <Field label="Skill name" htmlFor="skillName">
-              <Input
-                id="skillName"
-                name="name"
-                required
-                maxLength={120}
-                placeholder="Contract testing"
-              />
-            </Field>
-            <Field label="Category" htmlFor="skillCategoryId">
-              <Select
-                id="skillCategoryId"
-                name="categoryId"
-                required
-                options={catalog.skillCategories.map((c) => ({ value: c.id, label: c.name }))}
-              />
-            </Field>
-            <SubmitButton variant="secondary" iconLeft="plus" pendingLabel="Adding…">
-              Add skill
-            </SubmitButton>
-          </form>
+          {canWrite ? (
+            <form action={addSkillAction} style={INLINE_FORM}>
+              <Field label="Skill name" htmlFor="skillName">
+                <Input
+                  id="skillName"
+                  name="name"
+                  required
+                  maxLength={120}
+                  placeholder="Contract testing"
+                />
+              </Field>
+              <Field label="Category" htmlFor="skillCategoryId">
+                <Select
+                  id="skillCategoryId"
+                  name="categoryId"
+                  required
+                  options={catalog.skillCategories.map((c) => ({ value: c.id, label: c.name }))}
+                />
+              </Field>
+              <SubmitButton variant="secondary" iconLeft="plus" pendingLabel="Adding…">
+                Add skill
+              </SubmitButton>
+            </form>
+          ) : null}
         </Panel>
       ) : null}
     </DetailShell>

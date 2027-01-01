@@ -1,4 +1,5 @@
 import { DetailShell } from '@/components/admin/DetailShell'
+import { MarkReadOnView } from '@/components/admin/communication/MarkReadOnView'
 import { EmptyState } from '@/components/ds/admin/EmptyState'
 import { Button } from '@/components/ds/core/Button'
 import {
@@ -93,6 +94,8 @@ export async function TriageIssuePage({
       badges={<TriagePrioritySeverity detail={data.detail} />}
       subtitle={`${refs.join(', ')} · ${plural(reports.length, 'report')} from ${plural(testers, 'tester')}`}
     >
+      {/* Opening the issue reads its notices, as the bell would (see `MarkReadOnView`). */}
+      <MarkReadOnView link={`/app/triage/${issue.id}`} />
       <AutoRefresh
         active={data.detail.runs.some((r) => r.status === 'QUEUED' || r.status === 'RUNNING')}
         projectId={issue.projectId}

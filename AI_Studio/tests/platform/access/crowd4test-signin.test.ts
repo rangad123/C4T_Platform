@@ -40,10 +40,11 @@ const user = (id: string, role: string, extra: Record<string, unknown> = {}) => 
     body: { data: { user: { id, email: `${id}@people.example`, role, status: "ACTIVE", firstName: id[0]!.toUpperCase() + id.slice(1), lastName: "Tester", emailVerified: true, permissions: ["ai_studio.access"], organisationId: null, ...extra } } },
 });
 
-const as = (token: string | null, init: { method?: string; url: string; headers?: Record<string, string>; payload?: unknown; refresh?: boolean }) =>
+const as = (token: string | null, init: { method?: string; url: string; headers?: Record<string, string>; payload?: unknown; refresh?: boolean; remoteAddress?: string }) =>
     app.inject({
         method: (init.method ?? "GET") as "GET",
         url: init.url,
+        ...(init.remoteAddress ? { remoteAddress: init.remoteAddress } : {}),
         payload: init.payload as never,
         headers: { ...(init.headers ?? {}), cookie: [token ? `c4t_access=${token}` : "", init.refresh ? "c4t_refresh=r-1" : ""].filter(Boolean).join("; ") },
     });
@@ -204,10 +205,18 @@ describe("signing in with Crowd4Test", () => {
     it("asks Crowd4Test once per cookie for a while, and passes the visitor's address on", async () => {
         accounts.set("t-cached", user("cleo", "TESTER"));
         const before = asked.length;
-        for (let i = 0; i < 5; i++) await as("t-cached", { url: "/api/projects", headers: { "x-forwarded-for": "203.0.113.9, 10.0.0.1" } });
+        for (let i = 0; i < 5; i++) await as("t-cached", { url: "/api/projects", remoteAddress: "203.0.113.9" });
         const calls = asked.slice(before);
         expect(calls.map((c) => c.token)).toEqual(["t-cached"]);
         expect(calls[0]!.ip).toBe("203.0.113.9");
+    });
+
+    it("passes on the address it believes, never an X-Forwarded-For the visitor wrote (server-auth-1)", async () => {
+        // No trusted proxy here: a forged header must not choose whose request budget the Crowd4Test API spends.
+        accounts.set("t-forged", user("fred", "TESTER"));
+        const before = asked.length;
+        await as("t-forged", { url: "/api/projects", remoteAddress: "203.0.113.10", headers: { "x-forwarded-for": "198.51.100.66, 10.0.0.1" } });
+        expect(asked.slice(before).map((c) => c.ip)).toEqual(["203.0.113.10"]);
     });
 
     it("refuses personal API tokens for Crowd4Test sign-ins, and still takes the access key", async () => {

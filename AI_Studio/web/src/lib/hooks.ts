@@ -23,10 +23,11 @@ export function pollDelay<T>(pollMs: ((data: T | undefined) => number | null) | 
  * The fetch-and-poll loop of `useFetch`. Only the newest look counts: a reload made while a poll is still out would otherwise be
  * overwritten by the older, slower answer, and each such pair would leave a second polling chain running.
  */
-export function startPolling<T>(path: string, pollMs: () => ((data: T | undefined) => number | null) | undefined, onData: (d: T) => void, onError: (e: Error) => void): { run: () => Promise<void>; stop: () => void } {
+export function startPolling<T>(path: string, pollMs: () => ((data: T | undefined) => number | null) | undefined, onData: (d: T) => void, onError: (e: Error) => void): { run: () => Promise<void>; stop: () => void; wake: () => void } {
     let cancelled = false;
     let timer: number | undefined;
     let looks = 0;
+    let out = 0;
     // While the sign-in has ended (features/auth/AuthGate.tsx) a poll waits, and goes on once the person is back.
     let paused = false;
     let last: T | undefined;
@@ -35,6 +36,7 @@ export function startPolling<T>(path: string, pollMs: () => ((data: T | undefine
         const delay = pollDelay(pollMs(), last, fails);
         if (delay === null || delay === undefined) return;
         timer = window.setTimeout(() => {
+            timer = undefined;
             if (sessionHasEnded()) paused = true;
             else void run();
         }, delay);
@@ -47,9 +49,11 @@ export function startPolling<T>(path: string, pollMs: () => ((data: T | undefine
     });
     const run = async () => {
         clearTimeout(timer);
+        timer = undefined;
         const mine = ++looks;
+        out++;
         try {
-            const d = await api<T>(path);
+            const d = await api<T>(path).finally(() => out--);
             if (cancelled || mine !== looks) return;
             last = d;
             fails = 0;
@@ -65,6 +69,11 @@ export function startPolling<T>(path: string, pollMs: () => ((data: T | undefine
     };
     return {
         run,
+        // The poll's rule may depend on more than its own answer (a run another read says is going): once that rule asks for looks again,
+        // a chain that had stopped goes on. Nothing happens while a look is out or one is already planned.
+        wake: () => {
+            if (!cancelled && !paused && out === 0 && timer === undefined) schedule();
+        },
         stop: () => {
             cancelled = true;
             clearTimeout(timer);
@@ -82,6 +91,7 @@ export function useFetch<T>(path: string | null, pollMs?: (data: T | undefined) 
     const pollRef = useRef(pollMs);
     pollRef.current = pollMs;
     const runRef = useRef<() => Promise<void>>();
+    const wakeRef = useRef<() => void>();
 
     useEffect(() => {
         if (path === null) {
@@ -91,12 +101,19 @@ export function useFetch<T>(path: string | null, pollMs?: (data: T | undefined) 
         setState({ loading: true });
         const poller = startPolling<T>(path, () => pollRef.current, (d) => setState({ data: d, loading: false }), (e) => setState((s) => (s.data !== undefined ? s : { error: e, loading: false })));
         runRef.current = poller.run;
+        wakeRef.current = poller.wake;
         void poller.run();
         return () => {
             poller.stop();
             runRef.current = undefined;
+            wakeRef.current = undefined;
         };
     }, [path]);
+    // A rule that turns on from outside its own answer (the outcome of a run that the runs read, answering later, says is going).
+    const wants = path !== null && pollMs !== undefined && pollMs(state.data) !== null;
+    useEffect(() => {
+        if (wants) wakeRef.current?.();
+    }, [wants]);
 
     const reload = useCallback(async () => {
         await runRef.current?.();

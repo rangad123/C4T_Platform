@@ -4,8 +4,8 @@
  * meta.performance / meta.load), their results, and what they measured (perf-store.ts perf_metrics). A newer run's timing of a page or
  * call replaces an older one's; a stopped run's part counts.
  */
-import { LATENCY_FAILURE_PREFIX } from "../../engine/performance/latency.js";
-import { LOAD_FAILURE_PREFIX } from "../../engine/performance/load.js";
+import { LATENCY_FAILURE_PREFIX, LATENCY_NOT_MEASURED } from "../../engine/performance/latency.js";
+import { LOAD_FAILURE_PREFIX, LOAD_NOT_MEASURED } from "../../engine/performance/load.js";
 import { PERFORMANCE_FAILURE_PREFIX } from "../../engine/performance/checks.js";
 import { testHistory, type Sample } from "../quality/perf-store.js";
 import type { JobRow, TestRow } from "../repo.js";
@@ -48,11 +48,16 @@ export interface PerformanceOutcome {
 const pageOf = (t: TestRow): string | undefined => t.spec.steps.filter((s) => s.action === "navigate").map((s) => (s as { url?: string }).url).at(-1);
 /** The check's own sentence, without its prefix, its advice and its severity tags. */
 const own = (reason: string, prefix: string) => reason.slice(reason.indexOf(prefix) + prefix.length).split(/^how to fix:/im)[0]!.replace(/\s*\[(?:high|medium|low)\]/g, "").trim();
-const verdictOf = (t: TestRow, prefix: string, measured: boolean): { verdict: Verdict; note: string | null } => {
+/**
+ * `skipped`: the notes a check that passed without measuring writes (a refusal, a rate limit). Such a pass is "not measured", never
+ * "within", and a check that was not measured shows no numbers: they would be an earlier run's, or a few answers before a rate limit.
+ */
+const verdictOf = (t: TestRow, prefix: string, metrics: Sample[], skipped?: RegExp): { verdict: Verdict; note: string | null; metrics: Sample[] } => {
     const reason = t.validationReason ?? "";
-    if (reason.includes(prefix)) return { verdict: "over", note: own(reason, prefix) };
-    if (t.validationStatus === "VALIDATED" && measured) return { verdict: "within", note: reason || null };
-    return { verdict: "not-measured", note: reason.split("\n")[0] || null };
+    if (reason.includes(prefix)) return { verdict: "over", note: own(reason, prefix), metrics };
+    const unmeasured = skipped && reason.split("\n").find((l) => skipped.test(l));
+    if (t.validationStatus === "VALIDATED" && metrics.length && !unmeasured) return { verdict: "within", note: reason || null, metrics };
+    return { verdict: "not-measured", note: unmeasured || reason.split("\n")[0] || null, metrics: [] };
 };
 const latest = async (ctx: AgentOutcomeCtx, t: TestRow): Promise<Sample[]> => (await testHistory(ctx.p.sql, t.id, 1)).latest.map(({ at: _at, ...s }) => s);
 
@@ -66,10 +71,9 @@ async function build(ctx: AgentOutcomeCtx, runs: JobRow[]): Promise<PerformanceO
             const meta = t.generationMeta ?? {};
             if (!meta.performance) continue;
             if (t.kind === "api" && typeof meta.endpoint === "string") {
-                const [into, prefix] = meta.load ? [loads, LOAD_FAILURE_PREFIX] : [calls, LATENCY_FAILURE_PREFIX];
+                const [into, prefix, skipped] = meta.load ? [loads, LOAD_FAILURE_PREFIX, LOAD_NOT_MEASURED] : [calls, LATENCY_FAILURE_PREFIX, LATENCY_NOT_MEASURED];
                 if (into.has(meta.endpoint)) continue;
-                const metrics = await latest(ctx, t);
-                into.set(meta.endpoint, { testId: t.id, endpoint: meta.endpoint, ...verdictOf(t, prefix, metrics.length > 0), metrics, jobId: job.id });
+                into.set(meta.endpoint, { testId: t.id, endpoint: meta.endpoint, ...verdictOf(t, prefix, await latest(ctx, t), skipped), jobId: job.id });
                 continue;
             }
             const path = t.kind === "web" ? pageOf(t) : undefined;
@@ -77,8 +81,7 @@ async function build(ctx: AgentOutcomeCtx, runs: JobRow[]): Promise<PerformanceO
             const signedIn = Boolean(meta.signedIn);
             const key = `${signedIn ? "signed-in " : ""}${path}`;
             if (pages.has(key)) continue;
-            const metrics = await latest(ctx, t);
-            pages.set(key, { testId: t.id, path, title: t.title, signedIn, ...verdictOf(t, PERFORMANCE_FAILURE_PREFIX, metrics.length > 0), metrics, jobId: job.id });
+            pages.set(key, { testId: t.id, path, title: t.title, signedIn, ...verdictOf(t, PERFORMANCE_FAILURE_PREFIX, await latest(ctx, t)), jobId: job.id });
         }
     }
     const speed = (p: PageTiming) => (p.metrics.find((x) => x.metric === "lcp") ?? p.metrics.find((x) => x.metric === "load"))?.value ?? -1;

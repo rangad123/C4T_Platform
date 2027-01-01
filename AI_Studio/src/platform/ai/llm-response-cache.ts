@@ -218,8 +218,8 @@ export interface JobResponseCacheOptions {
 type ObjectArgs = Parameters<LlmClient["object"]>[0];
 type ImageArgs = Parameters<NonNullable<LlmClient["imageObject"]>>[0];
 
-/** Which model answered the call the cache is making: written by `observeAnswers`, inside the usage meter, read by the cache outside it. */
-const answeredBy = new AsyncLocalStorage<{ model?: string }>();
+/** Which model answered the call the cache is making (and whether routing fell back to it): written by `observeAnswers`, inside the usage meter, read by the cache outside it. */
+const answeredBy = new AsyncLocalStorage<{ model?: string; fallback?: boolean }>();
 
 /**
  * Identical cacheable questions asked at the same time in one process (per project and key): the first asks the model, the others wait for
@@ -236,10 +236,11 @@ function observeAnswers(inner: LlmClient): LlmClient {
         const mine = answeredBy.getStore();
         if (!mine) return run();
         const parent = answeredSlot.getStore();
-        const slot: { model?: string } = {};
+        const slot: { model?: string; fallback?: boolean } = {};
         try {
             return await answeredSlot.run(slot, run);
         } finally {
+            if (slot.fallback) mine.fallback = true;
             if (slot.model) {
                 mine.model = slot.model;
                 // The meter's own slot still learns it (usage is recorded per answering model).
@@ -334,9 +335,13 @@ export class JobResponseCache {
         this.counts.notKept[why]++;
     }
 
-    /** The model that answered is one of the AI's own models (answerersOf), not a fallback: its answer may be kept. */
-    answeredByOwnModel(model: string | undefined): boolean {
-        return !model || !this.o.answerers || this.o.answerers.includes(model);
+    /**
+     * The model that answered is one of the AI's own models (answerersOf) and the one routing chose for the call, not a fallback: its answer
+     * may be kept. The main model answering for a failed planning model is a fallback too: kept, it would be given to the planning model's calls.
+     */
+    answeredByOwnModel(answered: { model?: string; fallback?: boolean }): boolean {
+        if (answered.fallback) return false;
+        return !answered.model || !this.o.answerers || this.o.answerers.includes(answered.model);
     }
 
     used(call: ResponseCacheCall, purpose: string, hit: { inputTokens: number; outputTokens: number }): void {
@@ -357,7 +362,7 @@ export class JobResponseCache {
      * what may be kept, with `answered` telling it which model answered. An identical question already being asked in this process is
      * waited for first; a failure is never shared (the next caller asks for itself).
      */
-    async once<T>(key: string, hit: () => Promise<{ value: T } | undefined>, make: (answered: { model?: string }) => Promise<T>): Promise<T> {
+    async once<T>(key: string, hit: () => Promise<{ value: T } | undefined>, make: (answered: { model?: string; fallback?: boolean }) => Promise<T>): Promise<T> {
         this.counts.lookups++;
         const k = `${this.o.projectId}\u0000${key}`;
         for (;;) {
@@ -370,7 +375,7 @@ export class JobResponseCache {
             }
             if (!inFlight.has(k)) break;
         }
-        const answered: { model?: string } = {};
+        const answered: { model?: string; fallback?: boolean } = {};
         const run = answeredBy.run(answered, () => make(answered));
         const done = run.then(
             () => undefined,
@@ -439,7 +444,7 @@ export class JobResponseCache {
                         cache.skip("salvaged");
                         return answer;
                     }
-                    if (!cache.answeredByOwnModel(answered.model)) {
+                    if (!cache.answeredByOwnModel(answered)) {
                         cache.skip("fallback");
                         return answer;
                     }
@@ -478,7 +483,7 @@ export class JobResponseCache {
                 return cache.once(key, hit, async (answered) => {
                     const before = { input: inner.usage.inputTokens, output: inner.usage.outputTokens };
                     const { value: answer, alone } = await cache.measured(() => inner.imageObject!(args));
-                    if (!cache.answeredByOwnModel(answered.model)) cache.skip("fallback");
+                    if (!cache.answeredByOwnModel(answered)) cache.skip("fallback");
                     else if (!args.schema.safeParse(answer).success) cache.skip("unreadable");
                     else if (!cache.clean(answer)) cache.skip("masking");
                     else await cache.keep(key, "vision", answer, alone ? { input: inner.usage.inputTokens - before.input, output: inner.usage.outputTokens - before.output } : { input: estimateTokens(args.system + args.prompt) + args.images.length * IMAGE_TOKENS, output: estimateTokens(JSON.stringify(answer)) });

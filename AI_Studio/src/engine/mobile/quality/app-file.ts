@@ -104,6 +104,18 @@ const PUBLIC_KEY = /^(?:AIza|pk_)/;
 // With its body: code that reads keys holds the bare header line.
 const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:\s|\\n)*[A-Za-z0-9+/]{40,}/g;
 
+/**
+ * KEY_FORMAT without its leading word boundary, held to one in code: a string in a .dex file or resources.arsc starts right after its length
+ * byte, which is a letter or a digit for many key lengths (a 107-character Stripe key follows "k"). The byte before is therefore a boundary,
+ * or exactly the key's length (one byte, or the low byte of two), so "risk_test_results" in code is still not a key.
+ */
+const KEY_SCAN = new RegExp(KEY_FORMAT.source.replace(/^\\b/, ""), "g");
+const startsString = (text: string, m: RegExpMatchArray): boolean => {
+    const at = m.index ?? 0;
+    const before = at > 0 ? text.charCodeAt(at - 1) : 0;
+    return at === 0 || !/\w/.test(text[at - 1]!) || before === (m[0].length & 0xff);
+};
+
 const mask = (s: string) => (s.startsWith("-----") ? "a private key" : `${s.slice(0, 4)}… (${s.length} characters)`);
 
 /** fflate unzips large entries on worker threads: the server's event loop stays free while an app of hundreds of megabytes is read. */
@@ -176,7 +188,7 @@ export async function checkAppFile(apk: Uint8Array): Promise<AppFileIssue[]> {
         await new Promise((r) => setImmediate(r));
         // shortcut: strings are read as single bytes, so a key held in a UTF-16 string pool is missed; read those pools if one is reported.
         const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("latin1");
-        for (const m of [...text.matchAll(KEY_FORMAT), ...text.matchAll(PRIVATE_KEY)]) {
+        for (const m of [...[...text.matchAll(KEY_SCAN)].filter((k) => startsString(text, k)), ...text.matchAll(PRIVATE_KEY)]) {
             if (PUBLIC_KEY.test(m[0]) || seen.has(m[0]) || seen.size >= MAX_SECRETS) continue;
             seen.add(m[0]);
             issues.push({ severity: "high", message: `The app file holds what looks like a secret key (${mask(m[0])}) in ${name}. Anyone can read it out of the app: check it, revoke it if it is real, and keep it on a server instead.` });

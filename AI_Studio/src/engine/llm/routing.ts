@@ -313,9 +313,11 @@ export function combinedUsage(parts: readonly Usage[]): Usage {
 const isV3 = (m: unknown): m is ModelV3 => typeof m === "object" && m !== null && (m as { specificationVersion?: string }).specificationVersion === "v3";
 
 /** Tell the usage meter which model this call goes to (a resilient model overwrites it with the one that really answered). */
-function tellSlot(name: string): void {
+function tellSlot(name: string, fallback = false): void {
     const slot = answeredSlot.getStore();
-    if (slot) slot.model = name;
+    if (!slot) return;
+    slot.model = name;
+    if (fallback) slot.fallback = true;
 }
 
 /** The model the web authoring agent steps through: every step goes to fast or main as its scope says. */
@@ -357,7 +359,7 @@ export class RoutedModel implements ModelV3 {
             } catch (e) {
                 if (final(e, options.abortSignal)) throw e;
                 this.strong.fellBack(reasonOf(e));
-                tellSlot(this.names.main);
+                tellSlot(this.names.main, true);
                 return call(this.main, options);
             }
         }
@@ -449,7 +451,7 @@ export function routedClient(main: LlmClient, setup: RoutingSetup): LlmClient {
             } catch (e) {
                 if (final(e)) throw e;
                 strongFellBack(reasonOf(e));
-                tellSlot(main.modelName);
+                tellSlot(main.modelName, true);
                 return call(main);
             }
         }

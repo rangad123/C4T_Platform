@@ -2038,7 +2038,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
             throwIfAborted(ctx.signal);
             const strength = await checkStrength(
                 ctx,
-                { scratchDir: ctx.config.scratchDir, env: { baseUrl: origin, apiBaseUrl: renderCtx.apiBaseUrl, credentials: creds, roles: req.roles, headless: ctx.config.HEADLESS, ...runLocale }, render: renderCtx, workers: ctx.config.CONCURRENCY, browser, baseUrl: origin, model, credentials: creds && authState.loggedIn ? creds : undefined, maxSteps: levelSettings(req).authoringMaxSteps, secrets: authoringSecretsOf(req), limit: levelSettings(req).strengthTests, webSockets: Boolean(model.webSockets?.length) },
+                { scratchDir: ctx.config.scratchDir, env: { baseUrl: origin, apiBaseUrl: renderCtx.apiBaseUrl, credentials: creds, roles: req.roles, headless: ctx.config.HEADLESS, ...runLocale }, render: renderCtx, workers: ctx.config.CONCURRENCY, browser, baseUrl: origin, model, credentials: creds && authState.loggedIn ? creds : undefined, maxSteps: levelSettings(req).authoringMaxSteps, secrets: authoringSecretsOf(req), dataChanges, limit: levelSettings(req).strengthTests, webSockets: Boolean(model.webSockets?.length) },
                 outcomes.flatMap((o) => (o.status === "NOT_RUN" ? [] : [{ spec: o.spec, validationStatus: o.status, scenario: pending.find((t) => t.spec.testId === o.spec.testId)?.scenario }])),
                 {
                     async onStrengthened(testId, spec, run) {

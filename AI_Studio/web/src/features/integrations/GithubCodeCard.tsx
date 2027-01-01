@@ -138,7 +138,8 @@ export function GithubCodeCard({ canManage }: { canManage: boolean }) {
                     {list.length > 1 && (
                         <div className="field">
                             <label htmlFor="gh-code-project">Project</label>
-                            <select id="gh-code-project" className="input" value={id} onChange={(e) => setProjectId(e.target.value)}>
+                            {/* Held while a save or test is out: its answer (the one-time webhook secret) belongs to the project it was sent for. */}
+                            <select id="gh-code-project" className="input" value={id} disabled={busy !== null} onChange={(e) => setProjectId(e.target.value)}>
                                 {list.map((p) => (
                                     <option key={p.id} value={p.id}>
                                         {p.name}

@@ -12,14 +12,19 @@ const EDGE_RE = /\((min|max)-width\s*:\s*([\d.]+)(px|em|rem)\)|width\s*(>=|>|<=|
 // In a media query em and rem are the browser's initial 16px, never the page's root size.
 const px = (v: string, u: string) => (u === "px" ? Number(v) : Number(v) * 16);
 
-/** Every width at which a new layout starts, one entry per rule that uses it. `min-width: X` starts at X, `max-width: X` at X+1. */
+/**
+ * Every width at which a new layout starts, one entry per rule that uses it: the first whole pixel width the rule's other side holds.
+ * `min-width: X` starts at X (767.5 at 768), `max-width: X` at the first width above X (767 and 767.98 both at 768, not 768.98).
+ */
 export function edgesOf(mediaTexts: readonly string[]): number[] {
+    const from = (x: number) => Math.ceil(x);
+    const above = (x: number) => Math.floor(x) + 1;
     const edges: number[] = [];
     for (const t of mediaTexts)
         for (const m of t.matchAll(EDGE_RE)) {
-            if (m[1]) edges.push(m[1] === "min" ? px(m[2]!, m[3]!) : px(m[2]!, m[3]!) + 1);
-            else if (m[4]) edges.push(px(m[5]!, m[6]!) + (m[4] === ">" || m[4] === "<=" ? 1 : 0));
-            else edges.push(px(m[7]!, m[8]!) + (m[9] === "<" ? 1 : 0));
+            if (m[1]) edges.push(m[1] === "min" ? from(px(m[2]!, m[3]!)) : above(px(m[2]!, m[3]!)));
+            else if (m[4]) edges.push(m[4] === ">" || m[4] === "<=" ? above(px(m[5]!, m[6]!)) : from(px(m[5]!, m[6]!)));
+            else edges.push(m[9] === "<" ? above(px(m[7]!, m[8]!)) : from(px(m[7]!, m[8]!)));
         }
     return edges;
 }

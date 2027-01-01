@@ -29,6 +29,7 @@ export default async function AutomationPage({
     reference: string
     title: string
     builds: readonly { id: string; name: string }[]
+    myAssignments: readonly { buildId: string; status: string }[]
   }
   let data: AutomationData
   try {
@@ -47,6 +48,12 @@ export default async function AutomationPage({
 
   const path = `/app/tester/projects/${project.id}/automation`
   const build = project.builds.find((b) => b.id === data.buildId)
+  // Only the builds this tester works on: the API answers 404 for any other.
+  const myBuilds = project.builds.filter((b) =>
+    project.myAssignments.some(
+      (a) => a.buildId === b.id && ['ACCEPTED', 'ACTIVE', 'COMPLETED'].includes(a.status),
+    ),
+  )
 
   return (
     <DetailShell
@@ -63,8 +70,8 @@ export default async function AutomationPage({
       title="Automation"
       subtitle={`${project.reference} · ${project.title} · ${build?.name ?? 'build'}`}
       tabs={
-        project.builds.length > 1 ? (
-          <BuildSwitcher basePath={path} builds={project.builds} activeBuildId={data.buildId} />
+        myBuilds.length > 1 ? (
+          <BuildSwitcher basePath={path} builds={myBuilds} activeBuildId={data.buildId} />
         ) : undefined
       }
     >

@@ -89,7 +89,7 @@ describe("Test Case Generation", () => {
         const r = build("test-generation", o);
         expect(r.text).toContain("2 of 3 pages and requirement areas have at least one test case (67%)");
         expect(r.text).toContain("No test case covers /help");
-        expect(r.text).toContain("1 test case use boundary values and 1 use invalid values");
+        expect(r.text).toContain("1 test case uses boundary values and 1 uses invalid values");
         expect(r.text).toContain("1 active requirement has no test case: R3");
         expect(r.section("tcg-traceability")!.table!.rows[0]!.cells).toEqual({ ref: "R3", title: "Refunds within 30 days" });
         expect(r.section("tcg-case-gaps")!.table!.rows.map((x) => x.cells.id)).toEqual(["TC-003"]);
@@ -199,6 +199,27 @@ describe("Accessibility", () => {
         expect(r.text).toContain("/help was not audited: Timeout 30000ms exceeded");
         expect(r.text).toContain("An automated audit covers only part of WCAG");
         expect(r.b.verdict(o)).toBe("problems-found");
+    });
+    it("a keyboard trap or unseen focus is shown again with the Tab key, not by looking for an axe rule axe does not have", () => {
+        const trap = { rule: "keyboard-trap", severity: "critical" as const, help: "Keyboard focus cannot leave this part of the page with Tab or Shift+Tab (WCAG 2.1.2)", elements: 2, where: "#chat > iframe" };
+        const ring = { rule: "focus-visible", severity: "serious" as const, help: "Keyboard focus is not visible on these elements (WCAG 2.4.7)", elements: 1, where: "a.buy" };
+        const k: AccessibilityOutcome = {
+            ...o,
+            pages: [{ path: "/", state: "issues", issues: [trap, ring, issue], review: [], moreRules: 0, note: null, run: 1, jobId: RUN, testId: "a1" }],
+            rules: [{ ...trap, pages: 1 }, { ...ring, pages: 1 }, { ...issue, pages: 1 }],
+            counts: { issues: 1, clean: 0, notChecked: 0, dismissed: 0, needsCheck: 0 },
+        };
+        const r = build("accessibility", k);
+        const [t, f, axe] = r.findings;
+        expect(t!.steps.join(" ")).toContain("press Tab");
+        expect(t!.steps.join(" ")).toContain("#chat > iframe");
+        expect(f!.steps.join(" ")).toContain("When a.buy has focus, nothing shows it");
+        for (const x of [t!, f!]) {
+            expect(x.steps.join(" ")).not.toContain("axe");
+            expect(x.confidenceBasis).not.toContain("axe");
+            expect(x.severityBasis).not.toContain("axe");
+        }
+        expect(axe!.steps.join(" ")).toContain('run an axe audit');
     });
 });
 

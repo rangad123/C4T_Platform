@@ -20,7 +20,13 @@ export const IMPORT_MAX_COLUMNS = 100;
 /** The header is the first of these rows that names at least two known columns. */
 const HEADER_SCAN = 10;
 
-const key = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+/** A header as looked up: case and punctuation dropped, and Jira's "Custom field (Severity)" read as "severity". */
+const key = (s: string) =>
+    s
+        .toLowerCase()
+        .replace(/^\s*custom field\s*\((.*)\)\s*$/, "$1")
+        .replace(/[^a-z0-9]+/g, " ")
+        .trim();
 
 const ALIASES: Record<ImportField, string[]> = {
     externalRef: ["id", "key", "issue key", "bug id", "issue id", "defect id", "ref", "reference"],
@@ -29,8 +35,8 @@ const ALIASES: Record<ImportField, string[]> = {
     steps: ["steps", "steps to reproduce", "repro steps", "reproduction steps", "str"],
     expected: ["expected", "expected result", "expected results", "expected behaviour", "expected behavior"],
     actual: ["actual", "actual result", "actual results", "actual behaviour", "actual behavior"],
-    environment: ["environment", "env", "browser", "os", "device", "platform"],
-    area: ["component", "components", "component s", "area", "module", "feature"],
+    environment: ["environment", "env", "browser", "os", "device", "platform", "system info"],
+    area: ["component", "components", "component s", "area", "area path", "module", "feature"],
     reporter: ["reporter", "reported by", "created by", "author"],
     severity: ["severity", "sev"],
     priority: ["priority", "prio"],

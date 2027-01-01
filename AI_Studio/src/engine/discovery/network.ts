@@ -21,9 +21,10 @@ export function normalizeApiPath(pathname: string): string {
 
 /**
  * Field and query-parameter names whose values are credentials or personal secrets. Short words only match the whole
- * name, so ordinary fields (postcode, author, spinner) keep their values.
+ * name, so ordinary fields (postcode, author, spinner) keep their values. "pass" is not part of passengers, compass or bypass: a booking's
+ * passenger list replayed as "[redacted]" is refused.
  */
-const SECRET_NAME = /pass(word)?|secret|token|bearer|authoriz|api[-_]?key|session|signature|card|cvv|cvc|expir(?:y|ation)|^exp[-_]?(?:month|year)$|cookie|^(auth|sig|otp|totp|pin|code|jwt)$|(?:otp|totp|mfa|2fa|verification)[-_]?code/i;
+const SECRET_NAME = /(?<!com|by)pass(?!eng)|secret|token|bearer|authoriz|api[-_]?key|session|signature|card|cvv|cvc|expir(?:y|ation)|^exp[-_]?(?:month|year)$|cookie|^(auth|sig|otp|totp|pin|code|jwt)$|(?:otp|totp|mfa|2fa|verification)[-_]?code/i;
 /** A signed token (a JWT) is a credential whatever it is called: SimpleJWT's {"refresh": …}, Google sign-in's {"credential": …}, ?jwt=. */
 const JWT_VALUE = /^eyJ[\w-]+\.[\w-]+\.[\w-]*$/;
 /**
@@ -76,10 +77,16 @@ function jsonBody(raw: string | null): unknown {
     }
 }
 
-function graphqlOf(body: unknown): ApiEndpointModel["graphql"] {
-    const b = body as { query?: unknown; operationName?: unknown } | null;
+function graphqlOf(body: unknown, method: string): ApiEndpointModel["graphql"] {
+    const b = body as { query?: unknown; operationName?: unknown; extensions?: unknown } | null;
+    if (!b || typeof b !== "object") return undefined;
+    // A persisted query (Apollo's automatic persisted queries) sends its name and the document's hash, not the document: a GET one is a
+    // read (only queries are sent that way); a POST one may change data. Without this, every operation was one "POST /graphql".
+    if (typeof b.query !== "string" && typeof b.operationName === "string" && b.operationName && /persistedQuery/.test(JSON.stringify(b.extensions ?? ""))) {
+        return { operation: b.operationName.slice(0, 80), kind: method === "GET" ? "query" : "mutation" };
+    }
     // A GraphQL document, not a search box's {"query": "shoes"}.
-    if (!b || typeof b !== "object" || typeof b.query !== "string" || !/^\s*(?:(?:query|mutation|subscription|fragment)\b[^{]*)?\{/.test(b.query)) return undefined;
+    if (typeof b.query !== "string" || !/^\s*(?:(?:query|mutation|subscription|fragment)\b[^{]*)?\{/.test(b.query)) return undefined;
     const doc = b.query;
     const operation = (typeof b.operationName === "string" && b.operationName) || /\b(?:query|mutation|subscription)\s+([A-Za-z_]\w*)/.exec(doc)?.[1] || /\{\s*([A-Za-z_]\w*)/.exec(doc)?.[1] || "query";
     // A query only when the document holds no other kind of operation, so one that may change data is never taken as a read.
@@ -108,6 +115,11 @@ const apiAddress = (u: URL) => {
     const p = u.pathname.toLowerCase();
     return p.includes("/api/") || p.includes("/graphql") || p.endsWith(".json") || u.searchParams.has("format");
 };
+
+/** A GET of an address that names a file (outside /api/ and /graphql), answered as a static file server answers: byte ranges and a date. */
+function isStaticFile(method: string, u: URL, headers: Record<string, string>): boolean {
+    return method === "GET" && /\.[a-z0-9]{1,8}$/i.test(u.pathname) && !/\/api\/|\/graphql/i.test(u.pathname) && /\bbytes\b/i.test(headers["accept-ranges"] ?? "") && Boolean(headers["last-modified"]);
+}
 
 /** The request asked for JSON (axios and jQuery ask on every call, a write answered "204 No Content" too). */
 const asksJson = (req: Request) => /\bapplication\/(?:[\w.-]+\+)?json\b/i.test(req.headers()["accept"] ?? "");
@@ -268,6 +280,10 @@ export class NetworkInterceptor {
         // A page fetched by script is a page load, not an API call: a Next.js server action (sent to the page's own address), and a page's
         // HTML (Turbo Drive, a hover prefetch) at an address that is not an API's. An API that answers an HTML error page stays.
         if (req.headers()["next-action"] || (/^text\/html\b/i.test(type) && !apiAddress(u))) return;
+        // A file the server sends as it is, fetched by script (a translation file /locales/en/translation.json, a runtime config.json, an
+        // icon): byte ranges and a last-modified date are a static file server's answer, not an API's. Tests of it test the file server, and
+        // it carries the session cookie like any same-origin call, so a "rejects requests without credentials" check would flag a public file.
+        if (isStaticFile(req.method(), u, res.headers())) return;
         // The page this call belongs to: read before the body is awaited, by which time the crawl may be on the next page.
         const pagePath = this.pagePath;
         let body: unknown;
@@ -276,7 +292,7 @@ export class NetworkInterceptor {
         const path = normalizeApiPath(u.pathname);
         const sent = jsonBody(req.postData());
         // Every GraphQL operation is an endpoint of its own: one /graphql address carries reads and writes alike.
-        const graphql = graphqlOf(sent ?? { query: u.searchParams.get("query"), operationName: u.searchParams.get("operationName") });
+        const graphql = graphqlOf(sent ?? { query: u.searchParams.get("query"), operationName: u.searchParams.get("operationName"), extensions: u.searchParams.get("extensions") }, method);
         const key = `${method} ${u.origin}${path}${graphql ? `#${graphql.operation}` : ""}`;
         const headers = req.headers();
         // headers() leaves cookies out; allHeaders() has them.

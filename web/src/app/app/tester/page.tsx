@@ -252,7 +252,7 @@ export default async function TesterHomePage({
    * a dashboard missing one panel, and `serverFetchPage` throws where
    * `serverFetchOrNull` would not.
    */
-  let activity: ActivityItem[] = []
+  let activity: ActivityItem[] | null = null
   try {
     const { data } = await serverFetchPage<Omit<ActivityItem, 'href'> & { link: string | null }>(
       'notifications',
@@ -263,7 +263,7 @@ export default async function TesterHomePage({
       href: resolveNotificationHref(link, user.role),
     }))
   } catch {
-    activity = []
+    activity = null
   }
 
   /**

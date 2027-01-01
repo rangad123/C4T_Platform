@@ -9,6 +9,7 @@ import { requireRole } from '@/lib/auth/session'
 import { bugHref, listFrom } from '@/lib/admin/bug-back'
 import { formTrimmed } from '@/lib/form-data'
 import { BUG_REPRODUCIBILITIES, BUG_SEVERITIES, BUG_TYPES, isOneOf } from '@/lib/domain/enums'
+import { failureDetail } from '@/lib/testing/workflow'
 
 /**
  * Server Actions for a tester's own bug.
@@ -46,37 +47,28 @@ function failurePath(id: string, from: string | undefined, panel: string, reason
   return bugHref(`${detailPath(id)}?error=${panel}:${reason}`, from)
 }
 
-/**
- * Fields the edit form actually has, so a rejection can name one.
- *
- * An allow-list, not free text. `ApiError` carries the API's own sentences,
- * and echoing one through the URL would break this page's rule that nothing
- * from the query string reaches the reader (see `panelError`) — a crafted
- * link could otherwise put any words in the app's mouth. Passing a token the
- * page must recognise keeps that guarantee: the page still renders only copy
- * it owns, and an unknown token renders nothing.
- */
-const EDITABLE_FIELDS: readonly string[] = [
-  'title',
-  'description',
-  'preCondition',
-  'stepsToReproduce',
-  'expectedResult',
-  'actualResult',
-  'severity',
-  'reproducibility',
-  'occurrence',
-  'outOf',
-  'type',
-  'featureId',
-  'videoUrl',
-  'deviceModel',
-  'osName',
-  'osVersion',
-  'browser',
-  'appVersion',
-  'networkType',
-]
+/** The edit form's fields, by the name the API uses, so a rejection can name one. */
+const FIELD_LABELS: Record<string, string> = {
+  title: 'Title',
+  description: 'Description',
+  preCondition: 'Pre-condition',
+  stepsToReproduce: 'Steps to reproduce',
+  expectedResult: 'Expected result',
+  actualResult: 'Actual result',
+  severity: 'Severity',
+  reproducibility: 'Reproducibility',
+  occurrence: 'Occurrence',
+  outOf: 'Out of',
+  type: 'Type',
+  featureId: 'Feature',
+  videoUrl: 'Video URL',
+  deviceModel: 'Device model',
+  osName: 'OS name',
+  osVersion: 'OS version',
+  browser: 'Browser',
+  appVersion: 'App version',
+  networkType: 'Network type',
+}
 
 /**
  * Which field the API rejected, if it named one this form has.
@@ -91,11 +83,39 @@ function rejectedField(error: unknown): string | null {
   for (const d of error.details) {
     if (d && typeof d === 'object' && 'field' in d) {
       const field = String((d as { field: unknown }).field)
-      if (EDITABLE_FIELDS.includes(field)) return field
+      if (field in FIELD_LABELS) return field
     }
   }
   return null
 }
+
+/** What the edit and status forms say when nothing better is known. */
+const NOT_ACCEPTED = 'The bugs service did not accept the change. Try again in a moment.'
+
+/**
+ * The sentence the edit and status forms show for a refusal.
+ *
+ * These forms RETURN it (`TrackedForm` with `keepInputOnRefusal`), so it is
+ * shown in the open dialog with everything the tester typed still there. They
+ * used to redirect with a code, which reopened the dialog with the stored
+ * values, or did not reopen it at all: once the team had triaged the report
+ * (or moved its status) the page no longer offered the dialog, so the edit
+ * vanished without a word. A returned sentence never travels in the URL, so
+ * the API's own words are safe to show. A 422 names its field in this page's
+ * words; another 4xx is the API's sentence ("This report has already been
+ * triaged…"); a 5xx stays generic.
+ */
+function refusalSentence(error: unknown): string {
+  const field = rejectedField(error)
+  if (error instanceof ApiError && error.status === 422 && field) {
+    return `That was not accepted. Check the ${FIELD_LABELS[field]} field.`
+  }
+  return failureDetail(error) ?? NOT_ACCEPTED
+}
+
+const OCCURRENCE_PAIR =
+  'Give both how many times it happened and how many attempts you made, or leave both blank.'
+const OCCURRENCE_RANGE = 'It cannot have happened more times than you tried.'
 
 function reasonFor(error: unknown): string {
   if (error instanceof ApiError) {
@@ -165,7 +185,7 @@ export async function addBugComment(formData: FormData): Promise<void> {
  * `<Select>` from `capabilities.availableTransitions` verbatim, so anything
  * reaching here was offered by the API in the first place.
  */
-export async function moveBugStatus(formData: FormData): Promise<void> {
+export async function moveBugStatus(formData: FormData): Promise<string | undefined> {
   await requireRole(['TESTER'])
 
   const id = formTrimmed(formData, 'id')
@@ -173,20 +193,18 @@ export async function moveBugStatus(formData: FormData): Promise<void> {
   if (!id) redirect(PROJECTS_PATH)
 
   const status = formTrimmed(formData, 'status')
-  if (!status) redirect(failurePath(id, from, 'status', 'no-change'))
+  if (!status) return 'Choose a status before saving.'
 
   const note = formTrimmed(formData, 'note')
 
-  let reason: string | null = null
   try {
     await actionFetch(`bugs/${id}/status`, {
       method: 'POST',
       body: { status, ...(note ? { note } : {}) },
     })
   } catch (error) {
-    reason = reasonFor(error)
+    return refusalSentence(error)
   }
-  if (reason) redirect(failurePath(id, from, 'status', reason))
 
   revalidatePath(`${DETAIL_BASE}/${id}`)
   revalidatePath(detailPath(id))
@@ -207,7 +225,7 @@ export async function moveBugStatus(formData: FormData): Promise<void> {
  * (`z.coerce.number().optional()`, not nullable) — so, as on creation, they
  * are sent only as a matched pair and otherwise left untouched.
  */
-export async function updateBugAction(formData: FormData): Promise<void> {
+export async function updateBugAction(formData: FormData): Promise<string | undefined> {
   await requireRole(['TESTER'])
 
   const id = formTrimmed(formData, 'id')
@@ -238,17 +256,13 @@ export async function updateBugAction(formData: FormData): Promise<void> {
 
   const occurrenceRaw = formTrimmed(formData, 'occurrence')
   const outOfRaw = formTrimmed(formData, 'outOf')
-  if (Boolean(occurrenceRaw) !== Boolean(outOfRaw)) {
-    closeModal(failurePath(id, from, 'report', 'occurrence-pair'))
-  }
+  if (Boolean(occurrenceRaw) !== Boolean(outOfRaw)) return OCCURRENCE_PAIR
   const occurrence = occurrenceRaw ? Number(occurrenceRaw) : undefined
   const outOf = outOfRaw ? Number(outOfRaw) : undefined
   if (occurrence !== undefined && outOf !== undefined && occurrence > outOf) {
-    closeModal(failurePath(id, from, 'report', 'occurrence-range'))
+    return OCCURRENCE_RANGE
   }
 
-  let reason: string | null = null
-  let caught: unknown = null
   try {
     await actionFetch(`bugs/${id}`, {
       method: 'PATCH',
@@ -274,16 +288,7 @@ export async function updateBugAction(formData: FormData): Promise<void> {
       },
     })
   } catch (error) {
-    reason = reasonFor(error)
-    caught = error
-  }
-  if (reason) {
-    const field = rejectedField(caught)
-    closeModal(
-      field
-        ? `${failurePath(id, from, 'report', reason)}&field=${field}`
-        : failurePath(id, from, 'report', reason),
-    )
+    return refusalSentence(error)
   }
 
   /*
@@ -299,7 +304,7 @@ export async function updateBugAction(formData: FormData): Promise<void> {
 
   revalidatePath(detailPath(id))
   /*
-    `closeModal`, not `redirect`: this save was submitted from the Edit report: this save was submitted from the Edit report
+    `closeModal`, not `redirect`: this save was submitted from the Edit report
     modal, whose open state IS the URL. A pushed redirect left that URL in
     history, so Back reopened the modal on changes already saved.
   */

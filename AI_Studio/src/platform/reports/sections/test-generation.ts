@@ -79,8 +79,8 @@ function boundaries(o: CaseOutcome, ev: EvidenceIndex): ReportSection {
     const onlyValid = o.cases.filter((c) => (c.testData ?? []).length && !hasData(c, "invalid") && !hasData(c, "boundary"));
     const refs = (cs: CaseOutcomeCase[]) => [...new Set(cs.map(where).filter(Boolean))].slice(0, 20).map((p) => pageRef(ev, p, "").id);
     const claims: Claim[] = [
-        ...cited("fact", `${counted(boundary.length, "test case")} use boundary values and ${invalid.length} use invalid values; ${onlyValid.length} with test data use valid values only.`, refs([...boundary, ...invalid, ...onlyValid])),
-        ...(missing.length ? cited("observation", `${counted(missing.length, "test case")} need a value nobody could know from the application (marked missing): ${listed(missing.map((c) => c.id), 8)}.`, refs(missing)) : []),
+        ...cited("fact", `${counted(boundary.length, "test case")} ${boundary.length === 1 ? "uses" : "use"} boundary values and ${invalid.length} ${invalid.length === 1 ? "uses" : "use"} invalid values; ${onlyValid.length} with test data use valid values only.`, refs([...boundary, ...invalid, ...onlyValid])),
+        ...(missing.length ? cited("observation", `${counted(missing.length, "test case")} ${missing.length === 1 ? "needs" : "need"} a value nobody could know from the application (marked missing): ${listed(missing.map((c) => c.id), 8)}.`, refs(missing)) : []),
     ];
     return {
         id: "tcg-boundaries",
@@ -103,7 +103,7 @@ function traceability(o: CaseOutcome, ev: EvidenceIndex): ReportSection | null {
     if (!uncovered.length && !cited_.length) return null;
     const unlinked = o.cases.filter((c) => !linked(c));
     const claims: Claim[] = [
-        ...cited("fact", `${o.cases.length - unlinked.length} of ${counted(o.cases.length, "test case")} name the requirement they check; they cite ${counted(cited_.length, "requirement")}.`, cited_.slice(0, 20).map((r) => reqRef(ev, r, "").id)),
+        ...cited("fact", `${o.cases.length - unlinked.length} of ${counted(o.cases.length, "test case")} ${o.cases.length - unlinked.length === 1 ? "names the requirement it checks" : "name the requirement they check"}; they cite ${counted(cited_.length, "requirement")}.`, cited_.slice(0, 20).map((r) => reqRef(ev, r, "").id)),
         ...(uncovered.length ? cited("observation", `${counted(uncovered.length, "active requirement")} ${uncovered.length === 1 ? "has" : "have"} no test case: ${listed(uncovered.map((r) => r.ref), 8)}.`, uncovered.slice(0, 20).map((r) => reqRef(ev, r.ref, r.title).id)) : []),
     ];
     return {

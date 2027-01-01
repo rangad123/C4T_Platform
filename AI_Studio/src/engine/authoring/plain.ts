@@ -100,9 +100,10 @@ export async function runPlainAuthoring(ctx: EngineContext, req: PlainRequest, s
     const apiBaseUrl = req.apiBaseUrl ?? origin;
     const renderCtx: RenderContext = { baseUrl: origin, apiBaseUrl, ...(req.dataSets ? { dataSets: req.dataSets } : {}), ...(req.deleteOps ? { deleteOps: req.deleteOps } : {}), ...(req.siteNotes?.length ? { notes: req.siteNotes } : {}) };
     const creds = req.credentials?.username && req.credentials.password ? { username: req.credentials.username, password: req.credentials.password, ...(req.credentials.totpSecret ? { totpSecret: req.credentials.totpSecret } : {}) } : undefined;
-    // A project with only named accounts: the first one signs in for the test.
+    // A project with only named accounts: the first one signs in for the test. The one-time code secret goes along, as in an analysis
+    // (orchestrator.ts creds): without it {{credentials.totp}} has no value while building, and the run's TEST_TOTP_SECRET is empty.
     const role = !creds ? req.roles?.[0] : undefined;
-    const login = creds ? { username: creds.username, password: creds.password } : role ? { username: role.username, password: role.password } : undefined;
+    const login = creds ?? (role ? { username: role.username, password: role.password, ...(role.totpSecret ? { totpSecret: role.totpSecret } : {}) } : undefined);
 
     const handles = new Map<string, TestHandle>();
     const scriptIds = new Map<string, string>();
@@ -137,6 +138,8 @@ export async function runPlainAuthoring(ctx: EngineContext, req: PlainRequest, s
         ctx.emit({ stage: "generation", kind: "rewrite_not_applied", level: "warn", message: `Rebuild not applied: ${why}` });
     };
     const specId = async (prefix: string) => req.replace?.spec.testId ?? (await sink.nextTestKey(prefix));
+    /** A rebuild keeps what a person set on the test besides its description: its suite, priority and tags (a "changes-data" tag keeps it off production). */
+    const keptOf = (tags: string[]) => (req.replace ? { category: req.replace.spec.category, priority: req.replace.spec.priority, tags: [...new Set([...tags, ...req.replace.spec.tags])] } : { tags });
 
     const pending: TestUnderValidation[] = [];
     let browser: Browser | undefined;
@@ -191,8 +194,8 @@ export async function runPlainAuthoring(ctx: EngineContext, req: PlainRequest, s
                 ...base,
                 // The sentence itself is the test's intent; the title is its first line.
                 description,
-                category: req.replace?.spec.category ?? PLAIN_CATEGORY,
-                tags: ["plain-english", scenario!.type],
+                category: PLAIN_CATEGORY,
+                ...keptOf(["plain-english", scenario!.type]),
                 source: { ...base.source, origin: PLAIN_ORIGIN },
             });
             const extra = { scenario, authoring: outcome.status, explanation: outcome.explanation };
@@ -227,7 +230,7 @@ export async function runPlainAuthoring(ctx: EngineContext, req: PlainRequest, s
                 const plan = await planApiCall(ctx.llm, description, apis);
                 const built = buildApiSteps(plan, apis, { allowChanges: req.allowChanges });
                 const key = await specId("API");
-                const spec = TestSpecSchema.parse({ ...apiDraft(description, built, built.ok && built.ep.requiresAuth === true), testId: key, ...(req.replace ? { category: req.replace.spec.category } : {}) });
+                const spec = TestSpecSchema.parse({ ...apiDraft(description, built, built.ok && built.ep.requiresAuth === true), testId: key, ...keptOf(["plain-english", "api"]) });
                 const extra = { authoring: built.ok ? "complete" : "blocked", explanation: built.ok ? built.explanation : built.reason, ...(built.ep ? { endpoint: `${built.ep.method} ${built.ep.path}` } : {}) };
                 if (!built.ok) {
                     if (req.replace) keepOld(built.reason);
@@ -268,6 +271,8 @@ export async function runPlainAuthoring(ctx: EngineContext, req: PlainRequest, s
                     maxRepairAttempts: ctx.config.MAX_REPAIR_ATTEMPTS,
                     workers: 1,
                     cleanup: req.cleanup,
+                    // A repair is written under the switch its first writing had (r9-1): on, it keeps payments and the read-back check.
+                    ...(req.allowChanges ? { allowPurchases: true } : {}),
                 },
                 pending,
                 {

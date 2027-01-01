@@ -38,8 +38,9 @@ export function MarketingShell({ children }: { children: ReactNode }) {
         `TopNav`'s `announcement` prop is still there for when there is
         genuinely something to announce; the copy remains in content.md §3.1.
       */}
-      <TopNav items={NAV} />
+      {/* First, before the nav: a skip link after the nav skipped nothing. */}
       <SkipLink />
+      <TopNav items={NAV} />
       <main id="main">{children}</main>
       <Footer columns={FOOTER_COLUMNS} />
 

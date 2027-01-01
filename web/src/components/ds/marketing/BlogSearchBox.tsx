@@ -72,6 +72,8 @@ export function BlogSearchBox({ defaultValue }: { defaultValue?: string }) {
               if (!value.trim()) setResults(null)
             }}
             onFocus={() => setOpen(true)}
+            // The API's cap on a search; the page and the type-ahead cut to it too.
+            maxLength={120}
             placeholder="Search the blog"
             aria-label="Search the blog"
             className="c4t-input"

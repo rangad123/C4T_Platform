@@ -6,6 +6,7 @@ import { actionFetch } from '@/lib/api/action-fetch'
 import { requireRole } from '@/lib/auth/session'
 import { formTrimmed } from '@/lib/form-data'
 import { ApiError } from '@/lib/api/types'
+import { failureDetail } from '@/lib/testing/workflow'
 
 const BASE = '/app/tester/communication'
 
@@ -19,14 +20,33 @@ const BASE = '/app/tester/communication'
  * role-agnostic, so the API needs nothing new to let a tester take part.
  */
 
+/**
+ * The sentence a refused message shows.
+ *
+ * Both forms RETURN it (`TrackedForm` with `keepInputOnRefusal`), so the
+ * message the tester wrote stays in the box. They used to redirect, which
+ * emptied it, and every 403 read "You are not part of that conversation",
+ * including "This conversation is closed" on a thread the team closed while
+ * the reply was being written, and a refused new conversation, which has no
+ * conversation to be part of. A 4xx now shows the API's own sentence.
+ */
+function refusal(error: unknown): string {
+  if (error instanceof ApiError && error.status === 404) {
+    return 'That conversation is no longer there.'
+  }
+  return failureDetail(error) ?? 'That could not be sent. Try again in a moment.'
+}
+
+const EMPTY = 'Write a message before sending.'
+
 /** Posts a reply into a thread the tester is part of. */
-export async function postMessageAction(formData: FormData): Promise<void> {
+export async function postMessageAction(formData: FormData): Promise<string | undefined> {
   await requireRole(['TESTER'])
 
   const threadId = formTrimmed(formData, 'threadId')
   const body = formTrimmed(formData, 'body')
-  if (!threadId) return
-  if (!body) redirect(`${BASE}?thread=${threadId}&notice=empty`)
+  if (!threadId) return undefined
+  if (!body) return EMPTY
 
   try {
     await actionFetch(`communication/threads/${threadId}/messages`, {
@@ -34,10 +54,7 @@ export async function postMessageAction(formData: FormData): Promise<void> {
       body: { body },
     })
   } catch (error) {
-    const status = error instanceof ApiError ? error.status : 0
-    redirect(
-      `${BASE}?thread=${threadId}&notice=${status === 403 || status === 404 ? 'no-access' : 'failed'}`,
-    )
+    return refusal(error)
   }
 
   revalidatePath(BASE)
@@ -52,18 +69,20 @@ export async function postMessageAction(formData: FormData): Promise<void> {
  * customer can, and for the same reason: it would be both unusable and a way
  * to probe which ids exist.
  */
-export async function startThreadAction(formData: FormData): Promise<void> {
+export async function startThreadAction(formData: FormData): Promise<string | undefined> {
   await requireRole(['TESTER'])
 
   const projectId = formTrimmed(formData, 'projectId')
   const subject = formTrimmed(formData, 'subject')
   const message = formTrimmed(formData, 'message')
 
-  if (!projectId) redirect(`${BASE}?notice=need-project`)
-  if (!message) redirect(`${BASE}?notice=empty`)
+  if (!projectId) return 'Choose which project this is about.'
+  if (!message) return EMPTY
 
   const participantIds = formData.getAll('participantIds').map(String).filter(Boolean)
-  if (participantIds.length === 0) redirect(`${BASE}?notice=no-contacts`)
+  if (participantIds.length === 0) {
+    return 'That project has nobody assigned to talk to yet. Try another, or contact support.'
+  }
 
   let thread: { id: string }
   try {
@@ -78,8 +97,7 @@ export async function startThreadAction(formData: FormData): Promise<void> {
       },
     })
   } catch (error) {
-    const status = error instanceof ApiError ? error.status : 0
-    redirect(`${BASE}?notice=${status === 403 ? 'no-access' : 'failed'}`)
+    return refusal(error)
   }
 
   revalidatePath(BASE)

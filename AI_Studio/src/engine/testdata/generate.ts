@@ -105,7 +105,13 @@ export function fieldKind(f: FieldInfo): FieldKind {
 
 const num = (v: string | number | undefined): number | undefined => (v === undefined || v === "" || !Number.isFinite(Number(v)) ? undefined : Number(v));
 const iso = (d: Date) => d.toISOString().slice(0, 10);
-const dateOf = (v: string | number | undefined): Date | undefined => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v) ? new Date(`${v.slice(0, 10)}T00:00:00Z`) : undefined);
+/** A date limit: a day (2026-12-25, also the day of a date and time) or a month field's month (2027-03, its first day). */
+const dateOf = (v: string | number | undefined): Date | undefined => {
+    const m = typeof v === "string" ? /^(\d{4}-\d{2})(-\d{2})?/.exec(v) : null;
+    return m ? new Date(`${m[1]}${m[2] ?? "-01"}T00:00:00Z`) : undefined;
+};
+/** A date and time limit as the field writes it (2026-12-25T08:00), which compares as text with a generated value. */
+const dateTimeOf = (v: string | number | undefined): string | undefined => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v) ? v.slice(0, 16) : undefined);
 const DAY = 86_400_000;
 
 function patternOk(pattern: string | undefined, value: string): boolean {
@@ -183,7 +189,13 @@ export function createTestData(opts: TestDataOptions = {}): TestData {
                 const from = k === "birthDate" ? Date.UTC(1965, 0, 1) : now.getTime() + DAY;
                 const lo = dateOf(f.min)?.getTime() ?? (hi < from ? hi - 60 * DAY : from);
                 const d = new Date(lo + Math.floor(r("d") * (Math.max(0, hi - lo) / DAY + 1)) * DAY);
-                return k === "datetime" ? `${iso(d)}T10:30` : k === "month" ? iso(d).slice(0, 7) : iso(d);
+                if (k === "datetime") {
+                    // On the first or last allowed day the time of day counts too (a slot from 12:00 to 18:00 today).
+                    const v = `${iso(d)}T10:30`;
+                    const [min, max] = [dateTimeOf(f.min), dateTimeOf(f.max)];
+                    return min && v < min ? min : max && v > max ? max : v;
+                }
+                return k === "month" ? iso(d).slice(0, 7) : iso(d);
             }
             case "time":
                 return `${String(9 + Math.floor(r("h") * 8)).padStart(2, "0")}:${pick(["00", "15", "30", "45"], "m")}`;

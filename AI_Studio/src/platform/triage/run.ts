@@ -253,7 +253,7 @@ async function store(t: Sql, d: RunDeps, analysed: Row, result: AnalyseResult, a
         );
     }
 
-    const newDuplicates = d.settings.options.duplicates && (await storeMatches(t, d, analysed, result.matches));
+    const newDuplicates = d.settings.options.duplicates && (await storeMatches(t, d, analysed, result.matches, result.differentDefects));
 
     // Read again here: a person may have set or accepted a value (even the same one) while the AI was working.
     const personSet = await personSetOf(t, current);
@@ -285,8 +285,11 @@ async function store(t: Sql, d: RunDeps, analysed: Row, result: AnalyseResult, a
     return { row, s: { becameCritical: !isCritical(current) && isCritical(row), newDuplicates, toAnalysed } };
 }
 
-/** The pairs this analysis found, stored; a pair a person decided stays as decided. True when a new exact or likely pair was raised. */
-async function storeMatches(t: Sql, d: RunDeps, analysed: Row, matches: AnalysedMatch[]): Promise<boolean> {
+/**
+ * The pairs this analysis found, stored; a pair a person decided stays as decided. True when a new exact or likely pair was raised.
+ * `different`: bugs the AI called a different defect: their proposed related pair goes, whichever bug proposed it.
+ */
+async function storeMatches(t: Sql, d: RunDeps, analysed: Row, matches: AnalysedMatch[], different: string[] = []): Promise<boolean> {
     const bugId = analysed.id as string;
     let newDuplicates = false;
     const kept: string[] = [];
@@ -322,5 +325,7 @@ async function storeMatches(t: Sql, d: RunDeps, analysed: Row, matches: Analysed
         `UPDATE triage_matches SET state = 'superseded' WHERE (bug_id = ?${changed ? " OR candidate_id = ?" : ""}) AND state = 'proposed'${kept.length ? ` AND id NOT IN (${kept.map(() => "?").join(",")})` : ""}`,
         ...(changed ? [bugId, bugId] : [bugId]), ...kept,
     );
+    if (different.length)
+        await t.run(`UPDATE triage_matches SET state = 'superseded' WHERE candidate_id = ? AND state = 'proposed' AND kind = 'related' AND bug_id IN (${different.map(() => "?").join(",")})`, bugId, ...different);
     return newDuplicates;
 }

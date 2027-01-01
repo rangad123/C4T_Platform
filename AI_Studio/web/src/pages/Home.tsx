@@ -68,6 +68,12 @@ export const PROJECTS_PAGE_SIZE = 20;
 /** `#/` with the page in the query (page 1 has none). */
 export const projectsPageHref = (page: number | "all") => (page === "all" ? "#/?page=all" : page > 1 ? `#/?page=${page}` : "#/");
 
+/** The pager's line. Past the last page (an old link) it names no range: "81–40 of 40" reads as a page that holds projects. */
+export function pagerLine(page: number, pages: number, total: number): string {
+    if (page > pages) return `${plural(total, "project")} on ${plural(pages, "page")}`;
+    return `Page ${page} of ${pages} · ${(page - 1) * PROJECTS_PAGE_SIZE + 1}–${Math.min(page * PROJECTS_PAGE_SIZE, total)} of ${plural(total, "project")}`;
+}
+
 export function Home() {
     useDocumentTitle("Projects");
     usePage({ crumbs: [{ label: "Projects" }], nav: "projects" });
@@ -115,7 +121,8 @@ export function Home() {
     const caseIds = rows.filter((p) => caseAgentIds.has(p.id)).map((p) => p.id);
     const outcomes = useCaseOutcomes(caseIds, data);
     // Until the agents and the outcomes are known, an agent row says nothing about its state (it would flicker from "Plan ready").
-    const pendingOf = (p: ProjectRow) => projectKind(p) === "agent" && (catalogue.loading || (caseIds.includes(p.id) && !outcomes.has(p.id)));
+    // An unread catalogue leaves the Test Case Generation projects unknown: their rows would say "Plan ready" for a project with test cases.
+    const pendingOf = (p: ProjectRow) => projectKind(p) === "agent" && (catalogue.loading || (catalogue.error !== undefined && !catalogue.data) || (caseIds.includes(p.id) && !outcomes.has(p.id)));
     const total = Array.isArray(data) ? data.length : (data?.total ?? 0);
     const filtering = showArchived || q !== "" || folder !== "all";
     // No project yet (a first visit, or someone not added to any project): the Projects page itself, with one card that says what to do.
@@ -206,7 +213,7 @@ export function Home() {
             {total > 0 && (
                 <nav className="row" aria-label="Pages of projects" data-testid="projects-pager" style={{ gap: 12, flexWrap: "wrap" }}>
                     <span className="t-meta" aria-live="polite">
-                        {all ? `All ${plural(total, "project")}` : `Page ${Math.min(page, pages)} of ${pages} · ${(page - 1) * PROJECTS_PAGE_SIZE + 1}–${Math.min(page * PROJECTS_PAGE_SIZE, total)} of ${plural(total, "project")}`}
+                        {all ? `All ${plural(total, "project")}` : pagerLine(page, pages, total)}
                     </span>
                     <span className="spacer" />
                     {!all && pages > 1 && (

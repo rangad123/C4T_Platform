@@ -322,7 +322,7 @@ describe("a quarantined test", () => {
         const frozen = (await call("GET", `/api/projects/${shop.projectId}/releases/${rel.body.id}`)).body;
         expect(frozen.automated.quarantine.count).toBe(1);
         const report = (await call("GET", `/api/projects/${shop.projectId}/releases/${rel.body.id}/report?format=html`)).body as string;
-        expect(report).toContain("1 quarantined test is not counted above");
+        expect(report).toContain("1 quarantined test runs but decides nothing: its findings are left out of the findings and the readiness above");
         expect(report).toContain("Waits on the carousel, fix planned");
     });
 

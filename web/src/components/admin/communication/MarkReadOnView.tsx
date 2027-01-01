@@ -26,30 +26,47 @@ import { useRouter } from 'next/navigation'
  * the safe direction to fail in — the reader sees it again rather than losing
  * it silently.
  */
-export function MarkReadOnView({ notificationId }: { notificationId: string | null }) {
+export function MarkReadOnView({
+  notificationId,
+  link,
+}: {
+  notificationId?: string | null
+  /**
+   * Instead of one id: every unread notice pointing at this record, as the
+   * API stored it (`/app/bugs/:id`). A bug opened from an email has no id to
+   * hand, and left unread its notices held back the next email about it.
+   */
+  link?: string
+}) {
   const router = useRouter()
   // Strict mode runs effects twice in development; the ref keeps that from
   // firing two writes for one view.
   const sent = useRef<string | null>(null)
+  const key = notificationId ?? link ?? null
 
   useEffect(() => {
-    if (!notificationId || sent.current === notificationId) return
-    sent.current = notificationId
+    if (!key || sent.current === key) return
+    sent.current = key
 
     void fetch('/app/notifications', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ id: notificationId }),
+      body: JSON.stringify(notificationId ? { id: notificationId } : { link }),
     })
-      .then((res) => {
+      .then(async (res) => {
         // Only refresh on success. A failed write with a refresh would redraw
-        // the same unread state and look like the click did nothing.
-        if (res.ok) router.refresh()
+        // the same unread state and look like the click did nothing. By link,
+        // only when something was unread: most views of a bug have nothing to
+        // mark, and a refresh re-renders the whole page.
+        if (!res.ok) return
+        if (notificationId) return router.refresh()
+        const { marked } = (await res.json()) as { marked?: number }
+        if (marked) router.refresh()
       })
       .catch(() => {
         // Left unread deliberately — see above.
       })
-  }, [notificationId, router])
+  }, [key, notificationId, link, router])
 
   return null
 }

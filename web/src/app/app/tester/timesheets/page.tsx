@@ -53,7 +53,18 @@ export default async function TesterTimesheetsPage({
   const working = (assignments ?? []).filter(
     (a) => a.project !== null && ['ACCEPTED', 'ACTIVE'].includes(a.status),
   )
-  const today = new Date().toISOString().slice(0, 10)
+  // India's day, as the platform's other dates are read. The UTC day is still
+  // yesterday until 05:30 IST, so from midnight to then the picker would not
+  // offer today and filled in yesterday.
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+  /**
+   * The latest day the API takes: it allows one day past today in UTC, because a tester ahead of
+   * UTC (India after midnight, before 05:30 UTC) is already on that day. A `max` of the UTC day
+   * stopped them choosing the day they were working.
+   */
+  const tomorrow = new Date()
+  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1)
+  const latestDay = tomorrow.toISOString().slice(0, 10)
 
   const columns: readonly TableColumn<TimesheetRow>[] = [
     { key: 'day', header: 'Day', render: (row) => formatDate(row.workDate) },
@@ -132,7 +143,7 @@ export default async function TesterTimesheetsPage({
                 name="workDate"
                 type="date"
                 required
-                max={today}
+                max={latestDay}
                 defaultValue={today}
               />
             </Field>

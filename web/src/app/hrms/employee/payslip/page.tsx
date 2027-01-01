@@ -74,7 +74,10 @@ export default async function HrEmployeePayslipPage() {
       subtitle="Every payslip issued to you."
     >
       <Panel title="Your payslips">
-        {rows.length > 0 ? (
+        {/* `null` is a failed read, not "none": it must not say none were issued. */}
+        {payslips === null ? (
+          <EmptyState icon="alert-triangle" title="Your payslips could not be loaded" />
+        ) : rows.length > 0 ? (
           <Table ariaLabel="Payslips" columns={columns} rows={rows} rowKey={(row) => row.id} />
         ) : (
           <EmptyState

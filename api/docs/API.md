@@ -258,7 +258,7 @@ POST /v1/uploads/:fileId/complete
 | 400  | `BAD_REQUEST`       | Malformed request                                                                                      |
 | 400  | `MALFORMED_JSON`    | Body is not valid JSON                                                                                 |
 | 401  | `UNAUTHORIZED`      | Missing, invalid or expired token                                                                      |
-| 401  | `WRONG_PASSWORD`    | `/auth/change-password` and `/hrms/auth/change-password`: the current password is wrong; not retryable |
+| 401  | `WRONG_PASSWORD`    | `/auth/change-password`, `/hrms/auth/change-password`, the HRMS financial-details reveal and `PATCH /hrms/me/profile` bank details: the password is wrong; not retryable |
 | 403  | `FORBIDDEN`         | Authenticated but not permitted                                                                        |
 | 404  | `NOT_FOUND`         | Missing, or hidden by scoping                                                                          |
 | 409  | `CONFLICT`          | Duplicate, or an invalid state transition                                                              |

@@ -195,7 +195,7 @@ interface ApiTestSummary {
     quarantine?: { reason: string; expiresAt: string };
 }
 interface ApiTestDetail {
-    executions: Array<{ jobId?: string | null; durationMs: number | null; steps: Array<{ index: number; title: string; status: string }>; artifacts: Array<{ id: string; kind: string }> }>;
+    executions: Array<{ jobId?: string | null; status?: string; error?: string | null; durationMs: number | null; steps: Array<{ index: number; title: string; status: string }>; artifacts: Array<{ id: string; kind: string }> }>;
 }
 
 const IMAGE_KINDS = new Set(["screenshot", "visual-diff", "visual-actual", "vision-shot"]);
@@ -263,6 +263,12 @@ export async function collectTests(client: ApiClient, projectId: string, opts: C
             // Left out of this run (held for approval, a phone test, ...): its status is an older run's, so it is not run here.
             if (last?.jobId !== opts.jobId && !madeHere.has(s.id)) {
                 Object.assign(test, { outcome: "not_run", attempts: 0 }, whyNotRun(s.id));
+                out.push(test);
+                continue;
+            }
+            // A risky check this run was not given the gate for skipped itself: its status is still the older run's (validator.ts notRun).
+            if (last?.status === "skipped") {
+                Object.assign(test, { outcome: "not_run", attempts: 0, reason: cleanReason(last.error) ?? NOT_RUN });
                 out.push(test);
                 continue;
             }

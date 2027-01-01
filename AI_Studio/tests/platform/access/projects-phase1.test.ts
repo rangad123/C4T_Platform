@@ -73,13 +73,14 @@ const start = async (extra: Record<string, string>) => {
     await app.ready();
     return { platform, app };
 };
-const call = (app: App, headers: Record<string, string>, method: string, url: string, payload?: unknown) =>
+const call = (app: App, headers: Record<string, string>, method: string, url: string, payload?: unknown, remoteAddress?: string) =>
     app
-        .inject({ method: method as "GET", url, headers, ...(payload !== undefined ? { payload: payload as object } : {}) })
+        .inject({ method: method as "GET", url, headers, ...(payload !== undefined ? { payload: payload as object } : {}), ...(remoteAddress ? { remoteAddress } : {}) })
         .then((r) => ({ status: r.statusCode, body: r.body && /^[[{]/.test(r.body) ? JSON.parse(r.body) : r.body }));
 const asKey = (app: App, method: string, url: string, payload?: unknown) => call(app, { "x-api-key": KEY }, method, url, payload);
 const as = (token: string, method: string, url: string, payload?: unknown) =>
-    call(on.app, { cookie: `c4t_access=${token}`, "x-forwarded-for": "203.0.113.9", ...(method === "GET" ? {} : PAGE) }, method, url, payload);
+    // The visitor's own address, and an X-Forwarded-For they made up (no trusted proxy here): only the first may reach Crowd4Test.
+    call(on.app, { cookie: `c4t_access=${token}`, "x-forwarded-for": "198.51.100.66", ...(method === "GET" ? {} : PAGE) }, method, url, payload, "203.0.113.9");
 const personOf = async (token: string): Promise<string> => (await as(token, "GET", "/api/auth/state")).body.me.id;
 
 beforeAll(async () => {

@@ -20,7 +20,7 @@ import { RELATION_HELPER_SOURCE } from "../validation/relation.js";
 import { PARALLEL_HELPER_SOURCE } from "../api/concurrency.js";
 import { DRIFT_HELPER_SOURCE } from "../contracts/drift.js";
 import { ACCESS_API_HELPER_SOURCE, ACCESS_HELPER_SOURCE } from "../identity/access.js";
-import { LATENCY_HELPER_SOURCE } from "../performance/latency.js";
+import { LATENCY_HELPER_SOURCE, LATENCY_TEST_TIMEOUT_MS } from "../performance/latency.js";
 import { isLoadStep, LOAD_CALL_SOURCE, LOAD_HELPER_SOURCE, normalizeLoadBudgets } from "../performance/load.js";
 import { SECURITY_HELPER_SOURCE, isSecurityCheck } from "../security/checks.js";
 import { assertCredentialsStayHome, CREDENTIAL_ORIGIN_HELPER_SOURCE } from "../spec/credential-origin.js";
@@ -102,11 +102,30 @@ function typeOf(v: unknown): string {
     return Array.isArray(v) ? "array" : v === null ? "null" : typeof v;
 }
 
+/**
+ * What an answer holds, by field name only ("data.accessToken, data.user"), two levels deep: the values may be the token the capture was
+ * looking for or a person's details, and this text goes into the run's error and to repair.
+ */
+function fieldsOf(json: unknown): string {
+    if (json === undefined) return "the answer is not JSON";
+    const names: string[] = [];
+    const walk = (v: unknown, prefix: string, depth: number): void => {
+        if (v === null || typeof v !== "object" || depth > 2) return;
+        for (const [k, x] of Object.entries(Array.isArray(v) ? v.slice(0, 1) : v)) {
+            if (names.length >= 20) return;
+            names.push(prefix + k);
+            walk(x, prefix + k + ".", depth + 1);
+        }
+    };
+    walk(json, "", 1);
+    return names.length ? "its fields: " + names.join(", ") : "the answer is " + (Array.isArray(json) ? "an empty list" : json !== null && typeof json === "object" ? "an empty object" : "a " + typeOf(json));
+}
+
 /** Workflow capture: keep a response value for later {{name}} placeholders; fail loudly if it is absent. */
 function capture(res: Call, name: string, path: string): string {
     const v = at(res.json, path);
     if (v === undefined || v === null || v === "") {
-        throw new Error(\`Could not capture "\${name}": no value at "\${path}" in the HTTP \${res.status} response: \${res.text.slice(0, 300)}\`);
+        throw new Error(\`Could not capture "\${name}": no value at "\${path}" in the HTTP \${res.status} response (\${fieldsOf(res.json)})\`);
     }
     return typeof v === "object" ? JSON.stringify(v) : String(v);
 }
@@ -306,13 +325,14 @@ function stepLine(step: Step, prev?: Extract<Step, { action: "request" }>): stri
                     return `accessStatusAssert(last, ${lit(typeof exp === "string" ? exp : "{}")});`;
                 case "latency":
                     if (!prev) throw new Error("A latency check needs a request step before it");
-                    return `await latencyAssert(() => ${callExpr(prev)}, ${lit(typeof exp === "string" ? exp : "")}, (name, body) => test.info().attach(name, { body, contentType: "application/json" }), last.status);`;
+                    // 22 requests one after another: in the default 60 s test limit an endpoint answering in 3 s ran out of time instead of being reported as slow.
+                    return `test.setTimeout(Math.max(test.info().timeout, ${LATENCY_TEST_TIMEOUT_MS}));\n        await latencyAssert(() => ${callExpr(prev)}, ${lit(typeof exp === "string" ? exp : "")}, (name, body) => test.info().attach(name, { body, contentType: "application/json" }), last.status);`;
                 case "load":
                     // Load checks only ever send GET, and the numbers are clamped here too (the helper clamps them again when it runs).
                     if (!prev || prev.method !== "GET") throw new Error("A load check needs a GET request step before it (load checks never send anything else)");
                     return `await loadAssert(() => loadCall(request, ${expr(prev.path)}, { query: ${recordExpr(prev.query)}, headers: ${recordExpr(prev.headers)}, auth: ${prev.auth === "default"} }), ${lit(normalizeLoadBudgets(exp))}, (name, body) => test.info().attach(name, { body, contentType: "application/json" }), last.status, { lockKey: new URL(API_BASE_URL).host });`;
                 case "matchesSchema":
-                    return `contractAssert(last.json, ${JSON.stringify(step.schema ?? {})});`;
+                    return `contractAssert(last.json, ${JSON.stringify(step.schema ?? {})}, last.status);`;
                 case "relation":
                     return relationCall(step);
                 case "dbCheck":

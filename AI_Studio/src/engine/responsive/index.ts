@@ -16,7 +16,7 @@ import { discoverBreakpoints, probeEdges } from "./breakpoints.js";
 import { hiddenOnPurpose, inventory, issueKey, measureStable, type Inventory, type RawIssue } from "./detect.js";
 import { checkDialogs, checkDropdowns, checkForms, checkNavigation, checkTabs, plainDialogButtons, type InteractionIssue, type Shoot } from "./interactions.js";
 import { openSettled, stabilise, withOutline } from "./settle.js";
-import { MAX_JOURNEY_END_PAGES, barePath } from "../a11y/specs.js";
+import { MAX_JOURNEY_END_PAGES, barePath, hashRoute } from "../a11y/specs.js";
 import type { Step } from "../spec/schema.js";
 import { executeStep, runtimeData } from "../web/interpreter.js";
 import { runTagOf } from "../cleanup/helper.js";
@@ -273,7 +273,6 @@ export async function runResponsiveChecks(ctx: EngineContext, deps: ResponsiveDe
         }
         if (breakpoints) {
             const probed = probeEdges(breakpoints.edges, vps.map((v) => v.width));
-            report.breakpoints = { ...breakpoints, probed };
             // Anonymous pages first, then the signed-in ones (with the run's saved sign-in), as many as MAX_PROBE_PAGES allows.
             const tested = sets.map((set) => ({ ...set, paths: set.paths.filter((p) => pageOf(p).tested.length) }));
             let room = MAX_PROBE_PAGES;
@@ -285,11 +284,8 @@ export async function runResponsiveChecks(ctx: EngineContext, deps: ResponsiveDe
             const all = tested.reduce((n, set) => n + set.paths.length, 0);
             const probedPages = MAX_PROBE_PAGES - room;
             if (probed.length && all > probedPages) report.coverageNotes!.push(`Breakpoint edges (${probed.join(", ")}px) were probed on ${probedPages} of the ${all} measured page(s) only.`);
-            for (const b of probed)
-                for (const set of picked) {
-                    throwIfAborted(ctx.signal);
-                    if (set.paths.length) await probeEdge(browser, b, set.paths, urlOf, occurrences, set.storageState).catch(() => undefined);
-                }
+            // `pages`: whose edges this run looked at; their older runs' edge findings give way to this run's (agent-outcomes/responsive-ui.ts).
+            report.breakpoints = { ...breakpoints, probed, pages: await probePages(browser, probed, picked, urlOf, occurrences, ctx.signal) };
         }
     } finally {
         if (own) await browser.close().catch(() => undefined);
@@ -303,13 +299,15 @@ export async function runResponsiveChecks(ctx: EngineContext, deps: ResponsiveDe
  * not under it (a checkout sent back to the cart). A move under it (/docs to /docs/intro) or to a locale version is still this page.
  */
 export async function ledElsewhere(page: Page, url: string): Promise<string | undefined> {
-    const at = (u: string) => new URL(u).pathname.replace(/\/+$/, "");
+    // On a hash-routed app the hash route is the page (/#/basket sent to /#/login has left it); one opened without a route keeps to its path.
+    const routed = hashRoute(new URL(url).hash) !== "";
+    const at = (u: string) => new URL(u).pathname.replace(/\/+$/, "") + (routed ? hashRoute(new URL(u).hash) : "");
     // A leading locale segment ("/en", "/de-DE", "/pt_br"): /products moving to /en/products, or /en/x to /de/x, stays on the page.
     const unlocal = (p: string) => p.replace(/^\/[a-z]{2}(?:[-_](?:[a-z]{2}|[a-z]{4}|\d{3}))?(?=\/)/i, "");
     const want = unlocal(at(url));
     const landedAt = unlocal(at(page.url()));
     if (landedAt === want) return undefined;
-    const landed = new URL(page.url()).pathname;
+    const landed = new URL(page.url()).pathname + (routed ? hashRoute(new URL(page.url()).hash) : "");
     if ((await page.locator("input[type=password]:visible").count().catch(() => 0)) > 0) return `Opening it led to the sign-in page ${landed} instead, so its own layout was not checked.`;
     // The home page moving to a bare locale (/en) is still the home page.
     if (want ? landedAt.startsWith(`${want}/`) : /^\/[a-z]{2}(?:[-_][a-z0-9]{2,4})?$/i.test(landedAt)) return undefined;
@@ -381,21 +379,36 @@ async function hiddenContent(page: Page, ref: Inventory | undefined): Promise<Ra
     return [{ kind: "hidden-content", name: words[0]!, severity: missing.some((k) => k.startsWith("field:")) ? "high" : "medium", confidence: "medium", detail: `At desktop size the page shows ${words.join(", ")}${missing.length > 5 ? ` and ${missing.length - 5} more` : ""}; at this size ${missing.length > 1 ? "they are" : "it is"} not shown and no menu, tab or collapsed section holds ${missing.length > 1 ? "them" : "it"}.` }];
 }
 
-/** Detector 17: the static detectors at B−1 and at B; a defect on one side only is a breakpoint transition defect. */
-async function probeEdge(browser: Browser, b: number, paths: readonly string[], urlOf: (p: string) => string, out: Occurrence[], storageState?: StorageState): Promise<void> {
+/** Probes every edge on every page; answers the pages measured at all of them (one that failed to open at an edge was not looked at there). */
+export async function probePages(browser: Browser, probed: readonly number[], sets: ReadonlyArray<{ paths: string[]; storageState?: StorageState }>, urlOf: (p: string) => string, out: Occurrence[], signal?: AbortSignal): Promise<string[]> {
+    let pages = sets.flatMap((set) => set.paths);
+    for (const b of probed)
+        for (const set of sets) {
+            throwIfAborted(signal);
+            if (!set.paths.length) continue;
+            const measured = await probeEdge(browser, b, set.paths, urlOf, out, set.storageState).catch(() => [] as string[]);
+            pages = pages.filter((p) => !set.paths.includes(p) || measured.includes(p));
+        }
+    return pages;
+}
+
+/** Detector 17: the static detectors at B−1 and at B; a defect on one side only is a breakpoint transition defect. Answers the pages measured. */
+async function probeEdge(browser: Browser, b: number, paths: readonly string[], urlOf: (p: string) => string, out: Occurrence[], storageState?: StorageState): Promise<string[]> {
+    const measured: string[] = [];
     const mobile = b - 1 < 1024;
     const vp: Vp = { id: `edge-${b}`, label: `Around ${b}px`, width: b - 1, height: mobile ? 1024 : 800, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: mobile ? 2 : 1, ...(mobile ? { userAgent: devices["Galaxy Tab S4"]?.userAgent } : {}) };
     await withContext(browser, vp, storageState, async (context) => {
         for (const path of paths) {
             const page = await context.newPage();
             try {
-                await openSettled(page, urlOf(path));
+                if (((await openSettled(page, urlOf(path)))?.status() ?? 0) >= 400) continue;
                 // Sent elsewhere (a session that expired since): the other page's layout is not this page's.
                 if (await ledElsewhere(page, urlOf(path))) continue;
                 const below = await measureStable(page, { touch: mobile });
                 await page.setViewportSize({ width: b, height: vp.height });
                 await stabilise(page);
                 const at = await measureStable(page, { touch: mobile });
+                measured.push(path);
                 const has = (list: RawIssue[], i: RawIssue) => list.some((x) => issueKey(x) === issueKey(i));
                 const sides: Array<[RawIssue, number, number]> = [...below.filter((i) => !has(at, i)).map((i) => [i, b - 1, b] as [RawIssue, number, number]), ...at.filter((i) => !has(below, i)).map((i) => [i, b, b - 1] as [RawIssue, number, number])];
                 for (const [i, w, other] of sides) {
@@ -418,6 +431,7 @@ async function probeEdge(browser: Browser, b: number, paths: readonly string[], 
             }
         }
     });
+    return measured;
 }
 
 const groupKey = (i: RawIssue) => `${i.kind}|${i.selector ?? i.name}`;

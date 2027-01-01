@@ -217,6 +217,42 @@ describe("the route-to-role table covers every registered route", () => {
     });
 });
 
+describe("wrong passwords sent all at once (server-auth-2)", () => {
+    let platform: Platform;
+    afterAll(() => platform?.db.close());
+
+    it("still lock the email after five, for signing in and for changing the password", async () => {
+        platform = bootstrap(loadConfig({ DATA_DIR: tmp(), SCHEDULER_ENABLED: "false", API_KEY: "unit-key-0123456789" }));
+        const app = await buildServer(platform);
+        await app.ready();
+        try {
+            const users = new UserStore(platform.db);
+            const eve = users.create({ email: "eve@example.com", name: "Eve", role: "editor" });
+            users.setPassword(eve.id, await hashPassword("eve's real long password"));
+            const signIn = (password: string) => app.inject({ method: "POST", url: "/api/auth/sign-in", payload: { email: "eve@example.com", password } });
+            // Ten guesses at once: only the first five are checked, the rest wait out the lock like any later guess.
+            const guesses = await Promise.all(Array.from({ length: 10 }, (_, i) => signIn(`wrong guess number ${i}`)));
+            expect(guesses.filter((r) => r.statusCode === 401)).toHaveLength(FAILS_BEFORE_LOCK);
+            expect(guesses.filter((r) => r.statusCode === 429)).toHaveLength(10 - FAILS_BEFORE_LOCK);
+            expect((await signIn("eve's real long password")).statusCode).toBe(429);
+
+            const fay = users.create({ email: "fay@example.com", name: "Fay", role: "editor" });
+            users.setPassword(fay.id, await hashPassword("fay's real long password"));
+            const signedIn = await app.inject({ method: "POST", url: "/api/auth/sign-in", payload: { email: "fay@example.com", password: "fay's real long password" } });
+            expect(signedIn.statusCode).toBe(200);
+            const cookies = ([] as string[]).concat(signedIn.headers["set-cookie"] ?? []).map((c) => c.split(";")[0]!);
+            const csrf = decodeURIComponent(cookies.find((c) => c.startsWith("aitp_csrf="))!.slice("aitp_csrf=".length));
+            const change = (current: string) => app.inject({ method: "PUT", url: "/api/me/password", headers: { cookie: cookies.join("; "), "x-csrf-token": csrf }, payload: { current, next: "fay's new long password" } });
+            const tries = await Promise.all(Array.from({ length: 10 }, (_, i) => change(`wrong current ${i}`)));
+            expect(tries.filter((r) => r.statusCode === 400)).toHaveLength(FAILS_BEFORE_LOCK);
+            expect(tries.filter((r) => r.statusCode === 429)).toHaveLength(10 - FAILS_BEFORE_LOCK);
+            expect((await change("fay's real long password")).statusCode).toBe(429);
+        } finally {
+            await app.close();
+        }
+    }, 60_000);
+});
+
 describe("a password set from a reset link (r8-8)", () => {
     let platform: Platform;
     afterAll(() => platform?.db.close());

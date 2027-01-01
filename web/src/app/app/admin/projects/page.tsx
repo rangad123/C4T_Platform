@@ -1,5 +1,5 @@
 import { Avatar } from '@/components/admin/Avatar'
-import { requirePermission } from '@/lib/auth/session'
+import { hasPermission, requirePermission } from '@/lib/auth/session'
 import { AdminListPage } from '@/components/admin/AdminListPage'
 import { Button } from '@/components/ds/core/Button'
 import { ListFilters } from '@/components/admin/ListFilters'
@@ -68,7 +68,7 @@ export default async function ProjectsPage({
     order?: string
   }>
 }) {
-  await requirePermission('project.read')
+  const viewer = await requirePermission('project.read')
 
   const params = await searchParams
   const status = STATUSES.includes(params.status as (typeof STATUSES)[number])
@@ -212,9 +212,11 @@ export default async function ProjectsPage({
               sort={{ name: 'sort', orderName: 'order', options: SORT_OPTIONS, value: sort, order }}
             />
           </div>
-          <Button href="/app/admin/projects/new" variant="primary" iconLeft="plus">
-            New project
-          </Button>
+          {hasPermission(viewer, 'project.write') ? (
+            <Button href="/app/admin/projects/new" variant="primary" iconLeft="plus">
+              New project
+            </Button>
+          ) : null}
         </div>
       }
     />

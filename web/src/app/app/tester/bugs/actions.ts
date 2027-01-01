@@ -205,9 +205,12 @@ export async function reportBugAction(formData: FormData): Promise<string | unde
   revalidatePath(`/app/tester/projects/${projectId}`)
   // Outside any try/catch on purpose — `redirect` works by throwing.
   // A bug filed from a test case lands back on the cases, where its failure now shows.
+  // Both carry the build: without it the project opens on the tester's first
+  // live build, whose Bugs tab does not list a report filed on another one.
+  const onBuild = buildId ? `&buildId=${encodeURIComponent(buildId)}` : ''
   redirect(
     testCaseId
-      ? `/app/tester/projects/${projectId}?section=testing${buildId ? `&buildId=${buildId}` : ''}&notice=failure-filed`
-      : `${projectPath(projectId)}&notice=reported`,
+      ? `/app/tester/projects/${projectId}?section=testing${onBuild}&notice=failure-filed`
+      : `${projectPath(projectId)}${onBuild}&notice=reported`,
   )
 }

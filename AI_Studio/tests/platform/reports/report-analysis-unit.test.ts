@@ -186,6 +186,10 @@ describe("reading a finding", () => {
         expect(resourcesIn("PUT /api/v1/users/42")[0]).toMatchObject({ key: "users/{id}", layer: "api" });
         expect(resourcesIn("shows <b>Bold</b> as text")).toEqual([]);
     });
+    it("a layout finding on an /admin address is no role problem", () => {
+        expect(themesOf(finding("l", "Text is cut off on /de/enterprise-server/admin/release-notes"))).toEqual([]);
+        expect(themesOf(finding("m", "An anonymous visitor can open /admin"))).toContain("role");
+    });
     it("a refused simultaneous request is a concurrency finding, not a validation one; a role check is not an ownership check", () => {
         expect(themesOf(finding("x", "Concurrency: one of 3 succeeds; the others are refused with the documented HTTP 409 on POST /api/orders"))).toEqual(["concurrency"]);
         expect(themesOf(finding("y", "A signed-in “manager” user can call GET /api/admin/users (HTTP 200)"))).toEqual(["role"]);

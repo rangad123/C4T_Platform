@@ -96,6 +96,8 @@ export const isLlmCallError = (e: unknown): e is LlmCallError => e instanceof Ll
  */
 export const LOW_CREDIT_SENTENCE = "The AI provider has too little credit left for this request: OpenRouter holds back the cost of the longest answer a request allows. Add credit, or raise this key's credit limit, on openrouter.ai.";
 const LOW_CREDIT = /fewer max_tokens|can only afford/i;
+/** Credit too low for this request's answer limit only: a request with a smaller limit still goes through. */
+export const isLowCredit = (info: Pick<LlmErrorInfo, "cls" | "detail">): boolean => info.cls === "credit" && LOW_CREDIT.test(info.detail ?? "");
 /** A provider whose quota for the key or plan is used up (MiniMax 503 "quota_exhausted": "all upstreams exhausted"): waiting does not help. */
 const QUOTA_USED = /quota[_ ]exhausted|upstreams? exhausted/i;
 /** Words of a failure about money (credit, quota, billing, a spending limit such as Anthropic's "specified API usage limits"). */

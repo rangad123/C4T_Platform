@@ -74,6 +74,13 @@ export const FRESH: SecretState = { value: "", replacing: false, remove: false }
 export function AgentInputs({ projectId }: { projectId: string }) {
     const got = useFetch<AgentInputs>(`/projects/${projectId}/agent-inputs`);
     const [stamp, setStamp] = useState(0);
+    // An unread answer is not "not tested by the AI agent": the card that says what is missing before exploring would just vanish.
+    if (got.error && !got.data)
+        return (
+            <Callout tone="warning" title="What the agents need could not be read" actions={<Button size="sm" onClick={() => void got.reload()}>Try again</Button>}>
+                {describeApiError(got.error)}
+            </Callout>
+        );
     if (!got.data?.applies) return null;
     return (
         <InputsCard

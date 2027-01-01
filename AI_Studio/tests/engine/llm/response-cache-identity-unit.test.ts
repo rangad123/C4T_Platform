@@ -16,7 +16,7 @@ import { loadConfig, type Config } from "../../../src/config.js";
 import type { EngineEvent } from "../../../src/engine/context.js";
 import { setFallbackModelSource, llmClientFromModel, type LlmClient } from "../../../src/engine/llm/provider.js";
 import { answeredSlot, ResilientModel, type ModelV3 } from "../../../src/engine/llm/resilience.js";
-import { setPlanningModelSource } from "../../../src/engine/llm/routing.js";
+import { routedClient, setPlanningModelSource } from "../../../src/engine/llm/routing.js";
 import { analyzeApplication } from "../../../src/engine/understanding/analyzer.js";
 import type { AppModel, PageModel } from "../../../src/engine/understanding/app-model.js";
 import { answerersOf, JobResponseCache, RESPONSE_CACHE_SUMMARY, type ResponseCacheStore } from "../../../src/platform/ai/llm-response-cache.js";
@@ -112,6 +112,34 @@ describe("what is not kept", () => {
         expect(state.calls).toBe(2);
         expect(rows.size).toBe(1);
         expect(cache.summary()).toMatchObject({ kind: RESPONSE_CACHE_SUMMARY, data: { lookups: 3, hits: 1, misses: 2, kept: 1, notKept: { fallback: 1 } } });
+    });
+
+    it("the main model's answer for a planning model that failed is not kept, so the planning model is asked the next time (ai-calls-2)", async () => {
+        setPlanningModelSource(() => "anthropic:strong-model");
+        const { store, rows } = memStore();
+        const main = scripted({ answeredBy: () => "main-model" });
+        let strongDown = true;
+        const strong = scripted({ name: "strong-model", answeredBy: () => "strong-model" });
+        const flaky: LlmClient = {
+            ...strong.client,
+            object: (async (args: Parameters<LlmClient["object"]>[0]) => {
+                if (strongDown) throw new Error("upstream failure");
+                return strong.client.object(args);
+            }) as LlmClient["object"],
+        };
+        const cache = cacheWith(store, cfg(), server);
+        const llm = cache.wrap(routedClient(main.client, { strong: flaky }));
+        // Understanding is planning-model work: the planning model fails, the main model answers it.
+        expect(await llm.object(ask())).toEqual(ANSWER);
+        expect(main.state.calls).toBe(1);
+        expect(rows.size).toBe(0);
+        // The planning model is back: it is asked, and its answer is the one kept.
+        strongDown = false;
+        await llm.object(ask());
+        await llm.object(ask());
+        expect(strong.state.calls).toBe(1);
+        expect(rows.size).toBe(1);
+        expect(cache.summary()?.data).toMatchObject({ lookups: 3, hits: 1, kept: 1, notKept: { fallback: 1 } });
     });
 
     it("an answer json-tolerance cut to a part (invalid items dropped) is not kept; an answer only unwrapped from a code fence is", async () => {

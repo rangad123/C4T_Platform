@@ -14,7 +14,12 @@ import { BUG_SEVERITIES, BUG_STATUSES } from '@/lib/domain/enums'
 const PAGE_SIZE = 25
 const BASE = '/app/customer/bugs'
 const ROOT = { label: 'Customer', href: '/app/customer' }
-const STATUSES = BUG_STATUSES
+/**
+ * `OPEN` is not a bug status but every status not yet closed (the API's
+ * `open=true`): what the dashboard's "Open bugs" counts, so its link lands on
+ * the same rows rather than on every bug ever filed.
+ */
+const STATUSES = ['OPEN', ...BUG_STATUSES] as const
 const SEVERITIES = BUG_SEVERITIES
 
 interface BugRow {
@@ -70,7 +75,12 @@ export default async function CustomerBugsPage({
   const result = await loadList<BugRow>('bugs', {
     page,
     limit: PAGE_SIZE,
-    query: { status, severity, search, projectId },
+    query: {
+      ...(status === 'OPEN' ? { open: 'true' } : { status }),
+      severity,
+      search,
+      projectId,
+    },
   })
 
   const hrefFor = pageHrefBuilder(BASE, { status, severity, search, projectId })

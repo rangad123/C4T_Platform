@@ -1,3 +1,4 @@
+import { MarkReadOnView } from '@/components/admin/communication/MarkReadOnView'
 import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
@@ -53,15 +54,11 @@ const PROJECTS_PATH = '/app/tester/projects'
 
 const REASON_COPY: Record<string, string> = {
   empty: 'Write the comment before posting it.',
-  'no-change': 'Choose a status before saving.',
   conflict: 'That move is not legal from the current status. Reload the page and try again.',
   forbidden: 'That change is not yours to make on this report.',
   missing: 'That record is no longer there. Reload the page.',
   invalid: 'That was not accepted.',
   failed: 'The bugs service did not accept the change. Try again in a moment.',
-  'occurrence-pair':
-    'Give both how many times it happened and how many attempts you made, or leave both blank.',
-  'occurrence-range': 'It cannot have happened more times than you tried.',
   attach:
     'The report was saved, but a file could not be attached. Add it again from the Evidence tab.',
   'no-evidence': 'Choose a file or paste a link before saving.',
@@ -174,42 +171,6 @@ function panelError(raw: string | undefined, panel: string): string | undefined 
   return REASON_COPY[raw.slice(separator + 1)]
 }
 
-/**
- * Human labels for the fields a rejection can name.
- *
- * The action passes a TOKEN, never the API's sentence, so this map is what
- * turns it into words — keeping `panelError`'s rule that nothing from the
- * query string reaches the reader. A token that is not in here renders
- * nothing, so a hand-built URL cannot invent a field.
- */
-const FIELD_LABELS: Record<string, string> = {
-  title: 'Title',
-  description: 'Description',
-  preCondition: 'Pre-condition',
-  stepsToReproduce: 'Steps to reproduce',
-  expectedResult: 'Expected result',
-  actualResult: 'Actual result',
-  severity: 'Severity',
-  reproducibility: 'Reproducibility',
-  occurrence: 'Occurrence',
-  outOf: 'Out of',
-  type: 'Type',
-  featureId: 'Feature',
-  videoUrl: 'Video URL',
-  deviceModel: 'Device model',
-  osName: 'OS name',
-  osVersion: 'OS version',
-  browser: 'Browser',
-  appVersion: 'App version',
-  networkType: 'Network type',
-}
-
-/** This page's own words, from a token it recognises. */
-function fieldHint(token: string | undefined): string {
-  const label = token ? FIELD_LABELS[token] : undefined
-  return label ? ` Check the ${label} field.` : ' Check the values and try again.'
-}
-
 /** Reported text keeps its line breaks — numbered repro steps depend on them. */
 function Reported({ text }: { text: string }) {
   return <span style={{ display: 'block', whiteSpace: 'pre-wrap' }}>{text}</span>
@@ -264,7 +225,6 @@ export default async function TesterBugDetailPage({
     error?: string
     section?: string
     edit?: string
-    field?: string
     /** The list this bug was opened from — see `bugBack`. */
     from?: string
   }>
@@ -272,7 +232,7 @@ export default async function TesterBugDetailPage({
   await requireRole(['TESTER'])
 
   const { id } = await params
-  const { error, section: rawSection, edit, field, from } = await searchParams
+  const { error, section: rawSection, edit, from } = await searchParams
   const section = resolveSection(SECTIONS, rawSection)
 
   let bug: BugDetail
@@ -324,8 +284,9 @@ export default async function TesterBugDetailPage({
   )
   // Every form posts the list this bug was opened from, so a save keeps the way back.
   const fromField = back.from ? <input type="hidden" name="from" value={back.from} /> : null
-  const statusModalOpen = edit === 'status' || Boolean(error?.startsWith('status:'))
-  const reportModalOpen = edit === 'edit-report' || Boolean(error?.startsWith('report:'))
+  // A refusal in either dialog is returned to it (`keepInputOnRefusal`), so only `edit` opens one.
+  const statusModalOpen = edit === 'status'
+  const reportModalOpen = edit === 'edit-report'
 
   /**
    * Only fetched when the edit form can actually render — `capabilities`
@@ -489,10 +450,9 @@ export default async function TesterBugDetailPage({
 
           {transitions.length > 0 ? (
             <Modal open={statusModalOpen} closedHref={closedHref} title="Change status">
-              <TrackedForm action={moveBugStatus} style={FORM_STYLE}>
+              <TrackedForm action={moveBugStatus} style={FORM_STYLE} keepInputOnRefusal>
                 <input type="hidden" name="id" value={bug.id} />
                 {fromField}
-                <FormError message={panelError(error, 'status')} />
                 <Field
                   label="Move to"
                   htmlFor="status"
@@ -549,6 +509,8 @@ export default async function TesterBugDetailPage({
         </>
       }
     >
+      {/* Opening the bug reads its notices, as the bell would (see `MarkReadOnView`). */}
+      <MarkReadOnView link={`/app/bugs/${bug.id}`} />
       {section === 'report' ? (
         <Panel
           title="Report"
@@ -617,25 +579,9 @@ export default async function TesterBugDetailPage({
 
       {capabilities.canEdit ? (
         <Modal open={reportModalOpen} closedHref={closedHref} title="Edit report">
-          <TrackedForm action={updateBugAction} style={FORM_STYLE}>
+          <TrackedForm action={updateBugAction} style={FORM_STYLE} keepInputOnRefusal>
             <input type="hidden" name="id" value={bug.id} />
             {fromField}
-            {/*
-              The report panel is the one with nineteen fields, so a bare
-              "the API rejected that" left the reader hunting. When the API
-              named a field, the hint says which — in this page's own words,
-              from a token the map above has to recognise.
-            */}
-            <FormError
-              message={(() => {
-                const base = panelError(error, 'report')
-                if (!base) return undefined
-                // Only the generic rejection gains a field hint; the specific
-                // reasons already say exactly what is wrong.
-                return error?.endsWith(':invalid') ? `${base}${fieldHint(field)}` : base
-              })()}
-            />
-
             <Field label="Title" htmlFor="editTitle" required>
               <Input
                 id="editTitle"

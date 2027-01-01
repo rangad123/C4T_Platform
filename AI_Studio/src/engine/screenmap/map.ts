@@ -320,7 +320,8 @@ export function uncoveredTransitions(map: ScreenMap | undefined, scenarios: Arra
         if (texts.some((x) => (action.length >= 3 && x.includes(action)) || (target.length > 1 && x.includes(target.toLowerCase())) || (!!heading && heading.length >= 4 && x.includes(heading.toLowerCase())))) continue;
         const from = example.get(t.from);
         out.push({
-            page: (from?.paths[0] ?? t.from).split("?")[0] || "/",
+            // Whole: the planner reduces it as it does its pages (a routing query names a page of its own: index.php?route=checkout/cart).
+            page: from?.paths[0] ?? t.from,
             label: `transition on ${from?.paths[0] ?? t.from}: "${t.action}" leads to ${target}${heading ? ` ("${heading}")` : ""}${t.roles?.length ? ` (seen as ${t.roles.join(", ")})` : ""}`,
         });
     }

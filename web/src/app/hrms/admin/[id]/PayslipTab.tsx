@@ -81,7 +81,10 @@ export async function PayslipTab({
           </Button>
         }
       >
-        {forThisYear.length > 0 ? (
+        {/* `null` is a failed read, not "none generated". */}
+        {payslips === null ? (
+          <EmptyState icon="alert-triangle" title="Payslips could not be loaded" />
+        ) : forThisYear.length > 0 ? (
           <Table
             ariaLabel="Payslips"
             columns={columns}

@@ -18,7 +18,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { LanguageModel } from "ai";
 import type { EngineEvent } from "../context.js";
-import { CLASS_RULES, LlmCallError, classifyLlmError, describeLlmError, scrubDetail, type LlmErrorInfo } from "./errors.js";
+import { CLASS_RULES, LlmCallError, classifyLlmError, describeLlmError, isLowCredit, scrubDetail, type LlmErrorInfo } from "./errors.js";
 import { healthLog } from "./health.js";
 import { thinkingRoom, withRoom } from "./effort.js";
 
@@ -152,9 +152,10 @@ export function resetBreakers(): void {
 
 /**
  * The usage meter runs each call inside a slot; the resilient model writes the name of the model that answered (or was tried last)
- * into it. AsyncLocalStorage keeps concurrent calls of one job apart.
+ * into it. AsyncLocalStorage keeps concurrent calls of one job apart. `fallback`: the model routing chose for the call failed and another of the
+ * AI's own models answered instead (routing.ts: the planning model's work done by the main model), so the answer is not the one asked for.
  */
-export const answeredSlot = new AsyncLocalStorage<{ model?: string }>();
+export const answeredSlot = new AsyncLocalStorage<{ model?: string; fallback?: boolean }>();
 
 // ── the chain ────────────────────────────────────────────────────────────────
 
@@ -238,6 +239,8 @@ export class ResilientModel implements ModelV3 {
     private readonly ownKey?: OwnKeyHandling;
     /** Set when a key of a project failed for good: the calls that follow stop here, with the same words. */
     private keyFailure?: Error;
+    /** A "credit too low for this request" was recorded on the key once (onKeyFailed); the calls go on. */
+    private lowCreditTold = false;
     private sink?: (e: EngineEvent) => void;
     private events = 0;
     private readonly answeredOnce = new Set<string>();
@@ -306,8 +309,11 @@ export class ResilientModel implements ModelV3 {
     private failure(err: LlmCallError): Error {
         if (!this.ownKey) return err;
         const out = this.ownKey.explain(err);
-        if (KEY_FAULTS.has(err.cls) && !this.keyFailure) {
-            this.keyFailure = out;
+        const low = isLowCredit(err.info);
+        if (KEY_FAULTS.has(err.cls) && !this.keyFailure && !(low && this.lowCreditTold)) {
+            // OpenRouter's "can only afford N" refuses this request's answer limit, not the key: the shorter calls after it are still sent.
+            if (low) this.lowCreditTold = true;
+            else this.keyFailure = out;
             try {
                 this.ownKey.onKeyFailed?.(err);
             } catch {
@@ -389,7 +395,8 @@ export class ResilientModel implements ModelV3 {
                     const wait = Math.max(backoffDelay(attempt, p, this.random), info.retryAfterMs ?? 0);
                     // A provider asking for a long pause, or a wait past the deadline: this model is unavailable for this call.
                     const givingUp = !rule.retryable || attempt === attempts - 1 || (info.retryAfterMs ?? 0) > p.maxRetryAfterMs || this.now() + wait >= deadline;
-                    const counts = info.cls === "timeout" && longCall ? "call" : rule.breaker;
+                    // Credit too low for this answer limit says nothing about the provider's health (a shorter call goes through).
+                    const counts = isLowCredit(info) ? false : info.cls === "timeout" && longCall ? "call" : rule.breaker;
                     if (counts === "attempt" || (counts === "call" && givingUp)) {
                         if (breaker.failure(rule.label)) {
                             this.emit("ai_provider_paused", "warn", `The AI provider of ${entry.name} failed ${p.breakerFailures} times in a row (${rule.label.toLowerCase()}); calls to it are paused for ${seconds(p.breakerCooldownMs)}.`, {

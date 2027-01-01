@@ -54,6 +54,8 @@ function projectHref(
     /** Bulk outcome counts, so one notice can say how many of what. */
     count?: number
     failed?: number
+    /** The Test reports tab's page of cases, so a write there lands back on the same page. */
+    casePage?: string
   },
 ): string {
   const params = new URLSearchParams()
@@ -64,6 +66,7 @@ function projectHref(
   if (extra?.notice) params.set('notice', extra.notice)
   if (extra?.count !== undefined) params.set('count', String(extra.count))
   if (extra?.failed) params.set('failed', String(extra.failed))
+  if (extra?.casePage && extra.casePage !== '1') params.set('casePage', extra.casePage)
   // The API's own sentence, when it wrote one a reader can act on.
   if (extra?.detail) params.set('detail', extra.detail)
   // Echoed so a reopened dialog shows what was typed, not the stored value.
@@ -240,14 +243,17 @@ export async function updateAssignment(formData: FormData): Promise<void> {
     })
   } catch (error) {
     const code = error instanceof ApiError ? error.status : 0
-    // 409: the project is closed to new testers, or full. The API's sentence says which.
-    if (code === 409 && error instanceof ApiError) detail = error.message
+    // 409: the project is closed to new testers, or full. 400: the tester can no longer be
+    // assigned ("... has not accepted the NDA yet"). The API's sentence says which; "try again"
+    // fixes neither.
+    const refused = code === 409 || code === 400
+    if (refused && error instanceof ApiError) detail = error.message
     notice =
       code === 404
         ? 'assignment-missing'
         : code === 403
           ? 'assignment-forbidden'
-          : code === 409
+          : refused
             ? 'assignment-refused'
             : 'assignment-failed'
   }
@@ -345,7 +351,13 @@ export async function addMaterial(formData: FormData): Promise<void> {
   const url = formTrimmed(formData, 'url')
   const fileId = formTrimmed(formData, 'fileId')
   const buildId = formTrimmed(formData, 'buildId')
-  if (!url && !fileId) return
+  // Nothing to attach: said, rather than a click that does nothing (as on the customer page).
+  if (!url && !fileId) {
+    redirect(
+      projectHref(id, { section: 'materials', buildId, notice: 'material-empty' }),
+      'replace',
+    )
+  }
 
   let notice = 'material-added'
   try {
@@ -372,6 +384,8 @@ export async function removeMaterial(formData: FormData): Promise<void> {
   const id = formTrimmed(formData, 'id')
   const materialId = formTrimmed(formData, 'materialId')
   if (!id || !materialId) return
+  // The build whose materials were open, so the list shown next is the one the material left.
+  const buildId = formTrimmed(formData, 'buildId')
 
   let notice = 'material-removed'
   try {
@@ -381,7 +395,7 @@ export async function removeMaterial(formData: FormData): Promise<void> {
   }
 
   revalidateProject(id)
-  redirect(projectHref(id, { section: 'materials', notice }), 'replace')
+  redirect(projectHref(id, { section: 'materials', buildId, notice }), 'replace')
 }
 
 /** §2.2 Build Settings "Feature Lists" — the tags a bug can be filed against. */
@@ -677,6 +691,7 @@ export async function assignTestCase(formData: FormData): Promise<void> {
   if (!id || !testCaseId || !testerId) return
 
   let notice = 'test-case-assigned'
+  let detail: string | undefined
   try {
     await actionFetch(`test-cases/${testCaseId}/assignments`, {
       method: 'POST',
@@ -684,10 +699,18 @@ export async function assignTestCase(formData: FormData): Promise<void> {
     })
   } catch (error) {
     notice = noticeFor(error, 'test-case')
+    // A refused assignment is about the tester, not the case's fields ("Every tester must have an
+    // accepted or active assignment on this build"), so it says so in the API's words.
+    const sentence = failureDetail(error)
+    if (sentence && (notice === 'test-case-invalid' || notice === 'test-case-conflict')) {
+      notice = 'test-case-assign-refused'
+      detail = sentence
+    }
   }
 
   revalidateProject(id)
-  redirect(projectHref(id, { section: 'testing', buildId, notice }), 'replace')
+  const casePage = formTrimmed(formData, 'casePage')
+  redirect(projectHref(id, { section: 'testing', buildId, notice, detail, casePage }), 'replace')
 }
 
 /** A named group of the build's test cases (legacy `test_scenarios`). */

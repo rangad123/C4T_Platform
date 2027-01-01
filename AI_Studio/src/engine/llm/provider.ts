@@ -11,7 +11,7 @@
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
-import { generateText, jsonSchema, NoObjectGeneratedError, Output, zodSchema, type JSONSchema7, type LanguageModel, type ModelMessage } from "ai";
+import { generateText, jsonSchema, NoObjectGeneratedError, Output, zodSchema, type FinishReason, type JSONSchema7, type LanguageModel, type LanguageModelResponseMetadata, type LanguageModelUsage, type ModelMessage } from "ai";
 import type { z } from "zod";
 import type { Config } from "../../config.js";
 import type { EngineEvent } from "../context.js";
@@ -518,6 +518,9 @@ const isShort = (maxOutputTokens: number | undefined) => maxOutputTokens !== und
 // An answer that was unusable or declined says nothing about the setting, even when its words (a field named "temperature") do.
 const refusedTemperature = (err: unknown) => !(isLlmCallError(err) && (err.cls === "bad_output" || err.cls === "refused")) && /temperature/i.test(err instanceof Error ? err.message : String(err));
 
+/** What `structured()` reads of one generateText answer. */
+type StructuredAnswer = { output: unknown; text: string; finishReason: FinishReason; usage: LanguageModelUsage; response: LanguageModelResponseMetadata };
+
 /** The client around an already-built model (also how tests wrap a scripted model double). */
 export function llmClientFromModel(model: LanguageModel, modelName: string): LlmClient {
     const usage: Usage = { inputTokens: 0, outputTokens: 0 };
@@ -549,9 +552,12 @@ export function llmClientFromModel(model: LanguageModel, modelName: string): Llm
      * passes. Otherwise it is asked for once more, with what was wrong (shorter, when it was cut off); a second unusable answer fails
      * plainly. The tokens of the unusable answer are counted too.
      */
-    async function structured(schema: z.ZodTypeAny, items: StructuredItems | undefined, purpose: LlmPurpose | undefined, call: (note?: string) => Promise<{ output: unknown; usage: { inputTokens?: number; outputTokens?: number } }>): Promise<unknown> {
+    async function structured(schema: z.ZodTypeAny, items: StructuredItems | undefined, purpose: LlmPurpose | undefined, call: (note?: string) => Promise<StructuredAnswer>): Promise<unknown> {
         const once = async (note?: string): Promise<unknown> => {
             const res = await call(note);
+            // An answer that ended before any text (its limit spent thinking) has no output, and the SDK says only that: it is read as the
+            // cut-off answer it is, so the re-ask and the job's log say it was cut off (its tokens are counted with it, in `usable`).
+            if (!res.text && res.finishReason === "length") throw new NoObjectGeneratedError({ message: "No object generated: the answer was cut off before any text.", text: "", response: res.response, usage: res.usage, finishReason: res.finishReason });
             track(res.usage);
             if (res.output === undefined || res.output === null) throw new LlmCallError({ cls: "bad_output", detail: "the answer was empty" }, { modelName });
             return res.output;

@@ -51,6 +51,8 @@ export function AgentDefaults({ projectId, agentId, onSaved }: { projectId: stri
     const [locales, setLocales] = useState<LocalizationSettings>(LOCALIZATION_DEFAULT);
     const [busy, setBusy] = useState(false);
     const [note, setNote] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
+    // Each save starts the language picker afresh: a refusal said before it ("That language is already chosen.") is over.
+    const [saves, setSaves] = useState(0);
     useEffect(() => {
         if (!saved || !project.data) return;
         setLevel(saved.level ?? projectLevel(project.data));
@@ -61,7 +63,7 @@ export function AgentDefaults({ projectId, agentId, onSaved }: { projectId: stri
     }, [saved, project.data]);
 
     if (answer.loading || project.loading) return <ListSkeleton rows={3} />;
-    if (answer.error || !saved) return <Callout tone="warning">{answer.error?.message ?? "This agent’s settings could not be loaded."}</Callout>;
+    if (answer.error || !saved) return <Callout tone="warning" title="This agent’s settings could not be loaded" actions={<Button size="sm" onClick={() => void answer.reload()}>Try again</Button>}>{answer.error?.message ?? "Try again in a moment."}</Callout>;
     // Without the project its saved values are never shown (the defaults would be) and who may change them is unknown: said, not "needs a permission".
     if (!project.data) return <Callout tone="warning" title="Could not load this project" actions={<Button size="sm" onClick={() => void project.reload()}>Try again</Button>}>{project.error?.message ?? "Try again in a moment."}</Callout>;
     if (!keys.length) return null;
@@ -69,7 +71,8 @@ export function AgentDefaults({ projectId, agentId, onSaved }: { projectId: stri
     const canEdit = !!p && (!p.access || p.access.permissions.includes("ai_studio.project.settings")) && !p.archived_at;
     const edited = () => setNote(null);
     const projectModel = models.data?.selected;
-    const savedNotMine = saved.model && !models.data?.choices.some((c) => valueOf(c) === valueOf(saved.model));
+    // Only an answered list can say a saved model is not one of the person's keys: while it is loading or unread, nobody knows.
+    const savedNotMine = saved.model && models.data !== undefined && !models.data.choices.some((c) => valueOf(c) === valueOf(saved.model));
 
     async function save() {
         const problem = keys.includes("localizationSettings") ? localizationProblem(locales) : null;
@@ -83,6 +86,7 @@ export function AgentDefaults({ projectId, agentId, onSaved }: { projectId: stri
                 body: { level, ...(m ? { model: m } : {}), ...(keys.includes("variants") ? { variants: sizes } : {}), ...(keys.includes("visionChecks") && review !== null ? { visionChecks: review } : {}), ...(keys.includes("localizationSettings") ? { localizationSettings: locales } : {}) },
             });
             await answer.reload();
+            setSaves((n) => n + 1);
             onSaved?.();
             setNote({ tone: "success", text: "Saved. This agent’s next runs start from these." });
         } catch (e) {
@@ -106,23 +110,29 @@ export function AgentDefaults({ projectId, agentId, onSaved }: { projectId: stri
                             AI model
                         </label>
                         <select id="agent-model" className="input" data-testid="agent-model" value={model} onChange={(e) => (setModel(e.target.value), edited())} style={{ maxWidth: 420 }}>
-                            <option value="">{projectModel ? `The project’s model (${projectModel.model})` : "The project’s model (each person’s default AI key)"}</option>
+                            <option value="">{projectModel ? `The project’s model (${projectModel.model})` : models.data ? "The project’s model (each person’s default AI key)" : "The project’s model"}</option>
                             {savedNotMine && (
                                 <option value={valueOf(saved.model)} disabled>
                                     {saved.model!.model} (not one of your AI keys)
                                 </option>
                             )}
+                            {saved.model && !models.data && <option value={valueOf(saved.model)}>{saved.model.model}</option>}
                             {(models.data?.choices ?? []).map((c) => (
                                 <option key={valueOf(c)} value={valueOf(c)}>
                                     {c.providerWords}, {c.model}
                                 </option>
                             ))}
                         </select>
+                        {models.error && !models.data && (
+                            <Callout tone="warning" title="Your AI models could not be read" actions={<Button size="sm" onClick={() => void models.reload()}>Try again</Button>}>
+                                {models.error.message} Until then only the saved choice is listed.
+                            </Callout>
+                        )}
                         <p className="hint">A person who may not use this model gets their default AI key, and the run says so.</p>
                     </div>
                 )}
                 {keys.includes("variants") && <SizePicker value={sizes} onChange={(v) => (setSizes(v), edited())} />}
-                {keys.includes("localizationSettings") && <LocalePicker value={locales} onChange={(v) => (setLocales(v), edited())} />}
+                {keys.includes("localizationSettings") && <LocalePicker key={saves} value={locales} onChange={(v) => (setLocales(v), edited())} />}
                 {/* The ticks above are a suggestion until saved: a schedule of this agent has no languages to compare before that. */}
                 {keys.includes("localizationSettings") && !saved.localizationSettings && (
                     <p className="hint" data-testid="locales-not-saved">

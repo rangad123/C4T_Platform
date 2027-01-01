@@ -502,6 +502,8 @@ export default async function LeadDetailPage({
                       name="notes"
                       defaultValue={lead.notes ?? ''}
                       rows={6}
+                      // The API's limit: a longer note was refused as "Try again" and lost.
+                      maxLength={4000}
                       placeholder="What did you discuss? When do you follow up?"
                     />
                   </Field>

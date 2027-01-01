@@ -90,6 +90,30 @@ describe('sanitizeContent', () => {
     })
   })
 
+  describe('a video from the editor', () => {
+    // What TipTap's YouTube extension writes with `nocookie: true`, as the
+    // editor is configured (components/admin/blog/BlogEditor.tsx).
+    const embed =
+      '<div data-youtube-video=""><iframe width="640" height="360" allowfullscreen="true" ' +
+      'src="https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"></iframe></div>'
+
+    it('keeps the video address', () => {
+      expect(sanitizeContent(embed)).toContain(
+        'src="https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"',
+      )
+    })
+
+    it('keeps the wrapper the editor reads the video back from', () => {
+      expect(sanitizeContent(embed)).toMatch(/^<div data-youtube-video(="")?><iframe /)
+    })
+
+    it('still drops a frame from any other host', () => {
+      expect(sanitizeContent('<iframe src="https://evil.example/embed/x"></iframe>')).not.toContain(
+        'evil.example',
+      )
+    })
+  })
+
   describe('the two-up row', () => {
     it('keeps the row and the figures inside it', () => {
       const html =

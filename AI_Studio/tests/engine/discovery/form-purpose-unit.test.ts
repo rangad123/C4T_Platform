@@ -28,6 +28,15 @@ describe("form purpose", () => {
         expect(form([field("email", "Email address"), field("text", "Street address")], "https://h.test/checkout")).toBe("checkout");
     });
 
+    it("reads an enquiry form that asks for 'your query' as a contact form, not a search box (round 10)", () => {
+        expect(form([field("text", "Name"), field("email", "Email"), field("tel", "Phone"), field("textarea", "Your query")], "https://h.test/enquiry")).toBe("contact");
+        expect(form([field("text", "Name"), field("email", "Email"), field("text", "Query")], "https://h.test/support")).toBe("contact");
+        // A search box, with or without its filters, stays one.
+        expect(form([field("search", "Search")], "https://h.test/search")).toBe("search");
+        expect(form([field("text", "", "q"), field("select", "Category")], "https://h.test/products")).toBe("search");
+        expect(form([field("text", "Search query")], "https://h.test/")).toBe("search");
+    });
+
     it("still reads the password-only second step of a sign-in as sign-in", () => {
         expect(form([field("password", "Password")], "https://h.test/login/password")).toBe("login");
     });

@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { requireRole } from '@/lib/auth/session'
+import { hasPermission, requireRole } from '@/lib/auth/session'
 import { AdminListPage } from '@/components/admin/AdminListPage'
 import { Badge } from '@/components/ds/core/Badge'
 import { Button } from '@/components/ds/core/Button'
@@ -57,7 +57,10 @@ export default async function CommunicationPage({
 }: {
   searchParams: Promise<{ page?: string; deleted?: string }>
 }) {
-  await requireRole(['ADMIN', 'SUB_ADMIN'])
+  const viewer = await requireRole(['ADMIN', 'SUB_ADMIN'])
+  // Composing and the detail page (edit, publish, delete) need announcement.write;
+  // without it both bounced to the dashboard.
+  const canWrite = hasPermission(viewer, 'announcement.write')
 
   const params = await searchParams
   const page = parsePage(params.page)
@@ -136,7 +139,7 @@ export default async function CommunicationPage({
       result={result}
       columns={columns}
       rowKey={(row) => row.id}
-      rowHref={(row) => `/app/admin/communication/announcements/${row.id}`}
+      rowHref={canWrite ? (row) => `/app/admin/communication/announcements/${row.id}` : undefined}
       hrefFor={pageHrefBuilder(BASE, {})}
       permission="announcement.write"
       emptyIcon="message-square"
@@ -163,13 +166,15 @@ export default async function CommunicationPage({
             </p>
           ) : null}
           <div style={{ display: 'flex', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
-            <Button
-              href="/app/admin/communication/announcements/new"
-              variant="primary"
-              iconLeft="plus"
-            >
-              Compose announcement
-            </Button>
+            {canWrite ? (
+              <Button
+                href="/app/admin/communication/announcements/new"
+                variant="primary"
+                iconLeft="plus"
+              >
+                Compose announcement
+              </Button>
+            ) : null}
           </div>
         </div>
       }

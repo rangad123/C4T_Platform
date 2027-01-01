@@ -25,6 +25,7 @@ import { C4T_SUBJECT_PREFIX, MAX_PEOPLE, normEmail, type Person, type UserStore 
 import { lowerRole, ROLE_WORDS, type Role, type Side } from "./actor.js";
 import { permissionsForC4t, type Permission } from "./permissions.js";
 import { readCookie } from "./cookies.js";
+import { clientIpOf } from "./c4t-service.js";
 
 export const C4T_ACCESS_COOKIE = "c4t_access";
 export const C4T_REFRESH_COOKIE = "c4t_refresh";
@@ -123,8 +124,8 @@ export class Crowd4Test {
     private async ask(req: FastifyRequest, token: string): Promise<C4tCheck> {
         const headers: Record<string, string> = { authorization: `Bearer ${token}`, accept: "application/json" };
         // The API keeps one request budget per visitor; without these every person here would share this server's.
-        const ip = String(req.headers["x-forwarded-for"] ?? "").split(",")[0]!.trim() || req.ip;
-        if (ip) headers["x-c4t-client-ip"] = ip.slice(0, 45);
+        const ip = clientIpOf(req);
+        if (ip) headers["x-c4t-client-ip"] = ip;
         const ua = req.headers["user-agent"];
         if (ua) headers["user-agent"] = String(ua).slice(0, 500);
         let res: Response;

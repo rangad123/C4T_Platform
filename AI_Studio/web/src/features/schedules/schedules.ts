@@ -127,16 +127,25 @@ export const EVENT_ORDER: AlertEvent[] = ["regression", "run_failed", "flaky", "
 
 export const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-/** "Sunday 02:00" style description of when something happens, in server time. */
-export function whenText(iso: string | null, now = Date.now()): string {
+/**
+ * "Sunday 02:00" style description of when something happens, in `timeZone` (the server's: the page says "Times are server time", and
+ * a schedule set for 02:00 there must not read 07:30 in a browser five and a half hours ahead).
+ */
+export function whenText(iso: string | null, now = Date.now(), timeZone?: string): string {
     if (!iso) return "—";
     const d = new Date(iso);
-    const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    const days = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() - new Date(new Date(now).getFullYear(), new Date(now).getMonth(), new Date(now).getDate()).getTime()) / 86_400_000);
+    const zone = timeZone ? { timeZone } : {};
+    const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", ...zone });
+    // The calendar day in that zone, as a UTC midnight, so the difference counts whole days.
+    const dayOf = (t: Date) => {
+        const [y, m, dd] = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", ...zone }).format(t).split("-").map(Number);
+        return Date.UTC(y!, m! - 1, dd!);
+    };
+    const days = Math.round((dayOf(d) - dayOf(new Date(now))) / 86_400_000);
     if (days === 0) return `Today at ${time}`;
     if (days === 1) return `Tomorrow at ${time}`;
-    if (days > 1 && days < 7) return `${d.toLocaleDateString([], { weekday: "long" })} at ${time}`;
-    return `${d.toLocaleDateString([], { month: "short", day: "numeric" })} at ${time}`;
+    if (days > 1 && days < 7) return `${d.toLocaleDateString([], { weekday: "long", ...zone })} at ${time}`;
+    return `${d.toLocaleDateString([], { month: "short", day: "numeric", ...zone })} at ${time}`;
 }
 
 /** "UTC+05:30" for a minutes offset. */

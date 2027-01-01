@@ -2,7 +2,8 @@
  * API latency checks: how long do a few safe GET endpoints take to answer? (no LLM)
  *
  * This is a latency check, NOT load testing. Requests go out strictly one at a time (never concurrently): one warm-up
- * request that is discarded, then `runs` measured ones (default 20). The endpoint is left alone at once if it answers
+ * request that is discarded, then `runs` measured ones (default 20; none is started after LATENCY_MAX_MS, so a very slow endpoint is
+ * judged on fewer answers instead of running out of time). The endpoint is left alone at once if it answers
  * HTTP 429 (rate limited: noted, and the check passes) or 5xx (reported) — never hammered.
  *
  * `LATENCY_HELPER_SOURCE` is plain JavaScript pasted into every script containing a `latency` response check (so a
@@ -21,7 +22,7 @@ import type { ScriptRun } from "../validation/runner.js";
 import { reasonSeverity, stepFinding } from "../check-finding.js";
 import { streamingReason } from "../api/documented-status.js";
 import { UNSAFE_GET } from "../security/checks.js";
-import { budgetValue, budgetValueSource } from "./budgets.js";
+import { budgetValue, budgetValueSource, timeTextSource } from "./budgets.js";
 
 /** First words of every latency failure; the finding classifier keys on it. */
 export const LATENCY_FAILURE_PREFIX = "API speed check failed:";
@@ -29,9 +30,19 @@ export const LATENCY_FAILURE_PREFIX = "API speed check failed:";
 export const LATENCY_DEFAULT_P95_MS = 1000;
 /** 20: the fewest answers whose 95th percentile is not simply the slowest one (one slow answer then does not decide). */
 export const LATENCY_DEFAULT_RUNS = 20;
+/**
+ * No new request is started after this long (warm-up included): a very slow endpoint is judged on the answers it gave, within the time
+ * the generated test allows (LATENCY_TEST_TIMEOUT_MS: this, plus the test's own request and the last answer, each up to 30 s).
+ */
+export const LATENCY_MAX_MS = 100_000;
+export const LATENCY_TEST_TIMEOUT_MS = 180_000;
+/** The notes of a latency check that passed without measuring the endpoint's speed (skipped on a refusal, stopped by a rate limit). */
+export const LATENCY_NOT_MEASURED = /^Speed check (?:skipped|stopped):/m;
 
 export const LATENCY_HELPER_SOURCE = String.raw`const LATENCY_PREFIX = ${JSON.stringify(LATENCY_FAILURE_PREFIX)};
+const LATENCY_MAX_MS = ${LATENCY_MAX_MS};
 ${budgetValueSource("latencyValue")}
+${timeTextSource("latencyTime")}
 function latencyParse(spec) {
     const b = { p95: ${LATENCY_DEFAULT_P95_MS}, runs: ${LATENCY_DEFAULT_RUNS} };
     for (const tok of String(spec == null ? "" : spec).split(/[\s,;]+/).filter(Boolean)) {
@@ -45,7 +56,6 @@ function latencyParse(spec) {
 function latencyPercentile(sorted, p) {
     return sorted[Math.max(0, Math.ceil((p / 100) * sorted.length) - 1)];
 }
-function latencyTime(ms) { return ms >= 1000 ? (ms / 1000).toFixed(1) + " s" : Math.round(ms) + " ms"; }
 
 /**
  * Send the request one warm-up time and then b.runs measured times, strictly one after another. send() returns
@@ -71,7 +81,10 @@ async function latencyAssert(send, spec, attach, probeStatus) {
         if (b.max !== undefined) out[out.length - 1].budget = b.max;
         await attach("metrics", JSON.stringify(out));
     };
+    const start = Date.now();
+    let cut = false;
     for (let i = 0; i <= b.runs; i++) {
+        if (i > 1 && Date.now() - start > LATENCY_MAX_MS) { cut = true; break; }
         const t0 = Date.now();
         const r = await send();
         const ms = Date.now() - t0;
@@ -94,12 +107,12 @@ async function latencyAssert(send, spec, attach, probeStatus) {
     const max = sorted[sorted.length - 1];
     const sev = (v, budget) => (v >= budget * 3 ? "high" : v >= budget * 1.5 ? "medium" : "low");
     const lines = [];
-    if (sorted.length >= 20 && p95 > b.p95) lines.push("- [" + sev(p95, b.p95) + "] 95% of responses arrive within " + latencyTime(p95) + " (budget " + latencyTime(b.p95) + "); typically " + latencyTime(p50) + ", slowest " + latencyTime(max));
-    else if (sorted.length < 20 && max > b.p95) lines.push("- [" + sev(p50, b.p95) + "] The slowest of " + sorted.length + " requests took " + latencyTime(max) + " and the typical (median) one " + latencyTime(p50) + " (budget " + latencyTime(b.p95) + " for 95% of responses); " + sorted.length + " requests are too few to tell how fast 95% of responses are");
-    if (b.p50 !== undefined && p50 > b.p50) lines.push("- [" + sev(p50, b.p50) + "] The typical (median) response takes " + latencyTime(p50) + " (budget " + latencyTime(b.p50) + ")");
-    if (b.max !== undefined && max > b.max) lines.push("- [" + sev(max, b.max) + "] The slowest of " + b.runs + " requests took " + latencyTime(max) + " (budget " + latencyTime(b.max) + ")");
+    if (sorted.length >= 20 && p95 > b.p95) lines.push("- [" + sev(p95, b.p95) + "] 95% of responses arrive within " + latencyTime(p95, b.p95) + " (budget " + latencyTime(b.p95, p95) + "); typically " + latencyTime(p50) + ", slowest " + latencyTime(max));
+    else if (sorted.length < 20 && max > b.p95) lines.push("- [" + sev(p50, b.p95) + "] The slowest of " + sorted.length + " requests took " + latencyTime(max, b.p95) + " and the typical (median) one " + latencyTime(p50) + " (budget " + latencyTime(b.p95, max) + " for 95% of responses); " + sorted.length + " requests are too few to tell how fast 95% of responses are");
+    if (b.p50 !== undefined && p50 > b.p50) lines.push("- [" + sev(p50, b.p50) + "] The typical (median) response takes " + latencyTime(p50, b.p50) + " (budget " + latencyTime(b.p50, p50) + ")");
+    if (b.max !== undefined && max > b.max) lines.push("- [" + sev(max, b.max) + "] The slowest of " + sorted.length + " requests took " + latencyTime(max, b.max) + " (budget " + latencyTime(b.max, max) + ")");
     if (lines.length === 0) return;
-    throw new Error(LATENCY_PREFIX + " " + lines.length + (lines.length === 1 ? " measurement is" : " measurements are") + " over budget for this endpoint (" + b.runs + " requests, one at a time)\n" + lines.join("\n"));
+    throw new Error(LATENCY_PREFIX + " " + lines.length + (lines.length === 1 ? " measurement is" : " measurements are") + " over budget for this endpoint (" + sorted.length + " requests, one at a time" + (cut ? "; measuring stopped after " + Math.round(LATENCY_MAX_MS / 1000) + " s, the most a speed check may take" : "") + ")\n" + lines.join("\n"));
 }
 `;
 
@@ -149,7 +162,7 @@ export function generateLatencySpecs(endpoints: ApiEndpointModel[], opts: Latenc
         ];
         out.push({
             title: `GET ${ep.path}: responds quickly`,
-            description: `Calls the endpoint ${LATENCY_DEFAULT_RUNS} times, one after another (one extra warm-up request is not counted), and compares the typical and the slowest response times with the budget. Not a load test.`,
+            description: `Calls the endpoint ${loadLatencyRuntime().latencyParse(opts.budgets).runs} times, one after another (one extra warm-up request is not counted), and compares the typical and the slowest response times with the budget. Not a load test.`,
             kind: "api",
             category: "Performance",
             type: "performance",

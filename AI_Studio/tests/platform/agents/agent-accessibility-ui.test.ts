@@ -165,6 +165,9 @@ describe("the Accessibility Testing Agent's page", () => {
         await pwExpect(promo.locator(".badge").first()).toHaveText("Not a bug");
         await pwExpect(promo).toContainText("A person marked this not a bug: The banner is decorative.");
         await pwExpect(page.getByTestId("a11y-scope")).toContainText("a finding needs no replay to verify it");
+        // A page behind a sign-in is checked signed in or said not checked (a11y/specs.ts stayedStep), never judged by its sign-in page.
+        await pwExpect(page.getByTestId("a11y-scope")).toContainText("walked through with the Tab key for keyboard traps");
+        await pwExpect(page.getByTestId("a11y-scope")).not.toContainText("often its sign-in page");
         await pwExpect(page.getByTestId("a11y-scope")).toContainText("1 page a person marked not a bug is listed below and left out of these counts.");
         await pwExpect(pages.nth(0)).toContainText("/");
         await pwExpect(pages.nth(0)).toContainText("image-alt: Images must have alternate text. 3 elements: main > img:nth-child(1)");

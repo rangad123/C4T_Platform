@@ -37,9 +37,35 @@ function fullPath(path: string, query?: Record<string, unknown>): string {
   return `${url.pathname.slice(1)}${url.search}`
 }
 
+/** A list reply with its `meta`, from `api.page`. A plain read sees only the rows. */
+class PageReply {
+  readonly data: unknown[]
+  readonly meta: unknown
+  constructor(data: unknown[], meta: unknown) {
+    this.data = data
+    this.meta = meta
+  }
+}
+const rowsOf = (value: unknown) => (value instanceof PageReply ? value.data : value)
+
 export const api = {
   reply(path: string, value: unknown) {
     replies.set(pathOf(path), value)
+  },
+  /** A page of `rows` out of `total`, as a paginated list endpoint answers. */
+  page(path: string, rows: unknown[], total: number, page = 1, limit = rows.length || 1) {
+    const totalPages = Math.max(1, Math.ceil(total / limit))
+    replies.set(
+      pathOf(path),
+      new PageReply(rows, {
+        page,
+        limit,
+        total,
+        totalPages,
+        hasNext: page < totalPages,
+        hasPrev: page > 1,
+      }),
+    )
   },
   /** What a Server Action's `actionFetch` does; succeeds with nothing by default. */
   write: (path: string, options: { method?: string; body?: unknown }): unknown => {
@@ -74,17 +100,22 @@ export function stub(specifier: string, exports: Record<string, unknown>) {
 
 stub('@/lib/api/server', {
   serverFetch: async (path: string, options?: { query?: Record<string, unknown> }) =>
-    answer(path, options?.query),
+    rowsOf(answer(path, options?.query)),
   serverFetchOrNull: async (path: string, options?: { query?: Record<string, unknown> }) => {
     try {
-      return answer(path, options?.query)
+      return rowsOf(answer(path, options?.query))
     } catch {
       return null
     }
   },
   serverFetchPage: async (path: string, options?: { query?: Record<string, unknown> }) => {
-    const data = answer(path, options?.query) as unknown[]
-    return { data, meta: undefined }
+    const value = answer(path, options?.query)
+    if (value instanceof PageReply) return { data: value.data, meta: value.meta }
+    // A reply of `{ data, meta }` is a page with its own meta (a list past its first page).
+    if (value && !Array.isArray(value) && typeof value === 'object' && 'data' in value) {
+      return value as { data: unknown[]; meta: unknown }
+    }
+    return { data: value as unknown[], meta: undefined }
   },
 })
 

@@ -6,7 +6,7 @@ import type { DraftSpec } from "../api/test-specs.js";
 import type { Step, TestSpec } from "../spec/schema.js";
 import type { AppModel, FormModel, PageModel } from "../understanding/app-model.js";
 import type { ScriptRun } from "../validation/runner.js";
-import { INPUT_ADVICE, INPUT_FAILURE_PREFIX } from "./checks.js";
+import { INPUT_ADVICE, INPUT_FAILURE_PREFIX, INPUT_MAX_FORMS } from "./checks.js";
 import { reasonSeverity, stepFinding } from "../check-finding.js";
 import { stayedStep } from "../a11y/specs.js";
 import { FORMLESS_ID } from "../discovery/snapshot.js";
@@ -33,10 +33,14 @@ export function formIsProbeable(f: FormModel, allowMutating: boolean): boolean {
     return method === "get" || allowMutating;
 }
 
+/** One form wherever it is drawn: where it sends, how, and its fields (a form without an action sends to its own page, so differs). */
+const formKey = (f: FormModel) => JSON.stringify([(f.method ?? "get").toLowerCase(), f.action ?? "", f.fields.map((x) => `${x.type}:${x.name ?? x.label ?? ""}`).sort()]);
+
 export function generateInputSpecs(model: AppModel, opts: InputGenOptions): DraftSpec[] {
     // Pages the crawl reached while logged in would redirect a fresh browser to the login page.
     const gated = model.authentication.loggedIn ? new Set(["account", "dashboard"]) : new Set<string>();
     const seen = new Set<string>();
+    const sent = new Set<string>();
     const out: DraftSpec[] = [];
     for (const page of model.pages as PageModel[]) {
         if (out.length >= opts.maxPages) break;
@@ -47,8 +51,12 @@ export function generateInputSpecs(model: AppModel, opts: InputGenOptions): Draf
             continue;
         }
         const path = (page.path || "/").split("#")[0]!;
-        if (seen.has(path) || !page.forms.some((f) => formIsProbeable(f, opts.allowMutating))) continue;
+        // The page's check sends its first INPUT_MAX_FORMS forms. A form an earlier page's check already sends (the header's search
+        // box on every page) is the same form: a page with nothing new would spend the page budget on it and report it again.
+        const probed = page.forms.filter((f) => formIsProbeable(f, opts.allowMutating)).slice(0, INPUT_MAX_FORMS).map(formKey);
+        if (seen.has(path) || probed.length === 0 || probed.every((k) => sent.has(k))) continue;
         seen.add(path);
+        for (const k of probed) sent.add(k);
         const name = page.title?.trim() || path;
         const steps: Step[] = [
             { action: "navigate", url: path, description: `Open ${path}` },

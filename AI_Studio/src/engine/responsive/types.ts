@@ -62,6 +62,6 @@ export interface ResponsiveReport {
     /** What the run did not cover, in plain sentences for the report's scope (signed-in pages, breakpoint probes on some pages only). */
     coverageNotes?: string[];
     findings: ResponsiveFinding[];
-    /** The layout edges found in the app's CSS (or the framework fallback) and the widths probed either side of them. */
-    breakpoints?: { edges: number[]; source: "css" | "fallback"; probed: number[] };
+    /** The layout edges found in the app's CSS (or the framework fallback), the widths probed either side of them, and the pages measured at every one of those widths. */
+    breakpoints?: { edges: number[]; source: "css" | "fallback"; probed: number[]; pages?: string[] };
 }

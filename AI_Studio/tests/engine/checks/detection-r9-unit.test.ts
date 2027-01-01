@@ -84,6 +84,7 @@ function searchPage(o: { url: string; fields: Array<{ visible: boolean }>; onCli
                 if (!visible) throw new Error("locator.fill: Timeout 5000ms exceeded.");
             },
             press: async () => undefined,
+            waitFor: async () => undefined,
         };
     };
     const fields = { count: async () => o.fields.length, nth: (i: number) => field(i), first: () => field(0) };

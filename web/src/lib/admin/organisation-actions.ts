@@ -10,6 +10,7 @@ import { revalidatePath } from 'next/cache'
  * an expired session.
  */
 import { actionFetch } from '@/lib/api/action-fetch'
+import { refusalSentence } from '@/lib/api/refusal'
 import { ApiError } from '@/lib/api/types'
 import { getUser } from '@/lib/auth/session'
 import { formTrimmed } from '@/lib/form-data'
@@ -31,11 +32,12 @@ interface OrganisationResponse {
  * so the freshly created record is the one the user is looking at and the
  * back button takes them to the list with the new row in place.
  *
- * On failure, redirect back to the form with `?error=<code>` so the page can
- * render an inline error banner. The page reads `params.error` and shows a
- * sentence — the same channel the login form uses (`ERROR_MESSAGES`).
+ * On failure, RETURN the sentence to show: the form (`keepInputOnRefusal`)
+ * shows it and keeps every field. It used to redirect, which emptied the form,
+ * and every refusal but a 409 read "Check the form", when the API had said
+ * which field ("website: Invalid url") or that the owner id was not a customer.
  */
-export async function createOrganisationAction(formData: FormData): Promise<void> {
+export async function createOrganisationAction(formData: FormData): Promise<string | undefined> {
   await getUser()
 
   const body = {
@@ -64,11 +66,14 @@ export async function createOrganisationAction(formData: FormData): Promise<void
     })
     id = response.id
   } catch (err) {
-    // The page shows a generic-but-honest error banner for any non-2xx.
-    // A 409 (duplicate email) is the most common failure here; the API
-    // returns that as code "CONFLICT" via the standard error envelope.
-    const code = err instanceof ApiError && err.status === 409 ? 'duplicate' : 'failed'
-    redirect(`/app/admin/organisations/new?error=${code}`)
+    if (err instanceof ApiError && err.status === 409)
+      return 'An organisation already uses that email or name. Pick another and try again.'
+    if (err instanceof ApiError && err.status === 401)
+      return 'Your session has ended. Sign in again in another tab, then create the organisation.'
+    const sentence = refusalSentence(err)
+    return sentence
+      ? `The organisation was not created. ${sentence}`
+      : "Couldn't create the organisation. Try again in a moment."
   }
 
   revalidatePath('/app/admin/organisations')

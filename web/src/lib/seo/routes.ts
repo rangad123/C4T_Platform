@@ -407,6 +407,9 @@ export const ROUTES: readonly RouteDef[] = [
     group: 'legal',
     priority: 0.3,
     changeFrequency: 'yearly',
+    // No text yet: the page is the "design pending" scaffold. Out of the
+    // sitemap and noindex until its document is added in legal/[slug].
+    noindex: true,
   },
   {
     path: '/legal/dpa',
@@ -415,6 +418,9 @@ export const ROUTES: readonly RouteDef[] = [
     group: 'legal',
     priority: 0.3,
     changeFrequency: 'yearly',
+    // No text yet: the page is the "design pending" scaffold. Out of the
+    // sitemap and noindex until its document is added in legal/[slug].
+    noindex: true,
   },
   {
     path: '/legal/accessibility-statement',
@@ -423,6 +429,9 @@ export const ROUTES: readonly RouteDef[] = [
     group: 'legal',
     priority: 0.3,
     changeFrequency: 'yearly',
+    // No text yet: the page is the "design pending" scaffold. Out of the
+    // sitemap and noindex until its document is added in legal/[slug].
+    noindex: true,
   },
 ] as const
 

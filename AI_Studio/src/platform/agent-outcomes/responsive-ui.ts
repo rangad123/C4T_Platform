@@ -181,7 +181,11 @@ const ReportSchema = z.object({
     pages: z.array(z.object({ path: z.string().min(1).max(500), tested: z.array(z.string()).max(40), notTested: z.array(z.object({ viewport: z.string(), reason: short(400) })).max(40), shots: z.record(z.string(), z.string().max(300)).optional(), signedIn: z.boolean().optional() })).max(500),
     coverageNotes: z.array(short(400)).max(20).optional(),
     findings: z.array(z.unknown()).max(1000),
+    /** `pages`: whose breakpoint edges the run probed (older reports do not say). */
+    breakpoints: z.object({ pages: z.array(z.string().max(500)).max(500).optional() }).optional(),
 });
+/** A finding at a breakpoint edge (engine/responsive/index.ts probeEdge) has a viewport id of its own, `edge-<width>`, not a screen size. */
+const atEdge = (f: { viewport: { id: string } }) => f.viewport.id.startsWith("edge-");
 const FindingSchema = z.object({
     id: z.string().min(1).max(200),
     title: short(200),
@@ -222,7 +226,9 @@ async function reportsOf(p: Platform, jobId: string): Promise<EngineReport | und
             const ok = FindingSchema.safeParse(f);
             return ok.success ? [ok.data] : [];
         });
-        out = out ? { ...out, viewports: [...out.viewports, ...parsed.viewports], pages: [...out.pages, ...parsed.pages], findings: [...out.findings, ...findings], coverageNotes: [...(out.coverageNotes ?? []), ...(parsed.coverageNotes ?? [])] } : { ...parsed, findings };
+        out = out
+            ? { ...out, viewports: [...out.viewports, ...parsed.viewports], pages: [...out.pages, ...parsed.pages], findings: [...out.findings, ...findings], coverageNotes: [...(out.coverageNotes ?? []), ...(parsed.coverageNotes ?? [])], breakpoints: { pages: [...(out.breakpoints?.pages ?? []), ...(parsed.breakpoints?.pages ?? [])] } }
+            : { ...parsed, findings };
     }
     return out;
 }
@@ -394,15 +400,13 @@ async function responsiveOutcome(p: Platform, projectId: string, jobs: readonly 
             const v = sizeOf.get(id);
             return v ? gridKey(v) : id;
         };
-        const mine = rep.findings.filter((f) => {
-            const k = `${f.path}|${keyOf(f.viewport.id)}`;
-            return !decided.has(k);
-        });
+        // A finding at a breakpoint edge gives way once a newer run probed its page's edges (its size is no grid column).
+        const mine = rep.findings.filter((f) => !decided.has(atEdge(f) ? `${f.path}|edges` : `${f.path}|${keyOf(f.viewport.id)}`));
         // A dismissed finding makes no cell "problems".
         const problemAt = new Set(
             mine.filter((f) => !dismissedNote(f)).flatMap((f) => [...[f.viewport, ...(f.alsoAt ?? [])].map((v) => `${f.path}|${keyOf(v.id)}`), ...(f.alsoOn ?? []).flatMap((o) => o.viewports.map((v) => `${o.path}|${keyOf(v)}`))]),
         );
-        const now = new Set<string>();
+        const now = new Set<string>((rep.breakpoints?.pages ?? []).map((path) => `${path}|edges`));
         for (const pg of rep.pages) {
             if (pg.signedIn && (pg.tested.length || pg.notTested.length)) {
                 const row = rows.get(pg.path) ?? { path: pg.path, cells: {} };

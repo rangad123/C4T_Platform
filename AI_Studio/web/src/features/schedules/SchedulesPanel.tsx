@@ -84,7 +84,7 @@ export function SchedulesPanel({ projectId, reloadKey, onRunStarted, agentId, wo
                         <ul className="list divided">
                             {data.schedules.map((s) => (
                                 <li key={s.id}>
-                                    <ScheduleRow s={s} projectId={projectId} onChanged={list.reload} onRunStarted={onRunStarted} runBlock={noRun ?? (runsStart ? null : runnersOnly ? DISPATCH_OFF : RUNS_OFF_TIP)} mayChange={!noRun} />
+                                    <ScheduleRow s={s} timeZone={data.timezone.name} projectId={projectId} onChanged={list.reload} onRunStarted={onRunStarted} runBlock={noRun ?? (runsStart ? null : runnersOnly ? DISPATCH_OFF : RUNS_OFF_TIP)} mayChange={!noRun} />
                                 </li>
                             ))}
                         </ul>
@@ -113,7 +113,7 @@ export function SchedulesPanel({ projectId, reloadKey, onRunStarted, agentId, wo
     );
 }
 
-function ScheduleRow({ s, projectId, onChanged, onRunStarted, runBlock, mayChange }: { s: Schedule; projectId: string; onChanged: () => Promise<void>; onRunStarted: () => void; runBlock: string | null; /** False: Pause and Delete are left out (the person may not change schedules here). */ mayChange: boolean }) {
+function ScheduleRow({ s, timeZone, projectId, onChanged, onRunStarted, runBlock, mayChange }: { s: Schedule; /** The server's time zone, which the times on this page are in. */ timeZone: string; projectId: string; onChanged: () => Promise<void>; onRunStarted: () => void; runBlock: string | null; /** False: Pause and Delete are left out (the person may not change schedules here). */ mayChange: boolean }) {
     const [busy, setBusy] = useState<"run" | "toggle" | "delete" | null>(null);
     const [error, setError] = useState("");
     const [started, setStarted] = useState(false);
@@ -150,7 +150,7 @@ function ScheduleRow({ s, projectId, onChanged, onRunStarted, runBlock, mayChang
                 {s.suiteName ? <Badge tone="info" icon={ListOrdered}>Runs the suite “{s.suiteName}”</Badge> : s.runbookName ? <Badge tone="info" icon={Workflow}>Runs the run sequence “{s.runbookName}”</Badge> : s.kind === "generate" && <Badge tone="info" tip="Each run explores the app again with the AI model, which uses AI tokens.">Uses AI</Badge>}
             </div>
             <div className="facts">
-                <span>Next run: <b>{s.enabled ? whenText(s.nextRunAt) : "paused"}</b></span>
+                <span>Next run: <b>{s.enabled ? whenText(s.nextRunAt, Date.now(), timeZone) : "paused"}</b></span>
                 <span>
                     Last run: <b>{s.lastRunAt ? relativeTime(s.lastRunAt) : "never"}</b>
                     {s.lastJobId && <> · <a href={routes.runs(projectId)}>View runs</a></>}

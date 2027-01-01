@@ -50,8 +50,9 @@ async function faultSockets(page: import("@playwright/test").Page): Promise<void
     });
 }
 async function faultOffline(page: import("@playwright/test").Page): Promise<void> {
+    // Offline changes something only when the page then asks the network for something (a check of what the page worked out itself does not).
+    page.context().on("requestfailed", () => { SOCKET_FAULT.applied = true; });
     await page.context().setOffline(true);
-    SOCKET_FAULT.applied = true;
 }
 `;
 

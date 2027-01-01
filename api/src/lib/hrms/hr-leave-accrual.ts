@@ -1,4 +1,5 @@
 import { financialYearMonths, monthDate } from './financial-year.js'
+import { countWorkingDays } from './hr-calendar.js'
 
 /**
  * Leave is earned month by month, not handed out on day one.
@@ -70,4 +71,22 @@ export function daysEarned(annualDays: number, credits: number): number {
  */
 export function isUnpaidLeave(leaveTypeName: string): boolean {
   return /^unpaid leave$/i.test(leaveTypeName.trim())
+}
+
+/**
+ * Working days of approved unpaid leave inside a span (both ends inclusive).
+ * The payslip and the timesheet both count with this, over the same span.
+ */
+export function unpaidLeaveDaysIn(
+  approvedLeave: readonly { startDate: Date; endDate: Date; leaveType: { name: string } }[],
+  span: { from: Date; through: Date },
+  holidayDates: readonly Date[],
+): number {
+  return approvedLeave
+    .filter((leave) => isUnpaidLeave(leave.leaveType.name))
+    .reduce((sum, leave) => {
+      const from = leave.startDate > span.from ? leave.startDate : span.from
+      const through = leave.endDate < span.through ? leave.endDate : span.through
+      return from <= through ? sum + countWorkingDays(from, through, holidayDates) : sum
+    }, 0)
 }

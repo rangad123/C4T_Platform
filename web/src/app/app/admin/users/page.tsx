@@ -1,4 +1,4 @@
-import { requirePermission } from '@/lib/auth/session'
+import { hasPermission, requirePermission } from '@/lib/auth/session'
 import { AdminListPage } from '@/components/admin/AdminListPage'
 import { Avatar } from '@/components/admin/Avatar'
 import { Button } from '@/components/ds/core/Button'
@@ -62,7 +62,7 @@ export default async function UsersPage({
     order?: string
   }>
 }) {
-  await requirePermission('user.read')
+  const viewer = await requirePermission('user.read')
 
   const params = await searchParams
   const role = isOneOf(ROLES, params.role as (typeof ROLES)[number]) ? params.role : undefined
@@ -160,9 +160,11 @@ export default async function UsersPage({
               sort={{ name: 'sort', orderName: 'order', options: SORT_OPTIONS, value: sort, order }}
             />
           </div>
-          <Button href="/app/admin/users/new" variant="primary" iconLeft="plus">
-            New user
-          </Button>
+          {hasPermission(viewer, 'user.write') ? (
+            <Button href="/app/admin/users/new" variant="primary" iconLeft="plus">
+              New user
+            </Button>
+          ) : null}
         </div>
       }
     />

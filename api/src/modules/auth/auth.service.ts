@@ -8,6 +8,7 @@ import {
   FileScope,
 } from '@prisma/client'
 import { prisma } from '../../lib/prisma.js'
+import { CUSTOMER_SIDE_ROLES } from '../../lib/access/team.js'
 import { verifyTesterOnEmailConfirmed } from '../testers/testers.service.js'
 import {
   findInvitee,
@@ -108,7 +109,16 @@ async function loadPublicUser(userId: string): Promise<PublicUser> {
        */
       avatarFileId: true,
       permissions: { select: { permission: { select: { code: true } } } },
-      orgMemberships: { select: { organisationId: true }, take: 1 },
+      // One rule, the same as `/v1/ai-studio/people`: the earliest team that
+      // is still open. Unordered, a customer on two teams was reported in
+      // either one (AI Studio keeps a customer inside this organisation), and
+      // a closed one still counted.
+      orgMemberships: {
+        where: { organisation: { deletedAt: null } },
+        select: { organisationId: true },
+        orderBy: { createdAt: 'asc' },
+        take: 1,
+      },
       testerProfile: { select: { id: true } },
     },
   })
@@ -124,7 +134,11 @@ async function loadPublicUser(userId: string): Promise<PublicUser> {
     emailVerified: user.emailVerifiedAt !== null,
     avatarFileId: user.avatarFileId,
     permissions: user.permissions.map((p) => p.permission.code),
-    organisationId: user.orgMemberships[0]?.organisationId ?? null,
+    // A team row left on a tester or staff account by a role change grants
+    // nothing (lib/access/relations.ts), so it names no organisation either.
+    organisationId: CUSTOMER_SIDE_ROLES.includes(user.role)
+      ? (user.orgMemberships[0]?.organisationId ?? null)
+      : null,
     testerProfileId: user.testerProfile?.id ?? null,
   }
 }

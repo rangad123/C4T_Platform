@@ -8,7 +8,7 @@ import { Input } from '@/components/ds/forms/Input'
 import { Select } from '@/components/ds/forms/Select'
 import { Button } from '@/components/ds/core/Button'
 import { LiveGetForm, LiveFormStatus } from '@/components/admin/LiveGetForm'
-import { requirePermission } from '@/lib/auth/session'
+import { hasPermission, requirePermission } from '@/lib/auth/session'
 import { serverFetchPage } from '@/lib/api/server'
 import { ApiError, type PageMeta } from '@/lib/api/types'
 import { LEAD_STATUSES, isOneOf } from '@/lib/domain/enums'
@@ -67,7 +67,7 @@ export default async function LeadsPage({
 }: {
   searchParams: Promise<{ status?: string; search?: string; page?: string }>
 }) {
-  await requirePermission('lead.read')
+  const viewer = await requirePermission('lead.read')
 
   const params = await searchParams
   const status = isOneOf(LEAD_STATUSES, params.status as LeadStatusValue)
@@ -182,9 +182,11 @@ export default async function LeadsPage({
               customer organisation.
             </p>
           </div>
-          <Button href="/app/admin/leads/new" variant="primary" iconLeft="plus">
-            Add lead
-          </Button>
+          {hasPermission(viewer, 'lead.write') ? (
+            <Button href="/app/admin/leads/new" variant="primary" iconLeft="plus">
+              Add lead
+            </Button>
+          ) : null}
         </header>
 
         <LiveGetForm

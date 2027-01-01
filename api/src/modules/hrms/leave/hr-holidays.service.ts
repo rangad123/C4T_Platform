@@ -1,5 +1,6 @@
 import { prisma } from '../../../lib/prisma.js'
 import { ConflictError, NotFoundError } from '../../../lib/errors.js'
+import { countWorkingDays } from '../../../lib/hrms/hr-calendar.js'
 import type { CreateHolidayInput } from './hr-holidays.schema.js'
 
 const holidaySelect = { id: true, year: true, date: true, name: true }
@@ -29,8 +30,9 @@ export async function listHolidayDatesForYears(years: readonly number[]) {
  */
 export async function createHoliday(input: CreateHolidayInput) {
   const year = input.date.getUTCFullYear()
+  let holiday
   try {
-    return await prisma.hrHoliday.create({
+    holiday = await prisma.hrHoliday.create({
       data: { year, date: input.date, name: input.name },
       select: holidaySelect,
     })
@@ -40,10 +42,39 @@ export async function createHoliday(input: CreateHolidayInput) {
     }
     throw error
   }
+  await recountLeaveOver(holiday.date)
+  return holiday
 }
 
 export async function deleteHoliday(id: string): Promise<void> {
-  const existing = await prisma.hrHoliday.findUnique({ where: { id }, select: { id: true } })
+  const existing = await prisma.hrHoliday.findUnique({ where: { id }, select: { date: true } })
   if (!existing) throw new NotFoundError('Holiday')
   await prisma.hrHoliday.delete({ where: { id } })
+  await recountLeaveOver(existing.date)
+}
+
+/**
+ * A leave request's `days` is counted when it is made. A holiday added or
+ * removed later inside it changes how many working days it takes, so they are
+ * counted again. Without this, someone who applied for 22 to 26 December
+ * before HR added Christmas was charged 5 days on their balance while the
+ * timesheet and payslip, which count from the dates, saw 4.
+ */
+async function recountLeaveOver(date: Date): Promise<void> {
+  const requests = await prisma.hrLeaveRequest.findMany({
+    where: { startDate: { lte: date }, endDate: { gte: date } },
+    select: { id: true, startDate: true, endDate: true, days: true },
+  })
+  if (requests.length === 0) return
+  const years: number[] = []
+  const first = Math.min(...requests.map((r) => r.startDate.getUTCFullYear()))
+  const last = Math.max(...requests.map((r) => r.endDate.getUTCFullYear()))
+  for (let y = first; y <= last; y++) years.push(y)
+  const holidayDates = await listHolidayDatesForYears(years)
+  for (const request of requests) {
+    const days = countWorkingDays(request.startDate, request.endDate, holidayDates)
+    if (days !== request.days.toNumber()) {
+      await prisma.hrLeaveRequest.update({ where: { id: request.id }, data: { days } })
+    }
+  }
 }

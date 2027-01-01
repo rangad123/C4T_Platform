@@ -1,5 +1,6 @@
 import { type Prisma, UserStatus } from '@prisma/client'
 import { prisma } from '../../lib/prisma.js'
+import { CUSTOMER_SIDE_ROLES } from '../../lib/access/team.js'
 import { searchTerms } from '../../lib/search.js'
 import { NotFoundError } from '../../lib/errors.js'
 import { PEOPLE_KINDS, type OrganisationsQuery, type PeopleQuery } from './ai-studio.schema.js'
@@ -81,7 +82,10 @@ export async function searchPeople(query: PeopleQuery) {
       firstName: true,
       lastName: true,
       role: true,
+      // The same rule as `/auth/me` (loadPublicUser): the earliest open team,
+      // and none for a tester or staff account.
       orgMemberships: {
+        where: { organisation: { deletedAt: null } },
         select: { organisationId: true },
         orderBy: { createdAt: 'asc' },
         take: 1,
@@ -96,6 +100,8 @@ export async function searchPeople(query: PeopleQuery) {
     name: [user.firstName, user.lastName].filter(Boolean).join(' ') || user.email,
     email: user.email,
     kind: user.role,
-    organisationId: user.orgMemberships[0]?.organisationId ?? null,
+    organisationId: CUSTOMER_SIDE_ROLES.includes(user.role)
+      ? (user.orgMemberships[0]?.organisationId ?? null)
+      : null,
   }))
 }

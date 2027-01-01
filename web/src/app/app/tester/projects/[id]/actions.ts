@@ -113,8 +113,10 @@ export async function reportTestResult(formData: FormData): Promise<void> {
   if (!id || !testCaseId) redirect(LIST_PATH)
 
   const buildId = formTrimmed(formData, 'buildId')
+  // The page of cases the form was on, so the tester lands back on the case they reported.
+  const casePage = formTrimmed(formData, 'casePage')
   const back = (notice: string) =>
-    `${detailPath(id)}?section=testing${buildId ? `&buildId=${buildId}` : ''}&notice=${notice}`
+    `${detailPath(id)}?section=testing${buildId ? `&buildId=${buildId}` : ''}${casePage && casePage !== '1' ? `&casePage=${encodeURIComponent(casePage)}` : ''}&notice=${notice}`
 
   const result = formTrimmed(formData, 'result')
   if (!['PASS', 'FAIL', 'BLOCKED', 'NOT_TESTED'].includes(result)) {

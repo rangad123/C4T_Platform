@@ -28,6 +28,7 @@ import { withTestProxy } from "../net/test-proxy.js";
 import { GuardProxy, privateTargetsBlocked } from "../discovery/guard-proxy.js";
 import { maskSecrets } from "../frameworks/plugin.js";
 import { baselinesFor, machineName, machineType } from "../visual/baseline.js";
+import { runLimitMs } from "./lanes.js";
 
 export interface RunEnv {
     baseUrl: string;
@@ -589,7 +590,7 @@ async function runScriptsWith(scratchDir: string, scripts: ScriptInput[], env: R
     await fs.mkdir(runDir, { recursive: true });
     // A run that can be cancelled also keeps each finished test's result as it ends (a cancelled run is killed before Playwright writes its report).
     // --proxy-tests on a runner (AITP_PROXY_TESTS=1): the browser gets the proxy; otherwise the config is unchanged (engine/net/test-proxy.ts).
-    const limit = opts.timeoutMs ?? Math.max(120_000, scripts.length * Math.max(1, projects.length) * (opts.testTimeoutMs ?? 60_000));
+    const limit = opts.timeoutMs ?? runLimitMs(scripts, Math.max(1, projects.length), opts.testTimeoutMs);
     // Just under the kill timer below: Playwright stops the run itself first and still writes report.json for every test.
     const config = withGlobalTimeout(withTestProxy(runConfigOf(projects, opts, browserLocaleOf(env.browserLocale)), proxyEnv), limit);
     await fs.writeFile(path.join(runDir, "playwright.config.ts"), withReporters(config, [...(opts.onProgress ? ['["list"]'] : []), ...(opts.signal ? ['["./partial-reporter.mjs"]'] : []), ...(opts.onLive ? [`["./${LIVE_REPORTER_FILE}"]`] : [])]));

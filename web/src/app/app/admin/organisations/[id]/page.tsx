@@ -189,11 +189,23 @@ async function loadAccounts(
   search: string | undefined,
 ): Promise<{ accounts: AccountOption[]; available: boolean }> {
   try {
-    const page = await serverFetchPage<AccountOption>('users', {
-      query: { limit: 100, sort: 'email', order: 'asc', search },
-    })
+    /*
+      One read per eligible role. Reading 100 accounts of every role and then
+      dropping the rest left a platform with hundreds of testers showing few or
+      no customers here, although the hint promises the first 100 of them.
+    */
+    const pages = await Promise.all(
+      ELIGIBLE_MEMBER_ROLES.map((role) =>
+        serverFetchPage<AccountOption>('users', {
+          query: { limit: 100, sort: 'email', order: 'asc', role, search },
+        }),
+      ),
+    )
     return {
-      accounts: page.data.filter((account) => ELIGIBLE_MEMBER_ROLES.includes(account.role)),
+      accounts: pages
+        .flatMap((page) => page.data)
+        .sort((a, b) => a.email.localeCompare(b.email))
+        .slice(0, 100),
       available: true,
     }
   } catch {
@@ -313,7 +325,11 @@ export default async function OrganisationDetailPage({
   ]
 
   const memberIds = new Set(organisation.members.map((member) => member.user.id))
-  const { accounts, available: accountsAvailable } = await loadAccounts(accountSearch)
+  // Only the members tab's picker uses these.
+  const { accounts, available: accountsAvailable } =
+    section === 'members' && canWrite
+      ? await loadAccounts(accountSearch)
+      : { accounts: [], available: true }
   const candidates = accounts.filter((account) => !memberIds.has(account.id))
 
   const memberColumns: readonly TableColumn<OrganisationMember>[] = [

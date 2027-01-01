@@ -17,6 +17,7 @@ import { localExecutor, renderWithAdapter, type ScriptExecutor } from "../framew
 import type { RenderContext } from "../generators/index.js";
 import { lit, locatorCall } from "../generators/render-utils.js";
 import { runTagOf } from "../cleanup/helper.js";
+import { changesData } from "../environments/env.js";
 import type { Step, TestSpec } from "../spec/schema.js";
 import type { RunEnv, ScriptInput, ScriptRun } from "../validation/runner.js";
 import { variantEligibility } from "../validation/variants.js";
@@ -62,8 +63,9 @@ export function keyStep(spec: TestSpec): { key: number; trigger: number } | unde
 export function faultEligibility(spec: TestSpec, validationStatus: string): { eligible: true } | { eligible: false; reason: string } {
     const v = variantEligibility(spec, validationStatus);
     if (!v.eligible) return v;
-    // A test that creates records would create them again on every replay, with nobody to remove them.
-    if (runTagOf(spec)) return { eligible: false, reason: "It creates records, so it is not replayed." };
+    // A test that creates records would create them again on every replay, with nobody to remove them: one that types this run's tag,
+    // sends a request that changes data (route.fetch() still sends the browser's own requests), or is tagged as changing data.
+    if (runTagOf(spec) || changesData(spec)) return { eligible: false, reason: "It creates records, so it is not replayed." };
     if (spec.steps.some((s) => s.action === "email")) return { eligible: false, reason: "It reads emails, so it is not replayed." };
     if (!keyStep(spec)) return { eligible: false, reason: "It has no check on what the page shows." };
     return { eligible: true };

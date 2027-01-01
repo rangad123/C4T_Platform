@@ -16,6 +16,7 @@ import { requirePermission, isAdminSide, hasPermission } from '../../middleware/
 import { PERMISSIONS } from '../../config/permissions.js'
 import { visibilityFilter } from '../projects/projects.service.js'
 import { bugScope, isScopedSubAdmin, projectScope } from '../../lib/access/scopes.js'
+import { OPEN_BUG_STATUSES } from '../bugs/bugs.schema.js'
 import { categoryFilter, owedByCurrency } from '../transactions/transactions.routes.js'
 
 /**
@@ -56,19 +57,6 @@ const tdsDeducted = (rows: PayoutSums) =>
   rows
     .filter((r) => (r._sum.tdsAmountMinor ?? 0n) > 0n)
     .map((r) => ({ currency: r.currency, amountMinor: (r._sum.tdsAmountMinor ?? 0n).toString() }))
-
-/**
- * Not yet in a terminal state: what every dashboard calls "open". A critical
- * bug being fixed is still open, so IN_PROGRESS is in, on the admin and the
- * customer dashboard alike.
- */
-const OPEN_BUG_STATUSES = [
-  BugStatus.NEW,
-  BugStatus.TRIAGED,
-  BugStatus.CONFIRMED,
-  BugStatus.IN_PROGRESS,
-  BugStatus.REOPENED,
-]
 
 statsRouter.get('/admin', requirePermission(PERMISSIONS.STATS_READ), async (req, res) => {
   const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
@@ -266,6 +254,9 @@ statsRouter.get('/customer', async (req, res) => {
           where: {
             status: { in: [AssignmentStatus.ACCEPTED, AssignmentStatus.ACTIVE] },
             project: { deletedAt: null, ...scope },
+            // A row on an archived build grants nothing and holds no seat (owner decisions,
+            // round 8 question 12 and round 9 question 19), so its tester is not active here.
+            build: { deletedAt: null },
           },
           select: { testerId: true },
           distinct: ['testerId'],
@@ -290,10 +281,10 @@ statsRouter.get('/tester', async (req, res) => {
   const userId = req.user!.id
 
   const [assignments, bugsByStatus, profile, earnings] = await Promise.all([
-    // Deleted projects left out, the same as the tester's own Projects list.
+    // Deleted projects and archived builds left out, the same as the tester's own Projects list.
     prisma.projectAssignment.groupBy({
       by: ['status'],
-      where: { testerId: userId, project: { deletedAt: null } },
+      where: { testerId: userId, project: { deletedAt: null }, build: { deletedAt: null } },
       _count: true,
     }),
     prisma.bug.groupBy({

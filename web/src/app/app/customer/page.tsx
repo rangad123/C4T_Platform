@@ -202,13 +202,13 @@ export default async function CustomerDashboardPage({
             icon="clipboard-check"
             label="Open bugs"
             value={count(openBugCount)}
-            href="/app/customer/bugs"
+            href="/app/customer/bugs?status=OPEN"
           />
           <KpiCard
             icon="alert-triangle"
             label="Critical bugs"
             value={count(criticalOpenCount)}
-            href="/app/customer/bugs?severity=CRITICAL"
+            href="/app/customer/bugs?status=OPEN&severity=CRITICAL"
           />
         </div>
 

@@ -189,6 +189,31 @@ describe("the Responsive UI Testing Agent's outcome", () => {
     });
 });
 
+describe("Responsive UI: a breakpoint-edge finding gives way to a newer run that probed its page", () => {
+    it("an older run's edge finding is gone once a newer run probed the page's edges, and stays for a page the newer run did not probe", async () => {
+        const repo = platform.repo;
+        const p3 = repo.createProject({ name: "Responsive edges", platforms: ["web"], testingModes: ["agent"] }).id as string;
+        await testingAgentsOf(platform).set(p3, ["responsive-ui"] as never, "test");
+        const appId = repo.createApplication(p3, "http://127.0.0.1:6536", { ...DEFAULT_JOB_OPTIONS });
+        const vp = { id: "mobile-m", label: "Standard mobile", width: 390, height: 844, isMobile: true };
+        const edge = (path: string, n: number) => ({ id: `RSP-00${n}`, title: "The layout breaks at a breakpoint edge", path, viewport: { id: "edge-991", width: 991, height: 1024 }, kind: "breakpoint-transition", observed: "At 991px the menu covers the logo.", expected: "Fits.", actual: "Covers.", steps: ["Open"], evidence: [], severity: "medium", impact: "Broken.", confidence: "high", remediation: "Fix the query." });
+        const report = async (job: string, r: object) => {
+            const rel = `${p3}/_artifacts/${job}/responsive-1.json`;
+            const saved = await putText(platform.store, rel, JSON.stringify({ version: 1, viewports: [vp], ...r }));
+            repo.addArtifact({ projectId: p3, jobId: job, kind: "responsive-report", path: rel, size: saved.size });
+            repo.setJobStatus(job, "COMPLETED");
+        };
+        const older = (await repo.createJob(p3, appId, { ...DEFAULT_JOB_OPTIONS, agentId: "responsive-ui", visual: true, variants: ["mobile-m"] } as never)).id as string;
+        await report(older, { pages: [{ path: "/pricing", tested: ["mobile-m"], notTested: [] }, { path: "/about", tested: ["mobile-m"], notTested: [] }], findings: [edge("/pricing", 1), edge("/about", 2)], breakpoints: { edges: [992], source: "css", probed: [992], pages: ["/pricing", "/about"] } });
+        // The newer run probed /pricing only (the pages it probes are capped) and found its edge fine now.
+        const newer = (await repo.createJob(p3, appId, { ...DEFAULT_JOB_OPTIONS, agentId: "responsive-ui", visual: true, variants: ["mobile-m"] } as never)).id as string;
+        await report(newer, { pages: [{ path: "/pricing", tested: ["mobile-m"], notTested: [] }], findings: [], breakpoints: { edges: [992], source: "css", probed: [992], pages: ["/pricing"] } });
+
+        const o = (await call(`/api/projects/${p3}/workspace/responsive-ui/outcome`)).body;
+        expect(o.findings.map((f: any) => [f.path, f.jobId])).toEqual([["/about", older]]);
+    });
+});
+
 describe("Responsive UI: only real layout results are issues, and each size is one column (MM-LIVE B4, B6)", () => {
     it("a sign-in that did not work is no layout issue, \"passes on desktop\" needs desktop to pass, and Laptop is the Desktop column", async () => {
         const repo = platform.repo;

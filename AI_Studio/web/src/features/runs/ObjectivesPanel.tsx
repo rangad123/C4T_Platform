@@ -7,7 +7,7 @@ import { describeApiError } from "../../lib/labels";
 import { plural } from "../../lib/format";
 import { mergeEvents, readEventsAfter } from "../../lib/stream";
 import type { Fetched } from "../../lib/hooks";
-import { useFetch } from "../../lib/hooks";
+import { useFetch, useOnFinish } from "../../lib/hooks";
 import { StopRun } from "./StopDialog";
 import { announceRunsChanged } from "./runs";
 import { layersLine, type LayerReport } from "./layers";
@@ -111,6 +111,12 @@ export function LiveObjectives({ projectId, job, active, explores, canStop, cove
     const planned = events.some((e) => e.kind === "objectives_planned");
     const shown = (explores || planned) && !note;
     const list = useFetch<ObjectivesAnswer>(shown ? `/projects/${projectId}/objectives` : null);
+    // Read once, the list would keep what the project had when the page opened ("no analysed model" on a first run, for good): read
+    // again when the run plans its objectives and when it ends (it updates the model).
+    useEffect(() => {
+        if (planned) void list.reload();
+    }, [planned]); // eslint-disable-line react-hooks/exhaustive-deps
+    useOnFinish(active, () => void list.reload());
     const rows = useMemo(() => (list.data?.available ? objectiveRows(list.data.objectives, events, { active, coverage }) : []), [list.data, events, active, coverage]);
 
     if (note)

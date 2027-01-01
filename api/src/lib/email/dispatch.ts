@@ -27,8 +27,29 @@ import { unsubscribeToken, unsubscribeUrl } from './unsubscribe.js'
  * refusing over the limit. `CONCURRENCY` keeps a fan-out to a large audience
  * inside a sane envelope; the work simply takes longer, which is free, because
  * nothing is waiting on it.
+ *
+ * The limit is shared by every dispatch in the process, not counted per call.
+ * A broadcast raises one dispatch per recipient (each has its own thread
+ * link), so a per-call limit let 500 recipients mean 500 sends at once.
  */
 const CONCURRENCY = 5
+
+let sending = 0
+const waiting: (() => void)[] = []
+
+/** Runs `send` once fewer than `CONCURRENCY` sends are in flight anywhere. */
+async function inTurn(send: () => Promise<void>): Promise<void> {
+  if (sending < CONCURRENCY) sending++
+  // The slot is handed over on release (below), so it is not counted again here.
+  else await new Promise<void>((resolve) => waiting.push(resolve))
+  try {
+    await send()
+  } finally {
+    const next = waiting.shift()
+    if (next) next()
+    else sending--
+  }
+}
 
 export interface NotificationEmailInput {
   userIds: string[]
@@ -140,10 +161,9 @@ async function run(input: NotificationEmailInput): Promise<void> {
   const trimmed = input.body?.trim()
   const body = trimmed !== undefined && trimmed.length > 0 ? trimmed : undefined
 
-  for (let i = 0; i < targets.length; i += CONCURRENCY) {
-    const chunk = targets.slice(i, i + CONCURRENCY)
-    await Promise.all(
-      chunk.map(async (user) => {
+  await Promise.all(
+    targets.map((user) =>
+      inTurn(async () => {
         const greeting = user.firstName?.trim()
         /* Essential mail ignores the preference, so offering to turn it off
            here would be an offer we do not honour. */
@@ -167,8 +187,8 @@ async function run(input: NotificationEmailInput): Promise<void> {
           ...(optOut ? { unsubscribeToken: unsubscribeToken(user.id) } : {}),
         })
       }),
-    )
-  }
+    ),
+  )
 }
 
 /** Fire-and-forget. See the note at the top of this file. */

@@ -75,7 +75,7 @@ ${a.latestRun?.sentence ? ` Last run: ${a.latestRun.sentence}${a.latestRun.other
 ${a.findings.critical + a.findings.high + a.findings.medium + a.findings.low ? ` Findings: ${a.findings.critical} critical, ${a.findings.high} high, ${a.findings.medium} medium, ${a.findings.low} low.` : ""}
 ${a.flaky ? ` ${a.flaky} unreliable.` : ""}${a.apiBreakingChanges ? ` ${counted(a.apiBreakingChanges, "breaking API change")}.` : ""}
 State taken ${esc(when(a.takenAt))}${v.frozen ? " (frozen at sign-off)" : " (live)"}.</p>
-${a.quarantine ? `<p><strong>${a.quarantine.count} quarantined ${a.quarantine.count === 1 ? "test is" : "tests are"} not counted above</strong></p>${list(a.quarantine.tests.map((t) => `${t.testKey} ${t.title}: ${t.reason} (until ${day(t.expiresAt)})`))}` : ""}
+${a.quarantine ? `<p><strong>${counted(a.quarantine.count, "quarantined test")} ${a.quarantine.count === 1 ? "runs but decides nothing: its findings are" : "run but decide nothing: their findings are"} left out of the findings and the readiness above${a.quarantine.count > a.quarantine.tests.length ? ` (the first ${a.quarantine.tests.length} listed)` : ""}</strong></p>${list(a.quarantine.tests.map((t) => `${t.testKey} ${t.title}: ${t.reason} (until ${day(t.expiresAt)})`))}` : ""}
 </div>
 
 <h2>Manual checks</h2>

@@ -11,7 +11,7 @@ import type { AgentSectionBuilder } from "./index.js";
 import { cited, counted, firstLine, ids, listed } from "./util.js";
 
 const NAME: Record<string, string> = { lcp: "main content shown (LCP)", fcp: "first content shown (FCP)", ttfb: "server's first byte (TTFB)", load: "page fully loaded", cls: "layout shift (CLS)", tbt: "time blocked by scripts (TBT)", weight: "page weight", requests: "requests" };
-const fmt = (s: Sample) => (s.unit === "ms" ? `${Math.round(s.value)} ms` : s.unit === "bytes" ? `${(s.value / 1024).toFixed(s.value < 10240 ? 1 : 0)} KB` : s.unit === "score" ? s.value.toFixed(2) : `${s.value}${s.unit === "count" ? "" : ` ${s.unit}`}`);
+const fmt = (s: Sample) => (s.unit === "ms" ? `${Math.round(s.value)} ms` : s.unit === "bytes" ? `${(s.value / 1024).toFixed(s.value < 10240 ? 1 : 0)} KB` : s.unit === "score" ? String(Math.round(s.value * 1000) / 1000) : `${s.value}${s.unit === "count" ? "" : ` ${s.unit}`}`);
 const fmtBudget = (s: Sample) => (s.budget === undefined ? "" : fmt({ ...s, value: s.budget }));
 const metric = (p: { metrics: Sample[] }, m: string) => p.metrics.find((x) => x.metric === m);
 const where = (p: PageTiming) => `${p.path}${p.signedIn ? " (signed in)" : ""}`;
@@ -64,11 +64,21 @@ function pages(o: PerformanceOutcome, ev: EvidenceIndex): ReportSection {
 function endpoints(id: string, title: string, rows: EndpointResult[], ev: EvidenceIndex, load: boolean): ReportSection | null {
     if (!rows.length) return null;
     const bad = rows.filter((r) => r.verdict === "over");
+    const within = rows.filter((r) => r.verdict === "within").length;
+    // A call that was not measured is neither within nor over its budget: said apart.
+    const unmeasured = rows.length - bad.length - within;
+    const noun = load ? "endpoint" : "call";
+    const limit = load ? "the load check's limits" : "their time budget";
+    const text = bad.length
+        ? `${counted(bad.length, noun)} of ${rows.length} ${load ? "did not hold up under the load check" : bad.length === 1 ? "was over its time budget" : "were over their time budget"}: ${listed(bad.map((r) => r.endpoint))}${unmeasured ? `; ${unmeasured} not measured` : ""}.`
+        : !unmeasured
+          ? `All ${counted(rows.length, noun)} stayed within ${limit}.`
+          : `${counted(within, noun)} of ${rows.length} stayed within ${load ? limit : within === 1 ? "its time budget" : limit}; ${unmeasured} not measured.`;
     return {
         id,
         kind: "results",
         title,
-        claims: cited("fact", bad.length ? `${counted(bad.length, load ? "endpoint" : "call")} of ${rows.length} ${load ? "did not hold up under the load check" : "was over its time budget"}: ${listed(bad.map((r) => r.endpoint))}.` : `All ${counted(rows.length, load ? "endpoint" : "call")} stayed within ${load ? "the load check's limits" : "their time budget"}.`, [...new Set(rows.flatMap((r) => refsOf(ev, r, r.endpoint)))]),
+        claims: cited("fact", text, [...new Set(rows.flatMap((r) => refsOf(ev, r, r.endpoint)))]),
         table: {
             columns: [{ key: "endpoint", label: "Endpoint" }, { key: "measured", label: "Measured" }, { key: "verdict", label: "Result" }],
             rows: rows.map((r) => ({ cells: { endpoint: r.endpoint, measured: r.metrics.map((s) => `${s.metric} ${fmt(s)}${s.budget !== undefined ? ` / ${fmtBudget(s)}` : ""}`).join(", ") || null, verdict: r.verdict === "within" ? "Within" : r.verdict === "over" ? firstLine(r.note, 160) || "Over" : "Not measured" }, evidence: refsOf(ev, r, r.endpoint), tone: r.verdict === "over" ? ("bad" as const) : undefined })),

@@ -34,8 +34,8 @@ export function SlowestPages({ projectId }: { projectId: string }) {
                                 <span className="title">{r.title}</span>
                                 <span className="meta">{r.testKey}</span>
                             </span>
-                            <span className="speed-value">{formatValue(r)}</span>
-                            {r.budget !== null && <span className={`speed-budget ${r.value > r.budget ? "over" : ""}`}>{r.value > r.budget ? `over the ${formatValue({ ...r, value: r.budget })} budget` : "within budget"}</span>}
+                            <span className="speed-value">{formatValue(r, r.budget ?? undefined)}</span>
+                            {r.budget !== null && <span className={`speed-budget ${r.value > r.budget ? "over" : ""}`}>{r.value > r.budget ? `over the ${formatValue({ ...r, value: r.budget }, r.value)} budget` : "within budget"}</span>}
                         </a>
                     </li>
                 ))}

@@ -177,7 +177,10 @@ interface Answers {
     visitor?: GuardedAnswer;
 }
 
-/** The judgement for one designated resource, from the three answers. Pure: no request, no clock. `aOwn`: values seen in A's own resources. */
+/**
+ * The judgement for one designated resource, from the three answers. Pure: no request, no clock. `aOwn`: values seen in A's own, shared
+ * and public resources (the whole answer, when it was not JSON).
+ */
 export function classify(r: DesignatedResource, x: Answers, d: Pick<Designation, "ownerField" | "ownerValueA" | "ownerValueB">, aOwn: ReadonlySet<string>): CheckOutcome {
     const base = { path: r.path, kind: r.kind, owner: r.owner, ...(r.label ? { label: r.label } : {}), status: { ...(x.a ? { a: x.a.status } : {}), ...(x.b ? { b: x.b.status } : {}), ...(x.visitor ? { visitor: x.visitor.status } : {}) } };
     const out = (classification: Classification, reason: string, extra: Partial<CheckOutcome> = {}): CheckOutcome => ({ ...base, classification, reason, ...extra });
@@ -196,6 +199,9 @@ export function classify(r: DesignatedResource, x: Answers, d: Pick<Designation,
     if (r.kind === "list" || r.kind === "search") return classifyList(r, x, d, bJson, out);
 
     if (bJson === undefined) {
+        // The very page A's own or public resources got (a single-page app's start page, which loads the data afterwards) holds nothing of B's.
+        if (x.b.text.trim() && aOwn.has(x.b.text))
+            return out("inconclusive", "B's answer is the same page that A's own or public resources answered with (often a single-page app's start page, which loads the data afterwards), so it shows nothing of B's data. Name the API address that loads the data instead.");
         // Not JSON: only an identical, non-empty answer counts, and only when a visitor does not get the same.
         const same = (y?: GuardedAnswer) => ok(y) && y.text.length >= 20 && y.text === x.b!.text;
         if (same(x.visitor)) return out("visitor-read", "A signed-out visitor got exactly B's answer.", { confidence: "medium" });
@@ -285,7 +291,12 @@ export async function runCrossAccount(i: { targetUrl: string; designation: Desig
             x.a = r.owner === "public" ? undefined : await get("A", r.path);
             if (r.owner === "public") x.visitor = await get("visitor", r.path);
             const own = x.a ?? x.visitor;
-            if (own && ok(own)) for (const v of distinctiveValues(parseJson(own)).keys()) aOwn.add(v);
+            if (own && ok(own)) {
+                const j = parseJson(own);
+                // A page that is not JSON is kept whole: B's resource answering with that same page says nothing about B.
+                if (j === undefined) aOwn.add(own.text);
+                else for (const v of distinctiveValues(j).keys()) aOwn.add(v);
+            }
         }
         outcomes.push(classify(r, x, d, aOwn));
     }

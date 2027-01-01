@@ -170,6 +170,25 @@ describe("accessibility of a phone screen", () => {
         expect(NOT_CHECKED).toMatch(/Text size and colour contrast are not checked/);
     });
 
+    it("a chip cut at the side of a sideways list or of the screen is not a small target; a narrow one inside is", () => {
+        const chips = {
+            width: 360,
+            height: 640,
+            elements: [
+                el(0, { cls: "HorizontalScrollView", clickable: false, scrollable: true, bounds: [0, 100, 360, 164] }),
+                el(1, { text: "Shoes", bounds: [8, 108, 108, 156] }),
+                // the next chip runs past the list's right edge: only 20 dp of it is on the screen
+                el(2, { text: "Jackets", bounds: [340, 108, 360, 156] }),
+                // a chip cut by the left edge of the screen, outside any list
+                el(3, { text: "Hats", bounds: [0, 200, 20, 248] }),
+                // whole but too narrow: still a finding
+                el(4, { text: "i", bounds: [120, 108, 140, 156] }),
+            ],
+        };
+        const r = checkScreenA11y(chips, { screen: "S1", title: "Shop", densityDpi: 160 });
+        expect(r.issues.map((i) => i.message)).toEqual(["The button “i” is 20 × 48 dp; touch targets should be at least 48 × 48 dp"]);
+    });
+
     it("a clean screen has no issues", () => {
         expect(checkScreenA11y({ width: 360, height: 640, elements: [el(0, { text: "Sign in", bounds: [16, 100, 344, 148] })] }, { screen: "S1", title: "Home", densityDpi: 160 }).issues).toEqual([]);
     });

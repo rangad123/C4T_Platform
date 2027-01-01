@@ -39,7 +39,7 @@ interface RatingMeta {
 function Stars({ score }: { score: number }) {
   return (
     <span
-      style={{ display: 'inline-flex', gap: 2, color: 'var(--teal-500, #0b7a6e)' }}
+      style={{ display: 'inline-flex', gap: 2, color: 'var(--text-brand)' }}
       aria-label={`${score} out of 5`}
     >
       {[1, 2, 3, 4, 5].map((n) => (
@@ -58,10 +58,16 @@ function Stars({ score }: { score: number }) {
 export default async function TesterRatingsPage() {
   await requireRole(['TESTER'])
 
-  const { data: ratings, meta } = await serverFetchPage<RatingRow>('ratings/mine', {
-    query: { page: 1, limit: 50 },
-  })
-  const stats = (meta ?? {}) as RatingMeta
+  // A failed read is said on the page. `serverFetchPage` throws, and uncaught
+  // that replaced the whole page with the portal's crash screen.
+  let read: { data: RatingRow[]; meta?: unknown } | null = null
+  try {
+    read = await serverFetchPage<RatingRow>('ratings/mine', { query: { page: 1, limit: 50 } })
+  } catch {
+    read = null
+  }
+  const ratings = read?.data ?? []
+  const stats = (read?.meta ?? {}) as RatingMeta
   const average = typeof stats.average === 'number' ? stats.average : null
 
   return (
@@ -75,14 +81,24 @@ export default async function TesterRatingsPage() {
       <Panel title="Overall">
         <DescriptionList
           items={[
-            { label: 'Average', value: average === null ? 'Not yet rated' : average.toFixed(1) },
-            { label: 'Ratings received', value: String(stats.count ?? ratings.length) },
+            {
+              label: 'Average',
+              value: read === null ? '—' : average === null ? 'Not yet rated' : average.toFixed(1),
+            },
+            {
+              label: 'Ratings received',
+              value: read === null ? '—' : String(stats.count ?? ratings.length),
+            },
           ]}
         />
       </Panel>
 
       <Panel title="Ratings">
-        {ratings.length === 0 ? (
+        {read === null ? (
+          <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
+            Your ratings could not be loaded. Refresh in a moment.
+          </p>
+        ) : ratings.length === 0 ? (
           <EmptyState
             icon="star"
             title="No ratings yet"

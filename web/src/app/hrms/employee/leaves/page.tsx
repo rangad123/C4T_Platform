@@ -122,7 +122,10 @@ export default async function HrEmployeeLeavesPage({
         title="Balance"
         description={`For ${financialYear}. Casual and privilege leave are earned a month at a time, on the 1st, so the balance grows through the year.`}
       >
-        {balances && balances.length > 0 ? (
+        {/* `null` is a failed read, not "none". */}
+        {balances === null ? (
+          <EmptyState icon="alert-triangle" title="Your leave balance could not be loaded" />
+        ) : balances.length > 0 ? (
           <Table
             ariaLabel="Leave balance"
             columns={balanceColumns}
@@ -173,7 +176,9 @@ export default async function HrEmployeeLeavesPage({
         title="Your requests"
         description="Once approved leave has started, only HR can cancel it."
       >
-        {requests && requests.length > 0 ? (
+        {requests === null ? (
+          <EmptyState icon="alert-triangle" title="Your leave requests could not be loaded" />
+        ) : requests.length > 0 ? (
           <Table
             ariaLabel="Leave requests"
             columns={requestColumns}

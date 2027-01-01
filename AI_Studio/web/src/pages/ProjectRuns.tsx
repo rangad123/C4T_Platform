@@ -5,12 +5,12 @@ import { ScheduledBadge } from "../features/schedules/ScheduledBadge";
 import { DeployBadge } from "../features/triggers/DeployBadge";
 import { RanOnBadge } from "../features/agents/RunsOnLine";
 import { TechnicalDetails } from "../components/TechnicalDetails";
-import { Badge, Callout, EmptyState, ErrorState, JobBadge, ListSkeleton, PageHeader, jobKey } from "../components/ui";
+import { Badge, Button, Callout, EmptyState, ErrorState, JobBadge, ListSkeleton, PageHeader, jobKey } from "../components/ui";
 import { BadgeKey } from "../components/Tooltip";
 import { jobHelp } from "../lib/help";
 import { duration } from "../lib/format";
 import { RelTime } from "../features/runs/RunTime";
-import { friendlyJobErrors, isActive, nothingRan } from "../lib/labels";
+import { describeApiError, friendlyJobErrors, isActive, nothingRan } from "../lib/labels";
 import { useDocumentTitle, useFetch } from "../lib/hooks";
 import { useProjectStream } from "../lib/stream";
 import { LiveBadge } from "../features/live/LiveStatus";
@@ -43,10 +43,16 @@ export function ProjectRuns({ id }: { id: string }) {
                         <BadgeKey label="the run statuses" entries={(jobs.data ?? []).map((j) => (j.cancelled ? { word: "Stopped", text: jobHelp({ status: "FAILED", error: "Cancelled" }) } : jobKey([j])[0]))} />
                     </>
                 }
-                actions={<RunMenu projectId={id} tests={tests.data ?? []} variant="primary" />} />
+                actions={tests.data ? <RunMenu projectId={id} tests={tests.data} variant="primary" /> : undefined} />
             <ProjectTabs id={id} active="runs" count={project.data?.test_count} />
             <div className="stack">
                 <RunStrip projectId={id} />
+                {/* Run counts the project's tests: without them it would offer "All tests (0)" with Start switched off and no reason. */}
+                {tests.error && !tests.data && (
+                    <Callout tone="warning" title="The tests could not be read, so Run is not offered" actions={<Button size="sm" onClick={() => void tests.reload()}>Try again</Button>}>
+                        {describeApiError(tests.error)}
+                    </Callout>
+                )}
             {jobs.loading ? (
                 <ListSkeleton rows={3} />
             ) : jobs.error ? (

@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation'
 import { revalidateHrms } from '@/lib/hrms/revalidate'
 import { requireHrRole } from '@/lib/hrms/hr-session'
 import { hrActionFetch } from '@/lib/hrms/hr-action-fetch'
+import { hrActionDelete } from '@/lib/hrms/hr-action-delete'
 import { ApiError } from '@/lib/api/types'
 import { formTrimmed, formString } from '@/lib/form-data'
 import { combinePhoneFromForm } from '@/lib/phone/combine'
@@ -168,7 +169,7 @@ function sectionPath(id: string, section: string, financialYear: string): string
 export async function updateSalaryStructure(id: string, formData: FormData): Promise<void> {
   await requireHrRole(['ADMIN'])
   const financialYear = formString(formData, 'financialYear')
-  await patchSalary(id, {
+  await patchSalary({
     method: 'PUT',
     path: `hrms/employees/${id}/salary-structure`,
     body: {
@@ -177,6 +178,7 @@ export async function updateSalaryStructure(id: string, formData: FormData): Pro
       hra: formString(formData, 'hra') || '0',
       specialAllowance: formString(formData, 'specialAllowance') || '0',
     },
+    back: sectionPath(id, 'salary', financialYear),
   })
   revalidateHrms(`${BASE}/${id}`)
   redirect(sectionPath(id, 'salary', financialYear))
@@ -192,27 +194,27 @@ export async function updateSalaryStructure(id: string, formData: FormData): Pro
  * this it escaped as an unhandled error and the admin got a crash screen
  * instead of the one line telling them what to do.
  *
- * `back` lets a caller return to the tab the action was fired from; without
- * it the reader lands on Basic details and has to find their way back.
+ * `back` is the tab the action was fired from, so both answers land there.
+ * Without it a refusal ("this request has already been decided") or a
+ * rejected field opened Basic details, and the reader had to find their way
+ * back. Removes go through here too, through `hrActionDelete`: a second press
+ * of Remove is not an error.
  */
-async function patchSalary<T = void>(
-  id: string,
-  request: {
-    method: 'PUT' | 'POST' | 'DELETE'
-    path: string
-    body?: Record<string, unknown>
-    back?: string
-  },
-): Promise<T> {
+async function patchSalary<T = void>(request: {
+  method: 'PUT' | 'POST' | 'DELETE'
+  path: string
+  body?: Record<string, unknown>
+  back: string
+}): Promise<T> {
   try {
+    if (request.method === 'DELETE') return (await hrActionDelete(request.path)) as T
     return await hrActionFetch<T>(request.path, { method: request.method, body: request.body })
   } catch (error) {
     if (!(error instanceof ApiError)) throw error
-    if (error.status === 422) redirect(`${detailPath(id)}?error=rejected`)
+    const joiner = request.back.includes('?') ? '&' : '?'
+    if (error.status === 422) redirect(`${request.back}${joiner}error=rejected`)
     if (error.status >= 400 && error.status < 500) {
-      const back = request.back ?? detailPath(id)
-      const joiner = back.includes('?') ? '&' : '?'
-      redirect(`${back}${joiner}notice=refused&reason=${encodeURIComponent(error.message)}`)
+      redirect(`${request.back}${joiner}notice=refused&reason=${encodeURIComponent(error.message)}`)
     }
     throw error
   }
@@ -220,7 +222,8 @@ async function patchSalary<T = void>(
 
 export async function addOldSalary(id: string, formData: FormData): Promise<void> {
   await requireHrRole(['ADMIN'])
-  await patchSalary(id, {
+  const back = sectionPath(id, 'salary', formString(formData, 'financialYear'))
+  await patchSalary({
     method: 'POST',
     path: `hrms/employees/${id}/old-salaries`,
     body: {
@@ -228,9 +231,10 @@ export async function addOldSalary(id: string, formData: FormData): Promise<void
       fromDate: formString(formData, 'fromDate'),
       toDate: formString(formData, 'toDate'),
     },
+    back,
   })
   revalidateHrms(`${BASE}/${id}`)
-  redirect(sectionPath(id, 'salary', formString(formData, 'financialYear')))
+  redirect(back)
 }
 
 export async function deleteOldSalary(
@@ -239,15 +243,20 @@ export async function deleteOldSalary(
   financialYear: string,
 ): Promise<void> {
   await requireHrRole(['ADMIN'])
-  await hrActionFetch(`hrms/employees/${id}/old-salaries/${oldSalaryId}`, { method: 'DELETE' })
+  const back = sectionPath(id, 'salary', financialYear)
+  await patchSalary({
+    method: 'DELETE',
+    path: `hrms/employees/${id}/old-salaries/${oldSalaryId}`,
+    back,
+  })
   revalidateHrms(`${BASE}/${id}`)
-  redirect(sectionPath(id, 'salary', financialYear))
+  redirect(back)
 }
 
 export async function addMonthlyIncentive(id: string, formData: FormData): Promise<void> {
   await requireHrRole(['ADMIN'])
   const financialYear = formString(formData, 'financialYear')
-  await patchSalary(id, {
+  await patchSalary({
     method: 'POST',
     path: `hrms/employees/${id}/monthly-incentives`,
     body: {
@@ -256,6 +265,7 @@ export async function addMonthlyIncentive(id: string, formData: FormData): Promi
       incentiveTypeId: formString(formData, 'incentiveTypeId'),
       amount: formString(formData, 'amount') || '0',
     },
+    back: sectionPath(id, 'salary', financialYear),
   })
   revalidateHrms(`${BASE}/${id}`)
   redirect(sectionPath(id, 'salary', financialYear))
@@ -267,11 +277,14 @@ export async function deleteMonthlyIncentive(
   financialYear: string,
 ): Promise<void> {
   await requireHrRole(['ADMIN'])
-  await hrActionFetch(`hrms/employees/${id}/monthly-incentives/${incentiveId}`, {
+  const back = sectionPath(id, 'salary', financialYear)
+  await patchSalary({
     method: 'DELETE',
+    path: `hrms/employees/${id}/monthly-incentives/${incentiveId}`,
+    back,
   })
   revalidateHrms(`${BASE}/${id}`)
-  redirect(sectionPath(id, 'salary', financialYear))
+  redirect(back)
 }
 
 // ─── Leaves (admin decides; the employee's own apply/cancel live in the
@@ -281,10 +294,11 @@ export async function decideLeaveRequest(id: string, formData: FormData): Promis
   await requireHrRole(['ADMIN'])
   const financialYear = formString(formData, 'financialYear')
   const requestId = formString(formData, 'requestId')
-  await patchSalary(id, {
+  await patchSalary({
     method: 'POST',
     path: `hrms/employees/${id}/leaves/requests/${requestId}/decide`,
     body: { status: formString(formData, 'status') },
+    back: sectionPath(id, 'leaves', financialYear),
   })
   revalidateHrms(`${BASE}/${id}`)
   redirect(sectionPath(id, 'leaves', financialYear))
@@ -295,7 +309,7 @@ export async function cancelEmployeeLeave(id: string, formData: FormData): Promi
   await requireHrRole(['ADMIN'])
   const financialYear = formString(formData, 'financialYear')
   const requestId = formString(formData, 'requestId')
-  await patchSalary(id, {
+  await patchSalary({
     method: 'POST',
     path: `hrms/employees/${id}/leaves/requests/${requestId}/cancel`,
     back: sectionPath(id, 'leaves', financialYear),
@@ -309,7 +323,7 @@ export async function cancelEmployeeLeave(id: string, formData: FormData): Promi
 export async function addInvestmentDeclaration(id: string, formData: FormData): Promise<void> {
   await requireHrRole(['ADMIN'])
   const financialYear = formString(formData, 'financialYear')
-  await patchSalary(id, {
+  await patchSalary({
     method: 'POST',
     path: `hrms/employees/${id}/investment-declarations`,
     body: {
@@ -318,6 +332,7 @@ export async function addInvestmentDeclaration(id: string, formData: FormData): 
       description: formTrimmed(formData, 'description') || undefined,
       declaredAmount: formString(formData, 'declaredAmount') || '0',
     },
+    back: sectionPath(id, 'investments', financialYear),
   })
   revalidateHrms(`${BASE}/${id}`)
   redirect(sectionPath(id, 'investments', financialYear))
@@ -327,10 +342,11 @@ export async function verifyInvestmentDeclaration(id: string, formData: FormData
   await requireHrRole(['ADMIN'])
   const financialYear = formString(formData, 'financialYear')
   const declarationId = formString(formData, 'declarationId')
-  await patchSalary(id, {
+  await patchSalary({
     method: 'POST',
     path: `hrms/employees/${id}/investment-declarations/${declarationId}/verify`,
     body: { verifiedAmount: formString(formData, 'verifiedAmount') || '0' },
+    back: sectionPath(id, 'investments', financialYear),
   })
   revalidateHrms(`${BASE}/${id}`)
   redirect(sectionPath(id, 'investments', financialYear))
@@ -342,17 +358,20 @@ export async function deleteInvestmentDeclaration(
   financialYear: string,
 ): Promise<void> {
   await requireHrRole(['ADMIN'])
-  await hrActionFetch(`hrms/employees/${id}/investment-declarations/${declarationId}`, {
+  const back = sectionPath(id, 'investments', financialYear)
+  await patchSalary({
     method: 'DELETE',
+    path: `hrms/employees/${id}/investment-declarations/${declarationId}`,
+    back,
   })
   revalidateHrms(`${BASE}/${id}`)
-  redirect(sectionPath(id, 'investments', financialYear))
+  redirect(back)
 }
 
 export async function addMonthlyDeduction(id: string, formData: FormData): Promise<void> {
   await requireHrRole(['ADMIN'])
   const financialYear = formString(formData, 'financialYear')
-  await patchSalary(id, {
+  await patchSalary({
     method: 'POST',
     path: `hrms/employees/${id}/monthly-tax-deductions`,
     body: {
@@ -360,6 +379,7 @@ export async function addMonthlyDeduction(id: string, formData: FormData): Promi
       month: formString(formData, 'month'),
       amount: formString(formData, 'amount') || '0',
     },
+    back: sectionPath(id, 'investments', financialYear),
   })
   revalidateHrms(`${BASE}/${id}`)
   redirect(sectionPath(id, 'investments', financialYear))
@@ -376,7 +396,7 @@ export async function calculateMonthlyDeductions(id: string, formData: FormData)
   await requireHrRole(['ADMIN'])
   const financialYear = formString(formData, 'financialYear')
   const back = sectionPath(id, 'investments', financialYear)
-  const result = await patchSalary<{ created: unknown[]; skipped: string | null }>(id, {
+  const result = await patchSalary<{ created: unknown[]; skipped: string | null }>({
     method: 'POST',
     path: `hrms/employees/${id}/monthly-tax-deductions/calculate`,
     body: { financialYear, month: formString(formData, 'month') },
@@ -395,11 +415,14 @@ export async function deleteMonthlyDeduction(
   financialYear: string,
 ): Promise<void> {
   await requireHrRole(['ADMIN'])
-  await hrActionFetch(`hrms/employees/${id}/monthly-tax-deductions/${deductionId}`, {
+  const back = sectionPath(id, 'investments', financialYear)
+  await patchSalary({
     method: 'DELETE',
+    path: `hrms/employees/${id}/monthly-tax-deductions/${deductionId}`,
+    back,
   })
   revalidateHrms(`${BASE}/${id}`)
-  redirect(sectionPath(id, 'investments', financialYear))
+  redirect(back)
 }
 
 export interface RevealedFinancialDetails {
@@ -432,6 +455,8 @@ export async function revealFinancialDetailsAction(
   } catch (error) {
     if (error instanceof ApiError && error.status === 401)
       return { ok: false, message: 'Incorrect password.' }
+    if (error instanceof ApiError && error.status === 429)
+      return { ok: false, message: 'Too many wrong passwords. Try again in 15 minutes.' }
     return { ok: false, message: 'Could not reveal these details. Try again.' }
   }
 }
@@ -478,7 +503,7 @@ export async function addEmployeeDocument(
 
 export async function removeEmployeeDocument(id: string, documentId: string): Promise<void> {
   await requireHrRole(['ADMIN'])
-  await hrActionFetch(`hrms/employees/${id}/documents/${documentId}`, { method: 'DELETE' })
+  await hrActionDelete(`hrms/employees/${id}/documents/${documentId}`)
   revalidateHrms(`${BASE}/${id}`)
   redirect(documentsPath(id))
 }

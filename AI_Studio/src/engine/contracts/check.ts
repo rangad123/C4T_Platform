@@ -6,10 +6,11 @@
  * on its own), and `loadContractRuntime()` compiles the same text for tests, so the script and the engine agree.
  *
  * Supported: type (incl. integer, and "null" / nullable), enum, required, properties, additionalProperties:false,
- * items, minimum / maximum, minLength / maxLength, pattern, format (date-time, date, email, uuid).
+ * items, minimum / maximum (and exclusive bounds), minLength / maxLength, pattern, format (date-time, date, email, uuid).
  * oneOf / anyOf: the response matches one of the documented forms, or the nearest form's worst difference is reported (Q6);
  * allOf: every part holds. The parser marks a oneOf / anyOf node "x-aitp-lossy" (its own keywords are only the first form's copy,
  * for the readers that need one shape), so only its forms are judged; an older stored node without its forms is skipped.
+ * A type the parser only guessed from the fields ("x-aitp-guessed") allows null: the document names no type.
  *
  * Severity per line: a missing required field or a wrong type breaks clients -> high; a value outside the documented
  * enum / length / range / pattern -> medium; a wrong format or an undocumented extra field (only when the schema
@@ -61,7 +62,7 @@ function contractWalk(value, schema, path, out, depth) {
     if (Array.isArray(schema.allOf)) for (const part of schema.allOf) contractWalk(value, part, path, out, depth + 1);
     const t = contractTypeOf(value);
     const types = [].concat(schema.type || []).filter(Boolean);
-    const nullable = schema.nullable === true || types.indexOf("null") >= 0;
+    const nullable = schema.nullable === true || schema["x-aitp-guessed"] === true || types.indexOf("null") >= 0;
     const named = types.filter((x) => x !== "null");
     if (value === null) {
         if (named.length && !nullable) out.push(["high", path + ": is null, but the documentation says " + named.join(" or ")]);
@@ -93,6 +94,12 @@ function contractWalk(value, schema, path, out, depth) {
     if (t === "integer" || t === "number") {
         if (typeof schema.minimum === "number" && value < schema.minimum) out.push(["medium", path + ": " + value + " is below the documented minimum of " + schema.minimum]);
         if (typeof schema.maximum === "number" && value > schema.maximum) out.push(["medium", path + ": " + value + " is above the documented maximum of " + schema.maximum]);
+        // An exclusive bound is OpenAPI 3.1's number, or 3.0's flag on minimum / maximum: the bound itself is outside the range.
+        const exMin = typeof schema.exclusiveMinimum === "number" ? schema.exclusiveMinimum : schema.exclusiveMinimum === true ? schema.minimum : undefined;
+        const exMax = typeof schema.exclusiveMaximum === "number" ? schema.exclusiveMaximum : schema.exclusiveMaximum === true ? schema.maximum : undefined;
+        // One line per value: the minimum's (or maximum's) own line already says it is out of range.
+        if (typeof exMin === "number" && value <= exMin && !(value < schema.minimum)) out.push(["medium", path + ": " + value + " is not above the documented exclusive minimum of " + exMin]);
+        if (typeof exMax === "number" && value >= exMax && !(value > schema.maximum)) out.push(["medium", path + ": " + value + " is not below the documented exclusive maximum of " + exMax]);
     }
     if (t === "array" && schema.items) {
         for (let i = 0; i < Math.min(value.length, 20); i++) contractWalk(value[i], schema.items, path + "[" + i + "]", out, depth + 1);
@@ -111,7 +118,9 @@ function contractWalk(value, schema, path, out, depth) {
 }
 
 /** Validate a response body against its documented schema; throws one line per mismatch (worst first). */
-function contractAssert(json, schema) {
+function contractAssert(json, schema, status) {
+    // A 204 or 205 answer has no body by definition (a PUT documented "200 with the record, or 204"): there is nothing to compare.
+    if (json === undefined && (status === 204 || status === 205)) return;
     const out = [];
     if (json === undefined) out.push(["high", "response: the body is not JSON, but the documentation describes a JSON body"]);
     else contractWalk(json, schema, "response", out, 0);
@@ -127,7 +136,7 @@ function contractAssert(json, schema) {
 `;
 
 export interface ContractRuntime {
-    contractAssert(json: unknown, schema: unknown): void;
+    contractAssert(json: unknown, schema: unknown, status?: number): void;
 }
 
 let runtime: ContractRuntime | undefined;

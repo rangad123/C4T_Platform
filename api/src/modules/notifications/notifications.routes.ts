@@ -26,8 +26,10 @@ export const notificationsRouter = Router()
  * begin with "sign in", and a token that only ever appears in that person's
  * own inbox is what they have to hand.
  *
- * Both verbs are accepted: a GET here is a person following a link, a POST is
- * Gmail's unsubscribe button pressing it for them.
+ * POST only. Link scanners and mail previews fetch every URL in a message
+ * with GET before a person sees it (RFC 8058 section 1), so a GET that
+ * wrote here turned email off for people who never asked. The web's
+ * `/api/email/unsubscribe` and `/email-preferences` are what post here.
  */
 const unsubscribe: RequestHandler = async (req, res) => {
   const token = typeof req.query.token === 'string' ? req.query.token : ''
@@ -44,7 +46,6 @@ const unsubscribe: RequestHandler = async (req, res) => {
   res.json({ data: { emailNotifications } })
 }
 
-notificationsRouter.get('/unsubscribe', unsubscribe)
 notificationsRouter.post('/unsubscribe', unsubscribe)
 
 notificationsRouter.use(authenticate)
@@ -71,6 +72,20 @@ notificationsRouter.post(
   validate({ params: z.object({ id: z.string().cuid() }) }),
   async (req, res) => {
     res.json({ data: await service.markRead(req.user!.id, param(req, 'id')) })
+  },
+)
+
+/**
+ * Every unread notice of the caller's that points at one record, read because
+ * its page is on screen (a bug opened from an email rather than the bell).
+ * The link is matched exactly and only against the caller's own rows.
+ */
+notificationsRouter.post(
+  '/read-link',
+  validate({ body: z.object({ link: z.string().startsWith('/app/').max(500) }).strict() }),
+  async (req, res) => {
+    const marked = await service.markReadByLink(req.user!.id, (req.body as { link: string }).link)
+    res.json({ data: { marked } })
   },
 )
 

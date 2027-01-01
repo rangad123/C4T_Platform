@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import { api, type PreflightItem, type PreflightResult } from "../../api";
 import { Badge, Button, Callout, LinkButton, ListSkeleton } from "../../components/ui";
 import { friendlyError, type Tone } from "../../lib/labels";
+import { useHere } from "../auth/project-access";
 import { NOT_STARTED_HELP } from "./workspace";
 
 /**
@@ -170,8 +171,16 @@ export const RunBlocker = createContext<PreflightItem | undefined>(undefined);
  * A link that starts a run of the agent, or, while RunBlocker names an item, the same button disabled with why beside it (PF-DRYRUN), so no
  * Run on the page starts a run its checks already refuse. `testId` names the button; its reason is `<testId>-why`, also its element id.
  */
-export function RunAgentLink({ href, icon = Play, size, testId = "run-blocked", children }: { href: string; icon?: LucideIcon; size?: "sm" | "md" | "lg"; testId?: string; children: ReactNode }) {
+export function RunAgentLink({ projectId, href, icon = Play, size, testId = "run-blocked", children }: { projectId: string; href: string; icon?: LucideIcon; size?: "sm" | "md" | "lg"; testId?: string; children: ReactNode }) {
     const blocker = useContext(RunBlocker);
+    // Starting a run needs tests.generate (the server's start and its checks): without it, the reason, not a form that is then refused.
+    const noRun = useHere(projectId).why("ai_studio.tests.generate");
+    if (noRun)
+        return (
+            <Button variant="primary" size={size} icon={icon} disabled tip={noRun} data-testid={testId}>
+                {children}
+            </Button>
+        );
     if (!blocker)
         return (
             <LinkButton href={href} variant="primary" size={size} icon={icon}>

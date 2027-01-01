@@ -18,7 +18,7 @@ import { env } from '@/lib/env'
  * A page cannot answer a POST. `/email-preferences` is the human-facing half
  * — it explains what happened and offers to undo it — and a GET here just
  * redirects there, so a mail client that follows the header URL with GET
- * (some still do) lands somewhere that makes sense.
+ * (some still do) lands on the page's own "Turn emails off" button.
  *
  * ── WHY IT TALKS TO THE API DIRECTLY
  *
@@ -56,19 +56,15 @@ export async function POST(request: Request): Promise<NextResponse> {
 }
 
 /**
- * A person following the same URL. The work is done here rather than on the
- * page so the page stays a plain render with no side effect — a preview
- * fetcher or a link scanner hitting the page must not silently unsubscribe
- * anyone, and several of them do issue GETs.
- *
- * The outcome rides in the query string rather than the token, so the landing
- * page never has to re-do the write to know what happened.
+ * A GET of the same URL changes nothing: it goes to the page that asks.
+ * Anti-spam software fetches the URLs in mail headers on its own, with GET
+ * (RFC 8058 section 1), so a GET that unsubscribed turned email off for
+ * people who never pressed anything. Only the one-click POST above, or the
+ * page's own button, writes.
  */
-export async function GET(request: Request): Promise<NextResponse> {
+export function GET(request: Request): NextResponse {
   const token = new URL(request.url).searchParams.get('token') ?? ''
-  const ok = await unsubscribe(token)
   const destination = new URL('/email-preferences', env.NEXT_PUBLIC_SITE_URL)
-  destination.searchParams.set('state', ok ? 'off' : 'invalid')
-  if (ok) destination.searchParams.set('token', token)
+  if (token) destination.searchParams.set('token', token)
   return NextResponse.redirect(destination, 303)
 }

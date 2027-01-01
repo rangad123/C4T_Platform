@@ -98,6 +98,19 @@ describe("app file checks", () => {
         expect(JSON.stringify(found)).not.toContain("M".repeat(40));
     });
 
+    it("a key stored as a .dex string is found when its length byte is a letter or a digit; a word in code that holds a key's start is not", async () => {
+        // A .dex string is its length (one byte under 128) and then its characters: a 107-character key follows "k", a 56-character one "8".
+        const stripe = "sk_live_" + "A1b2C3d4E5".repeat(10).slice(0, 99);
+        const slack = "xoxb-" + "1234567890".repeat(6).slice(0, 51);
+        const str = (s: string) => String.fromCharCode(s.length) + s + "\0";
+        const dex = Buffer.from(`dex\n035\0${str(stripe)}${str(slack)}${str("risk_test_results_table")}`, "latin1");
+        const found = await checkAppFile(apk(manifest(SAFE_APP), { "classes.dex": new Uint8Array(dex) }));
+        expect(found.map((i) => i.message)).toEqual([
+            "The app file holds what looks like a secret key (sk_l… (107 characters)) in classes.dex. Anyone can read it out of the app: check it, revoke it if it is real, and keep it on a server instead.",
+            "The app file holds what looks like a secret key (xoxb… (56 characters)) in classes.dex. Anyone can read it out of the app: check it, revoke it if it is real, and keep it on a server instead.",
+        ]);
+    });
+
     it("an app file with no manifest is refused in plain words", async () => {
         await expect(checkAppFile(zipSync({ "classes.dex": new Uint8Array(4) }))).rejects.toThrow(/no AndroidManifest\.xml/);
     });

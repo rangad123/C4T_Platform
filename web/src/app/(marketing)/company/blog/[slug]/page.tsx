@@ -143,11 +143,14 @@ export default async function BlogPostPage({
         .catch(() => [])
     : []
 
+  // A retired category keeps its posts but loses its page (a 404), so it is
+  // named in the eyebrow and left out of the trail, which links each crumb.
+  const linkedCategory = post.category && post.category.isActive !== false ? post.category : null
   const breadcrumbTrail = [
     { name: 'Home', path: '/' },
     { name: 'Blog', path: PREFIX },
-    ...(post.category
-      ? [{ name: post.category.name, path: `${PREFIX}/category/${post.category.slug}` }]
+    ...(linkedCategory
+      ? [{ name: linkedCategory.name, path: `${PREFIX}/category/${linkedCategory.slug}` }]
       : []),
     { name: post.title, path: `${PREFIX}/${slug}` },
   ]
@@ -354,11 +357,16 @@ export default async function BlogPostPage({
   )
 }
 
-/** `en-GB` explicitly, not the server's locale — see the note on the same helper elsewhere in this codebase. */
+/**
+ * `en-GB` explicitly, not the server's locale, and India time, not the server's
+ * zone (UTC): a post that goes live at 00:30 IST on the 25th is dated the 25th,
+ * as the schedule form (India time) promised.
+ */
 function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString('en-GB', {
     day: 'numeric',
     month: 'long',
     year: 'numeric',
+    timeZone: 'Asia/Kolkata',
   })
 }

@@ -58,7 +58,7 @@ function Outcome({ projectId }: { projectId: string }) {
                     downloadHref={can("ai_studio.reports.export") ? `/api/projects/${projectId}/outcome/workbook` : null}
                     onDownload={() => void download()}
                     emptyActions={
-                        <RunAgentLink href={routes.newProject({ project: projectId, agent: ID })} icon={Sparkles} testId="outcome-run-blocked">
+                        <RunAgentLink projectId={projectId} href={routes.newProject({ project: projectId, agent: ID })} icon={Sparkles} testId="outcome-run-blocked">
                             Start exploring
                         </RunAgentLink>
                     }

@@ -261,7 +261,9 @@ export function registerSharedIntegrationRoutes(ctx: RouteCtx): void {
         if (Object.keys(fields).length) {
             const secretGiven = isAlertKind(cur.kind) ? typeof fields.url === "string" : typeof fields.token === "string";
             // Validate the settings the connection would end up with; a placeholder stands in for a secret that is kept.
-            const merged = isAlertKind(cur.kind) ? { url: secretGiven ? fields.url : `https://${cur.config.host}/` } : { ...cur.config, ...fields, ...(secretGiven ? {} : { token: "kept" }) };
+            const merged: Record<string, unknown> = isAlertKind(cur.kind) ? { url: secretGiven ? fields.url : `https://${cur.config.host}/` } : { ...cur.config, ...fields, ...(secretGiven ? {} : { token: "kept" }) };
+            // A field sent empty is cleared (a GitHub Enterprise address taken out to go back to github.com), not kept from before.
+            for (const [k, v] of Object.entries(fields)) if (v === "" || v === null) delete merged[k];
             const next = settingsOf(cur.kind, merged);
             if (!secretGiven && targetOf(cur.kind, next.config) !== targetOf(cur.kind, cur.config)) throw new HttpError(400, NEW_SECRET_NEEDED);
             if (next.address) await assertAllowedTarget(next.address);

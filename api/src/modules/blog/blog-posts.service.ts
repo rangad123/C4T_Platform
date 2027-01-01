@@ -118,6 +118,9 @@ function shapePublicListRow(post: PublicPostListRow) {
 
 const postPublicDetailSelect = {
   ...postPublicListSelect,
+  // `isActive` so the page links the category only while its page exists: a
+  // retired category's page is a 404, but its posts stay published.
+  category: { select: { name: true, slug: true, isActive: true } },
   // Harmless to expose publicly — a visitor of a genuinely public post only
   // ever sees `PUBLISHED` here. What it's actually for is the ADMIN preview
   // path below, which reuses this exact select/shape (unlike every other
@@ -256,6 +259,22 @@ async function settleDuePosts(): Promise<void> {
       }),
     ),
   )
+}
+
+/**
+ * Settles due posts BEFORE the read, never alongside it.
+ *
+ * It used to run fire-and-forget next to the read, so the first visitor after
+ * the scheduled time usually got the row still saying SCHEDULED with no
+ * `publishedAt`. The page then showed "Scheduled — preview only", no date, and
+ * a noindex tag — to whoever opened the link the moment it went out.
+ *
+ * A failure is logged and the read goes on: `publicVisibleWhere` still lets a
+ * due post through, so this step is never the reason a page fails. (It used to
+ * be an unhandled rejection, which took the whole API down on a DB blip.)
+ */
+async function settleDuePostsQuietly(): Promise<void> {
+  await settleDuePosts().catch((err: unknown) => logger.error({ err }, 'settleDuePosts failed'))
 }
 
 /** §23 — a post needs a category and a featured image before it may go live. */
@@ -525,12 +544,7 @@ export function buildPublicPostsWhere(query: PublicListPostsQuery): Prisma.BlogP
 }
 
 export async function listPostsPublic(query: PublicListPostsQuery) {
-  // `.catch`, not bare `void` — a rejection here (a blip reaching the
-  // database, most likely) was an UNHANDLED rejection, which crashes the
-  // whole process rather than just this best-effort maintenance step. Found
-  // live: a transient DB hiccup took the entire API down mid-request, not
-  // just this one read.
-  void settleDuePosts().catch((err: unknown) => logger.error({ err }, 'settleDuePosts failed'))
+  await settleDuePostsQuietly()
 
   const where = buildPublicPostsWhere(query)
 
@@ -555,8 +569,7 @@ export async function listPostsPublic(query: PublicListPostsQuery) {
 export async function getPostPublic(
   slug: string,
 ): Promise<{ post: ReturnType<typeof shapePublicDetail>; redirectTo?: string }> {
-  // See the matching note on `listPostsPublic` — `.catch`, not bare `void`.
-  void settleDuePosts().catch((err: unknown) => logger.error({ err }, 'settleDuePosts failed'))
+  await settleDuePostsQuietly()
 
   const direct = await prisma.blogPost.findFirst({
     where: { slug, ...publicVisibleWhere() },

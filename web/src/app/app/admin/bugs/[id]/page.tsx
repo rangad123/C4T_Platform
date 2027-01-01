@@ -1,3 +1,4 @@
+import { MarkReadOnView } from '@/components/admin/communication/MarkReadOnView'
 import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
@@ -60,9 +61,10 @@ const REASON_COPY: Record<string, string> = {
   'no-change': 'Nothing changed. Pick a different value before saving.',
   'note-required':
     'Rejecting a bug, or marking it won’t fix, needs a note explaining the decision.',
-  'duplicate-required': 'Marking a bug as a duplicate needs the id of the bug it duplicates.',
+  'duplicate-required':
+    'Marking a bug as a duplicate needs the reference of the bug it duplicates.',
   'duplicate-target':
-    'That id is not another bug on this project. Copy the id from the earlier bug’s page.',
+    'That is not another bug on this project. Check the reference on the earlier bug’s page.',
   empty: 'Write the comment before posting it.',
   mismatch: 'That reference did not match, so the report was left alone.',
   conflict: 'That move is not legal from the current status. Reload the page and pick again.',
@@ -684,13 +686,13 @@ export default async function BugDetailPage({
                   <Field
                     label="Duplicate of"
                     htmlFor="duplicateOfId"
-                    hint="Required when marking a duplicate. Paste the id of the earlier bug — it must be on this project."
+                    hint="Required when marking a duplicate. Enter the earlier bug’s reference, such as BUG-2026-00417. It must be on this project."
                   >
                     <Input
                       id="duplicateOfId"
                       name="duplicateOfId"
-                      defaultValue={bug.duplicateOfId ?? ''}
-                      placeholder="Bug id"
+                      defaultValue={bug.duplicateOf?.reference ?? bug.duplicateOfId ?? ''}
+                      placeholder="Bug reference"
                       autoComplete="off"
                       spellCheck={false}
                     />
@@ -764,6 +766,8 @@ export default async function BugDetailPage({
         </>
       }
     >
+      {/* Opening the bug reads its notices, as the bell would (see `MarkReadOnView`). */}
+      <MarkReadOnView link={`/app/bugs/${bug.id}`} />
       {section === 'report' ? (
         <>
           {/* ── The report, as filed ───────────────────────────────────────── */}

@@ -19,7 +19,8 @@ const WORDS: Record<L10nFindingRow["severity"], string> = { critical: "Critical"
  * loads the engine's core): a finding it is less than this sure of never fails its build, so the report lists it as one to consider.
  */
 const REVIEW_CONFIDENCE = 0.5;
-const isProblem = (f: L10nFindingRow) => f.confidence >= REVIEW_CONFIDENCE;
+/** A problem: sure enough, and not one the source language shows too (owner 2026-12-25, r9 q29: that one is to consider, not a translation problem). */
+const isProblem = (f: L10nFindingRow) => f.confidence >= REVIEW_CONFIDENCE && !f.sourceToo;
 const pagesOf = (f: L10nFindingRow) => f.where.map((w) => w.page).filter((x): x is string => Boolean(x));
 
 /** The engine's own words for a check (its catalogue: title and how to fix), by detector id without its version; undefined when it has none. */
@@ -140,7 +141,7 @@ export const localizationSections: AgentSectionBuilder<LocalizationOutcome> = {
     }),
     verdict: (o) => {
         if (!o.runs) return "not-run";
-        // A finding the checks are less than half sure of is one to consider, not a problem (compose.ts verdictOf reads the same).
+        // A finding the checks are less than half sure of, or one the source language shows too, is one to consider, not a problem (compose.ts verdictOf reads the same).
         if (o.findings.some(isProblem)) return "problems-found";
         if (!o.pages.length) return o.notes.length ? "not-run" : "incomplete";
         return o.notes.length ? "incomplete" : "no-problems-found";
