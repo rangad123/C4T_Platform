@@ -66,8 +66,13 @@ async function project(status: ProjectStatus, extraBuild = false) {
 const notices = (userId: string, where: Record<string, unknown> = {}) =>
   prisma.notification.findMany({ where: { userId, ...where } })
 
-/** Email is detached from the request; give it time to go out. */
-const settle = () => new Promise((r) => setTimeout(r, 400))
+/** Email is detached from the request: wait until `done` holds, or fail after 10 s. */
+async function waitUntil(done: () => boolean) {
+  for (let waited = 0; !done(); waited += 25) {
+    if (waited > 10_000) throw new Error('the expected email never went out')
+    await new Promise((r) => setTimeout(r, 25))
+  }
+}
 
 const bugReport = (projectId: string, title: string) => ({
   projectId,
@@ -152,19 +157,17 @@ describe('r8-23: the bug-report email throttle', () => {
       sent.filter((m) => m.to === w.customerA.email && m.subject.includes(`"${title}"`)).length
 
     await tActive.post('/v1/bugs', bugReport(one.id, 'First broken page')).expect(201)
-    await settle()
+    await waitUntil(() => mailsAbout(one.title) === 1)
     await tActive.post('/v1/bugs', bugReport(one.id, 'Second broken page')).expect(201)
-    await settle()
+    // Another project is its own conversation. Its mail is sent after the
+    // second one's would have been, so once it is here the second had its turn.
+    await tActive.post('/v1/bugs', bugReport(two.id, 'Third broken page')).expect(201)
+    await waitUntil(() => mailsAbout(two.title) === 1)
     expect(mailsAbout(one.title)).toBe(1)
     // Both notices are still in the app.
     expect(
       await notices(w.customerA.id, { type: 'BUG_REPORTED', title: { contains: one.title } }),
     ).toHaveLength(2)
-
-    // Another project is its own conversation.
-    await tActive.post('/v1/bugs', bugReport(two.id, 'Third broken page')).expect(201)
-    await settle()
-    expect(mailsAbout(two.title)).toBe(1)
   })
 })
 

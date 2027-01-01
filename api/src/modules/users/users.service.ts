@@ -9,6 +9,7 @@ import {
   DEFAULT_SUBADMIN_PERMISSIONS,
   PERMISSIONS,
 } from '../../config/permissions.js'
+import { hasPermission } from '../../middleware/authorize.js'
 import { sendVerificationEmail } from '../auth/auth.service.js'
 import { owedToTester } from '../transactions/transactions.routes.js'
 import {
@@ -412,13 +413,27 @@ export async function changeStatus(
   // order to be reinstated.
   const user = await prisma.user.findFirst({
     where: { id },
-    select: { id: true, role: true, status: true },
+    select: { id: true, role: true, status: true, testerProfile: { select: { status: true } } },
   })
   if (!user) throw new NotFoundError('User')
 
   // Any status change of a Sub-Admin, reinstating included, as for demoting
   // or deleting one (owner decision 46, round 9).
   if (user.role === Role.SUB_ADMIN) assertMayMakeSubAdmin(actor)
+  // This route moves the tester profile too (syncTesterProfileState), so a
+  // move into or out of SUSPENDED needs tester.suspend, the rule the Testers
+  // page applies (owner decision 18, round 7).
+  if (
+    user.testerProfile &&
+    (status === UserStatus.SUSPENDED ||
+      user.status === UserStatus.SUSPENDED ||
+      user.testerProfile.status === TesterStatus.SUSPENDED) &&
+    !hasPermission(actor, PERMISSIONS.TESTER_SUSPEND)
+  ) {
+    throw new ForbiddenError(
+      'Suspending or reinstating a tester needs the tester.suspend permission',
+    )
+  }
   if (user.role === Role.ADMIN && status !== UserStatus.ACTIVE) {
     await assertNotLastAdmin(id)
   }

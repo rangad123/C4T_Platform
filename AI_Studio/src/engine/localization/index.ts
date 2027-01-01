@@ -100,9 +100,11 @@ export function localizationPaths(model: AppModel, o: { maxPages: number; perTyp
     // selectKeyPages leaves account and dashboard pages out of a signed-in crawl, as a visitor's browser cannot open them.
     const from = o.signedIn ? { ...model, authentication: { ...model.authentication, loggedIn: false } } : model;
     const paths = selectKeyPages(from, o.maxPages, o.perTypeScale).map(({ page }) => page.path || "/");
-    // The visitor survey names a page as it found it (/orders/): compared without the trailing slash, as the journeys are.
-    const gated = new Set([...(o.gated ?? [])].map(barePath));
-    return [...new Set(paths)].filter((p) => !o.viaJourney?.has(barePath(p)) && (o.signedIn || !gated.has(barePath(p))));
+    // The visitor survey names a page as it found it (/orders/): compared without the trailing slash, but with its query and hash route,
+    // so a sign-in-only /#/admin does not take / and every other /#/ page with it. A journey's end is a bare path (journeyEndPath).
+    const page = (p: string) => p.replace(/\/+(?=$|[?#])/, "") || "/";
+    const gated = new Set([...(o.gated ?? [])].map(page));
+    return [...new Set(paths)].filter((p) => !o.viaJourney?.has(barePath(p)) && (o.signedIn || !gated.has(page(p))));
 }
 
 /**

@@ -287,6 +287,7 @@ describe("one runner per person", () => {
         const seen = platform.db.get<{ ms: number }>("SELECT last_seen_ms AS ms FROM agents WHERE token_id = ?", tess.runnerId)!.ms;
         platform.db.run("UPDATE agents SET last_seen_ms = ? WHERE token_id = ?", Date.now() - 10 * 60_000, tess.runnerId);
         const made: string[] = [];
+        const requeuedTask = randomUUID();
         try {
             const old = new Date(Date.now() - 1000).toISOString();
             for (let i = 0; i < 9; i++) made.push(insert({ kind: "schedule", id: `s${i}`, ownerId: ids["t-tess"]! }, old));
@@ -295,6 +296,8 @@ describe("one runner per person", () => {
             // Re-queued after a restart or a lost lease (claimed once, its runner task may still run): skipped, never failed, however old.
             const requeued = insert({ kind: "schedule", id: "s-again", ownerId: ids["t-tess"]! }, new Date(Date.now() - QUEUE_MAX_MS - 1000).toISOString());
             platform.db.run("UPDATE generation_jobs SET attempts = 1, started_at = ? WHERE id = ?", new Date(Date.now() - QUEUE_MAX_MS).toISOString(), requeued);
+            // Its task is still queued on the sleeping computer (round 8: a re-queued job with nothing left on the runner gets the queue limit).
+            svc().store.enqueue({ id: requeuedTask, projectId, jobId: requeued, adapterId: "playwright-api", payloadEnc: svc().encrypt({}), files: [], ownerId: ids["t-tess"]! });
             made.push(stale, person, requeued);
             const skip = svc().jobsWaitingForRunner();
             expect(skip.sort()).toEqual([...made.slice(0, 9), requeued].sort());
@@ -309,6 +312,7 @@ describe("one runner per person", () => {
             expect(platform.repo.claimNextJob(60_000, "test-dispatch", ["validate", "variants", "environment"], [])?.id).toBe(requeued);
         } finally {
             platform.db.run("UPDATE agents SET last_seen_ms = ? WHERE token_id = ?", seen, tess.runnerId);
+            platform.db.run("DELETE FROM agent_tasks WHERE id = ?", requeuedTask);
             for (const id of made) platform.db.run("DELETE FROM generation_jobs WHERE id = ?", id);
         }
     });

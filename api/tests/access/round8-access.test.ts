@@ -226,7 +226,9 @@ describe('a manager row does not survive leaving the staff side', () => {
 // ─── Owner decision 21 ──────────────────────────────────────────────────────
 
 describe('a scoped sub-admin cannot assign themselves a project', () => {
-  it('refuses self-assignment outside their projects, and allows assigning someone else', async () => {
+  // Outside their projects the project is not found for them, whoever they
+  // name (PR #65 review, must fix 2); on their own they can assign someone else.
+  it('refuses self-assignment outside their projects, and allows assigning someone else on theirs', async () => {
     const scoped = await makeSubAdmin([
       PERMISSIONS.MANAGER_READ,
       PERMISSIONS.MANAGER_WRITE,
@@ -237,15 +239,20 @@ describe('a scoped sub-admin cannot assign themselves a project', () => {
       managerId: scoped.id,
       projectId: world.projectB.id,
     })
-    expect(self.status).toBe(403)
+    expect(self.status).toBe(404)
     expect(await prisma.managerAssignment.count({ where: { managerId: scoped.id } })).toBe(0)
 
+    await prisma.managerAssignment.create({
+      data: { managerId: scoped.id, projectId: world.projectA.id },
+    })
     const other = await scoped.client.post('/v1/managers/assignments', {
       managerId: world.subAdminLimited.id,
-      projectId: world.projectB.id,
+      projectId: world.projectA.id,
     })
     expect(other.status).toBe(201)
-    await prisma.managerAssignment.deleteMany({ where: { managerId: world.subAdminLimited.id } })
+    await prisma.managerAssignment.deleteMany({
+      where: { managerId: { in: [world.subAdminLimited.id, scoped.id] } },
+    })
   })
 
   it('still lets an unscoped sub-admin assign themselves', async () => {

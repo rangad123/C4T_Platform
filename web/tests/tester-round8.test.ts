@@ -9,19 +9,35 @@ import { isAssignBlocked, type Candidate } from '@/components/admin/assign/types
 
 test('tester.verify alone cannot suspend or reinstate', () => {
   const verifyOnly = { canVerify: true, canSuspend: false }
-  assert.deepEqual(testerStatusChoices('ACTIVE', verifyOnly), ['PENDING', 'ACTIVE'])
-  assert.deepEqual(testerStatusChoices('SUSPENDED', verifyOnly), [])
+  assert.deepEqual(testerStatusChoices('ACTIVE', 'ACTIVE', verifyOnly), ['PENDING', 'ACTIVE'])
+  assert.deepEqual(testerStatusChoices('SUSPENDED', 'SUSPENDED', verifyOnly), [])
 })
 
 test('tester.suspend alone can suspend and reinstate, not verify', () => {
   const suspendOnly = { canVerify: false, canSuspend: true }
-  assert.deepEqual(testerStatusChoices('PENDING', suspendOnly), ['PENDING', 'SUSPENDED'])
-  assert.deepEqual(testerStatusChoices('SUSPENDED', suspendOnly), [
+  assert.deepEqual(testerStatusChoices('PENDING', 'ACTIVE', suspendOnly), ['PENDING', 'SUSPENDED'])
+  assert.deepEqual(testerStatusChoices('SUSPENDED', 'SUSPENDED', suspendOnly), [
     'PENDING',
     'ACTIVE',
     'SUSPENDED',
   ])
-  assert.deepEqual(testerStatusChoices('ARCHIVED', { canVerify: true, canSuspend: true }), [])
+  assert.deepEqual(
+    testerStatusChoices('ARCHIVED', 'ARCHIVED', { canVerify: true, canSuspend: true }),
+    [],
+  )
+})
+
+test('a suspended account needs tester.suspend for any move, as the API rules', () => {
+  // The profile reads PENDING but the account is suspended: the API refuses a
+  // verify-only viewer, so the page offers them nothing.
+  assert.deepEqual(
+    testerStatusChoices('PENDING', 'SUSPENDED', { canVerify: true, canSuspend: false }),
+    [],
+  )
+  assert.deepEqual(
+    testerStatusChoices('PENDING', 'SUSPENDED', { canVerify: false, canSuspend: true }),
+    ['PENDING', 'ACTIVE', 'SUSPENDED'],
+  )
 })
 
 test('a cap refusal shows the API sentence, not "check its status"', () => {

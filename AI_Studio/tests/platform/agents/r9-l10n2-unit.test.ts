@@ -155,6 +155,17 @@ describe("l10nfix2-2, l10nfix2-5: the rows of a live-like run", () => {
     });
 });
 
+describe("review of PR #65: a site whose default language has no prefix", () => {
+    it("/fr/about sent on to /about: the steps open /fr/about, not /fr/", async () => {
+        const r = liveLike();
+        r.scan.config = { ...r.scan.config, url: `${SITE}/`, pages: ["/", "/about"] };
+        r.findings = [langFinding("fr", `${SITE}/about`, "en", "reproduced")];
+        const { job } = await runWith(r);
+        const o = await l10nOutcome.outcome({ p: platform, runs: [job] } as never);
+        expect(o.findings.find((f) => f.locales.includes("fr"))!.steps.at(-1)).toBe(`Go to ${SITE}/fr/about (the site sends the browser on to ${SITE}/about)`);
+    });
+});
+
 describe("l10nfix2-4: the report says what went wrong once", () => {
     it("the run's line and the Outcome's note are one limitation", async () => {
         const { pid, job } = await runWith(liveLike());

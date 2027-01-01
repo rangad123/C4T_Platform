@@ -110,7 +110,9 @@ test('a refused brief save shows the API sentence, not "try again"', async () =>
 
 test('Settings: an unreadable build shows no on/off state and offers no toggle', async () => {
   const page = await tab('DRAFT', 'settings')
-  assert.doesNotMatch(page, /Turn (on|off)/i)
+  // The settings panel itself is there; only the toggle is held back.
+  assert.match(page, /Turning this off hides the extra questions/)
+  assert.doesNotMatch(page, /Turn the extra questions (on|off)/)
   assert.doesNotMatch(page, />Off</)
   assert.doesNotMatch(page, /Fields configured.{0,400}>0</s)
 })

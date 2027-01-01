@@ -271,7 +271,10 @@ function requestedFor(page: string | undefined, locale: string, config: Record<s
     if (s.kind === "path") {
         const [, first = "", ...rest] = u.pathname.split("/");
         if (first.toLowerCase() === locale.toLowerCase()) return undefined;
-        const p = configured([`/${rest.join("/")}${u.search}`, `${u.pathname}${u.search}`]);
+        // The first segment is another language's only when it is a configured locale: /fr/about sent on to /about (the default
+        // language without a prefix) was asked as /fr/about, not /fr/.
+        const other = strings(config.locales).some((l) => l.toLowerCase() === first.toLowerCase());
+        const p = configured(other ? [`/${rest.join("/")}${u.search}`, `${u.pathname}${u.search}`] : [`${u.pathname}${u.search}`]);
         asked = p === undefined ? undefined : `${origin}/${locale}${p}`;
     } else if (s.kind === "query" && typeof s.param === "string") {
         if (u.searchParams.get(s.param) === locale) return undefined;

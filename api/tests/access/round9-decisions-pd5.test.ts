@@ -152,7 +152,7 @@ describe('archiving a whole project (q45)', () => {
       select: { id: true },
     })
 
-    expect((await admin.delete(`/v1/projects/${world.projectA.id}`)).status).toBeLessThan(300)
+    expect((await admin.delete(`/v1/projects/${world.projectA.id}`)).status).toBe(200)
 
     const read = (id: string) =>
       prisma.projectApplication.findUniqueOrThrow({

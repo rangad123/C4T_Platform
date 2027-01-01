@@ -156,41 +156,31 @@ managersRouter.post(
   async (req, res) => {
     const { managerId, projectId } = req.body as z.infer<typeof assignSchema>
 
-    const [manager, project] = await Promise.all([
+    const user = req.user!
+    const [manager, project, already] = await Promise.all([
       prisma.user.findFirst({
         where: { id: managerId, deletedAt: null, role: { in: [Role.ADMIN, Role.SUB_ADMIN] } },
         select: { id: true },
       }),
+      // A Sub-Admin held to their assigned projects assigns managers only on
+      // those projects, the rule the DELETE below uses. This also stops them
+      // widening their own scope, or another account's they can sign in as.
       prisma.project.findFirst({
-        where: { id: projectId, deletedAt: null },
+        where: {
+          id: projectId,
+          deletedAt: null,
+          ...(isScopedSubAdmin(user) ? { managers: { some: { managerId: user.id } } } : {}),
+        },
         select: { id: true, title: true },
+      }),
+      prisma.managerAssignment.findUnique({
+        where: { managerId_projectId: { managerId, projectId } },
+        select: { managerId: true },
       }),
     ])
 
     if (!manager) throw new BadRequestError('That user is not an admin or sub-admin')
     if (!project) throw new NotFoundError('Project')
-    // A Sub-Admin held to their assigned projects would widen their own scope
-    // by assigning themselves; someone else has to give them a project.
-    if (
-      managerId === req.user!.id &&
-      req.user!.role === Role.SUB_ADMIN &&
-      req.user!.permissions.includes(PERMISSIONS.PROJECT_SCOPE_TO_ASSIGNED)
-    ) {
-      const already = await prisma.managerAssignment.findUnique({
-        where: { managerId_projectId: { managerId, projectId } },
-        select: { id: true },
-      })
-      if (!already) {
-        throw new ForbiddenError(
-          'You are limited to your assigned projects, so you cannot assign yourself to another one',
-        )
-      }
-    }
-
-    const already = await prisma.managerAssignment.findUnique({
-      where: { managerId_projectId: { managerId, projectId } },
-      select: { managerId: true },
-    })
 
     const assignment = await prisma.managerAssignment.upsert({
       where: { managerId_projectId: { managerId, projectId } },
@@ -205,7 +195,7 @@ managersRouter.post(
 
     // Told once, when they become the manager, and not when they assign
     // themselves. Re-sending the form used to tell them again each time.
-    if (!already && managerId !== req.user!.id) {
+    if (!already && managerId !== user.id) {
       await createNotification({
         userId: managerId,
         type: 'PROJECT_ASSIGNED',

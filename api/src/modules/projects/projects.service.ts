@@ -1661,9 +1661,23 @@ export async function respondToAssignment(
     inviter asked of the tester, so the note reached nobody and the inviter's
     instructions vanished from the tester's own page.
   */
-  const updated = await prisma.projectAssignment.update({
-    where: { id: assignment.id },
-    data: { status: response, respondedAt: new Date() },
+  /*
+    Written only while the row is still INVITED, under the seat lock the
+    admin-side writes take: an admin removing the tester at the same moment
+    wins, and the answer is refused as already settled instead of writing
+    ACCEPTED over REMOVED.
+  */
+  const updated = await prisma.$transaction(async (tx) => {
+    await lockProjectSeats(tx, projectId)
+    const { count } = await tx.projectAssignment.updateMany({
+      where: { id: assignment.id, status: AssignmentStatus.INVITED },
+      data: { status: response, respondedAt: new Date() },
+    })
+    const row = await tx.projectAssignment.findUniqueOrThrow({ where: { id: assignment.id } })
+    if (count === 0) {
+      throw new ConflictError(`You have already responded to this invitation (${row.status})`)
+    }
+    return row
   })
 
   await createNotification({

@@ -88,7 +88,9 @@ export function signatureOf(f: Pick<FindingView, "projectId" | "expected" | "req
         check: a && (a.check || a.target) ? `${norm(a.check)}|${norm(a.target)}|${norm(a.value)}` : null,
         actions: upTo.length ? hash(upTo.map((s) => `${s.action}:${norm(s.target)}:${s.url ? pattern(s.url) : ""}`).join("\n")) : null,
         issue: f.issueId ?? null,
-        problem: a?.error?.includes(HEALTH_FAILURE_PREFIX) ? problemLines(a.error).sort().join("\n") || null : null,
+        // Only the template checks: one missing <html lang> on many pages is one issue, while two pages' console errors with the same
+        // line can be two bugs (digits are hidden, so the same message from two components matches).
+        problem: (a?.check === "pageBasics" || a?.check === "noMixedContent") && a.error?.includes(HEALTH_FAILURE_PREFIX) ? problemLines(a.error).sort().join("\n") || null : null,
         error: a?.error ? norm(a.error.split("\n")[0]!.replace(/(["'`]).*?\1/g, "…")) : null,
         page: a?.page ? pattern(a.page) : null,
     };

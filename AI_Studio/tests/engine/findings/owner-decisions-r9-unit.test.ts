@@ -86,6 +86,15 @@ describe("r9-3: a rule check is reproduced only by the same kind of problem", ()
         const a11y = (n: number): Attempt => ({ outcome: "failed", failedStep: 2, check: "a11y", error: `Accessibility audit failed: 1 rule broken\n- color-contrast [serious]: Elements must have sufficient color contrast (${n} nodes: ${Array.from({ length: n }, (_, i) => `.c${i}`).join(", ")})`, requests: [], stack: [] });
         expect(isReproduced(reproduction([a11y(3), a11y(2)].map(parse)))).toBe(true);
     });
+
+    it("the same 500 with a new cart or request id each attempt is still the same (review of PR #65)", () => {
+        const uuid = reproduction([health(["- [high] GET /api/cart/8b1e4c2a-77f0-4d1e-9a3b-0c6e2d5f1a90 returned HTTP 500"]), health(["- [high] GET /api/cart/c3d9af10-2e4b-4a7c-b1d2-9e8f7a6b5c4d returned HTTP 500"])].map(parse));
+        expect(uuid.same).toBe(2);
+        const token = reproduction([health(["- [high] GET /api/session/a3f9c2e81b7d4f returned HTTP 500"]), health(["- [high] GET /api/session/ffe1b2c3d4a5e6 returned HTTP 500"])].map(parse));
+        expect(token.same).toBe(2);
+        // Another endpoint is still another problem.
+        expect(isReproduced(reproduction([health(["- [high] GET /api/cart/8b1e4c2a-77f0-4d1e-9a3b-0c6e2d5f1a90 returned HTTP 500"]), health(["- [high] GET /api/orders/8b1e4c2a-77f0-4d1e-9a3b-0c6e2d5f1a90 returned HTTP 500"])].map(parse)))).toBe(false);
+    });
 });
 
 describe("r9-4: a required field of a novalidate form", () => {
@@ -152,7 +161,7 @@ describe("r9-4: a required field of a novalidate form", () => {
 });
 
 describe("r9-5: one page health problem on several pages is one issue", () => {
-    const pageCheck = (id: string, path: string, lines: string[]): FindingView =>
+    const pageCheck = (id: string, path: string, lines: string[], check = "pageBasics"): FindingView =>
         FindingViewSchema.parse({
             id,
             projectId: "p1",
@@ -164,13 +173,19 @@ describe("r9-5: one page health problem on several pages is one issue", () => {
             expected: { text: "The page has a title, a language, a viewport setting and exactly one main heading", source: "rule:health-check", stated: "explicit" },
             observed: "x",
             steps: [{ action: "navigate", url: path }, { action: "assert" }, { action: "assert" }],
-            attempts: Array.from({ length: 2 }, () => ({ outcome: "failed", failedStep: 3, check: "pageBasics", error: [`${HEALTH_FAILURE_PREFIX} ${lines.length} basic detail missing or wrong on this page`, ...lines].join("\n"), requests: [], stack: [] })),
+            attempts: Array.from({ length: 2 }, () => ({ outcome: "failed", failedStep: 3, check, error: [`${HEALTH_FAILURE_PREFIX} ${lines.length} basic detail missing or wrong on this page`, ...lines].join("\n"), requests: [], stack: [] })),
         });
     const noLang = "- [low] The page does not say its language (no lang on <html>)";
 
     it("groups the same problem on three pages, and keeps a page with other problems apart", () => {
         const groups = dedupe([pageCheck("a", "/", [noLang]), pageCheck("b", "/about", [noLang]), pageCheck("c", "/contact", [noLang]), pageCheck("d", "/faq", [noLang, "- [low] The page has no title"])]);
         expect(groups.map((g) => g.memberIds)).toEqual([["a", "b", "c"], ["d"]]);
+    });
+
+    it("keeps the same console error on two pages apart: it may come from two components (review of PR #65)", () => {
+        const typeError = "- [high] TypeError: Cannot read properties of undefined (reading 'map') (at /static/js/main.js:2)";
+        const groups = dedupe([pageCheck("a", "/cart", [typeError], "noConsoleErrors"), pageCheck("b", "/orders", [typeError], "noConsoleErrors")]);
+        expect(groups.map((g) => g.memberIds)).toEqual([["a"], ["b"]]);
     });
 
     it("its report lists the pages", () => {
