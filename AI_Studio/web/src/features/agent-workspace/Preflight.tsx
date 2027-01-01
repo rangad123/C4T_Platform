@@ -1,7 +1,7 @@
 import { ChevronRight, Play, RefreshCw, type LucideIcon } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { api, type PreflightItem, type PreflightResult } from "../../api";
-import { Badge, Button, Callout, LinkButton, ListSkeleton } from "../../components/ui";
+import { Badge, Button, Callout, Disclosure, LinkButton, ListSkeleton } from "../../components/ui";
 import { friendlyError, type Tone } from "../../lib/labels";
 import { useHere } from "../auth/project-access";
 import { NOT_STARTED_HELP } from "./workspace";
@@ -131,7 +131,14 @@ export function PreflightCheck({ projectId, agentId, onResult }: { projectId: st
             ) : (
                 <>
                     <PreflightVerdict result={result} before />
-                    <PreflightTable result={result} />
+                    {/* Folded when everything is ready, as on a run's page: what the agent found is below it. */}
+                    {result.readiness === "ready" ? (
+                        <Disclosure label="What was checked">
+                            <PreflightTable result={result} />
+                        </Disclosure>
+                    ) : (
+                        <PreflightTable result={result} />
+                    )}
                     {/* On a runner platform the runner checks its browser and the addresses for real when the run starts. */}
                     {!result.items.some((i) => i.site === "executor") && <p className="t-meta">Your runner checks its browser and the application’s address again when the run starts.</p>}
                 </>

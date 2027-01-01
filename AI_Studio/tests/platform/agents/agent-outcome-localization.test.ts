@@ -230,6 +230,51 @@ describe("the same problem on many pages, and the latest run's notes (owner deci
     });
 });
 
+describe("text that does not fit, as problems", () => {
+    const cut = (locale: string, page: string, text: string, over: Record<string, unknown> = {}) => ({ ...clone().findings[1], detector: "checks/overflow@1", subcategory: "ellipsis-truncation", severity: "minor", confidence: 0.9, locale, page: `http://127.0.0.1:4100/${locale}${page}`, element: "#search > span", description: `Text is truncated with an ellipsis (text-overflow: ellipsis). "${text}"`, actual: "scrollWidth 200 vs clientWidth 47, scrollHeight 17 vs clientHeight 17", fingerprint: `${locale}${page}${text}`.replace(/[^a-z]/gi, "").padEnd(32, "0").slice(0, 32), ...over });
+
+    it("one narrow button in every language is one row that leads with the source language's text and names the others", async () => {
+        const o = await oneRun("Search button", (r) => {
+            r.findings = [cut("de", "/", "Suchen oder fragen"), cut("en", "/", "Search or ask"), cut("de", "/about", "Suchen oder fragen"), cut("en", "/about", "Search or ask")];
+        });
+        expect(o.findings).toHaveLength(1);
+        expect(o.findings[0]).toMatchObject({ title: "Text is cut short: “Search or ask” and 1 more", locales: ["en", "de"], sourceToo: true, quiet: false, severity: "minor" });
+        expect(o.findings[0]!.examples.map((e) => [e.text, e.locale])).toEqual([["Search or ask", "en"], ["Suchen oder fragen", "de"]]);
+        expect(o.findings[0]!.where.map((w) => w.route).sort()).toEqual(["/", "/about"]);
+        expect(o.findings[0]!.fix).toMatch(/^Let the container grow/);
+    });
+
+    it("on a page where the source language's text fits, the cut-off translation is its own row, before what the source shows too", async () => {
+        const o = await oneRun("Fits in English", (r) => {
+            r.findings = [cut("de", "/", "Suchen oder fragen"), cut("en", "/", "Search or ask"), cut("de", "/about", "Jetzt suchen oder fragen")];
+        });
+        expect(o.findings.map((f) => [f.title, f.locales, f.sourceToo])).toEqual([
+            ["Text is cut short: “Jetzt suchen oder fragen”", ["de"], false],
+            ["Text is cut short: “Search or ask” and 1 more", ["en", "de"], true],
+        ]);
+    });
+
+    it("a place with no room for longer text is listed last, is not counted, and leaves its page checked", async () => {
+        const o = await oneRun("Only a prediction", (r) => {
+            r.findings = [cut("en", "/", "x", { detector: "checks/predictive-overflow@1", subcategory: "predicted-clipping", severity: "major", description: 'With text 40% longer, "All categories" would be clipped.', actual: "new overflow 58px horizontal" })];
+        });
+        expect(o.findings).toMatchObject([{ title: "No room for longer text: “All categories”", quiet: true, severity: "info" }]);
+        expect(module.headline(o)).toMatch(/^Nothing to review/);
+        expect(o.pages.flatMap((p) => Object.values(p.cells)).every((c) => c.status === "checked")).toBe(true);
+    });
+
+    it("a report saved before hidden boxes were left out reads without them; a few pixels over is kept, apart and not counted", async () => {
+        const o = await oneRun("Older report", (r) => {
+            r.findings = [
+                cut("de", "/", "Zum Inhalt", { subcategory: "clipped-by-ancestor", description: 'Text extends past an ancestor with overflow: hidden and is cut off. "Zum Inhalt"', actual: "text box -8..39 x 83..120 exceeds .visually-hidden clip box 15..16 x 86..118" }),
+                cut("de", "/", "Hinweis", { subcategory: "text-overflow", description: 'Text spills out of its box. "Hinweis"', actual: "scrollWidth 684 vs clientWidth 684, scrollHeight 19 vs clientHeight 16" }),
+            ];
+        });
+        expect(o.findings).toMatchObject([{ title: "Text is a few pixels taller than its box: “Hinweis”", quiet: true }]);
+        expect(o.pages.find((p) => p.page === "/")!.cells.de).toEqual({ status: "checked", findings: 0 });
+    });
+});
+
 describe("reading the report's own words", () => {
     it("a page address is its path and query; a scope is detector, language, page and an optional viewport", () => {
         expect(pageName("http://127.0.0.1:4100/de/about?x=1#top")).toBe("/de/about?x=1");

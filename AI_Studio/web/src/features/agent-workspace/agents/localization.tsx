@@ -1,8 +1,8 @@
-import { ArrowLeft, Languages, Sparkles } from "lucide-react";
+import { ArrowLeft, ChevronRight, Languages, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { artifactUrl, type Job } from "../../../api";
 import { BadgeKey } from "../../../components/Tooltip";
-import { Badge, Button, Callout, EmptyState, ErrorState, ListSkeleton } from "../../../components/ui";
+import { Badge, Button, Callout, Disclosure, EmptyState, ErrorState, ListSkeleton } from "../../../components/ui";
 import type { Tone } from "../../../lib/labels";
 import { isActive } from "../../../lib/labels";
 import { useFetch, useOnFinish } from "../../../lib/hooks";
@@ -22,6 +22,10 @@ interface Finding {
     id: string;
     jobId: string;
     title: string;
+    /** What it means to a reader of the page, when the title does not say it all. */
+    what: string | null;
+    /** What to do about it: the check's own advice. */
+    fix: string | null;
     detector: string;
     category: string;
     severity: Sev;
@@ -35,6 +39,10 @@ interface Finding {
     locales: string[];
     /** The source language shows it too: not caused by the translation. */
     sourceToo: boolean;
+    /** A reader most likely sees nothing wrong today: a few pixels over, or only with longer text. */
+    quiet: boolean;
+    /** The texts that do not fit, once per text and language. */
+    examples: Array<{ text: string; locale: string; page: string | null; element: string | null }>;
     element: string | null;
     expected: string;
     actual: string;
@@ -58,7 +66,7 @@ interface Outcome {
 
 const CELL: Record<Cell["status"], { label: string; tone: Tone; help: string }> = {
     checked: { label: "Checked", tone: "success", help: "The checks ran on this page in this language and found nothing to review." },
-    "to-review": { label: "To review", tone: "warning", help: "The checks found something on this page in this language: it is listed under Findings to review." },
+    "to-review": { label: "To review", tone: "warning", help: "The checks found something on this page in this language: it is listed above." },
 };
 /** Findings are things to look at, never a pass or fail: even a critical one is a warning here. */
 const SEV: Record<Sev, { label: string; tone: Tone }> = {
@@ -85,71 +93,136 @@ const pagesLine = (f: Finding) => {
     return pages.slice(0, PAGES_SHOWN).join(", ") + (pages.length > PAGES_SHOWN ? ` and ${pages.length - PAGES_SHOWN} more` : "");
 };
 
-/** Why a row the source language shows too is listed after the others (agent-outcomes/localization.ts grouped). */
-const sourceTooLine = (f: Pick<Finding, "locales">, source: string | null): string =>
-    f.locales.length === 1 && f.locales[0] === source ? `Seen in the source language (${source}) itself, so the translation did not cause it.` : `Also in the source language${source ? ` (${source})` : ""}, so the translation did not cause it: more likely the page's own layout.`;
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** Pictures and texts shown when a problem opens; the rest are under its technical details, up to EXAMPLES_SHOWN texts. */
+const SHOTS_SHOWN = 2;
+const TEXTS_SHOWN = 6;
+const EXAMPLES_SHOWN = 50;
 
-/** One finding to review: page, language, element, what was expected and what was seen, the evidence and its pictures. */
-function FindingItem({ f, source }: { f: Finding; source: string | null }) {
+/** One problem: closed, what it is and where; open, what it means, what to do and a picture; under that, what an engineer needs to find it. */
+function FindingItem({ f }: { f: Finding }) {
+    const alt = `${f.where.length > 1 ? "One of its pages" : (f.page ?? "The page")} in ${f.locale}`;
+    const shots = (ids: string[]) => (
+        <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
+            {ids.map((s) => (
+                <Shot key={s} id={s} alt={alt} />
+            ))}
+        </div>
+    );
     return (
-        <li className="stack-sm" style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: 12 }} data-testid="l10n-finding">
-            <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
-                <strong style={{ overflowWrap: "anywhere" }}>{f.title}</strong>
-                <Badge tone={SEV[f.severity].tone}>{SEV[f.severity].label}</Badge>
-                <span className="t-meta">{cap(f.confidenceLabel)} confidence</span>
-            </div>
-            <dl className="ws-inputs">
-                <dt>{f.where.length > 1 ? `Pages (${f.where.length})` : "Page"}</dt>
-                <dd className="mono" style={{ overflowWrap: "anywhere" }}>
-                    {f.where.length > 1 ? pagesLine(f) : (f.page ?? "No page named")}
-                </dd>
-                <dt>{f.locales.length > 1 ? `Languages (${f.locales.length})` : "Language"}</dt>
-                <dd>{f.locales.join(", ")}</dd>
-                {f.element && (
-                    <>
-                        <dt>Element</dt>
-                        <dd className="mono" style={{ overflowWrap: "anywhere" }}>
-                            {f.element}
-                        </dd>
-                    </>
-                )}
-                <dt>Expected</dt>
-                <dd>{f.expected}</dd>
-                <dt>Actual</dt>
-                <dd>{f.actual}</dd>
-            </dl>
-            {f.sourceToo && (
-                <p className="t-secondary" style={{ margin: 0 }} data-testid="l10n-source-too">
-                    {sourceTooLine(f, source)}
-                </p>
-            )}
-            {f.evidence.length > 0 && (
-                <ul className="t-secondary" style={{ margin: 0, paddingLeft: 20 }} aria-label="Evidence">
-                    {f.evidence.map((e, n) => (
-                        <li key={n} style={{ overflowWrap: "anywhere" }}>
-                            {e.summary}
-                        </li>
-                    ))}
-                </ul>
-            )}
-            {f.steps.length > 0 && (
-                <ol className="t-secondary" style={{ margin: 0, paddingLeft: 20 }} aria-label="Steps to see it again">
-                    {f.steps.map((s, n) => (
-                        <li key={n} style={{ overflowWrap: "anywhere" }}>
-                            {s}
-                        </li>
-                    ))}
-                </ol>
-            )}
-            {f.shots.length > 0 && (
-                <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
-                    {f.shots.map((s) => (
-                        <Shot key={s} id={s} alt={`${f.where.length > 1 ? "One of its pages" : (f.page ?? "The page")} in ${f.locale}`} />
-                    ))}
+        <li style={{ borderTop: "1px solid var(--border-subtle)" }} data-testid="l10n-finding">
+            <details className="disclosure">
+                <summary>
+                    <ChevronRight size={16} className="chev" aria-hidden style={{ flexShrink: 0 }} />
+                    <span style={{ flex: 1, minWidth: 0 }}>
+                        <span style={{ display: "block", color: "var(--text-primary)", overflowWrap: "anywhere" }}>{f.title}</span>
+                        <span className="t-meta">
+                            {f.locales.join(", ")} · {plural(f.where.length, "page")}
+                            {f.confidenceLabel === "low" && " · Low confidence"}
+                        </span>
+                    </span>
+                    {!f.quiet && <Badge tone={SEV[f.severity].tone}>{SEV[f.severity].label}</Badge>}
+                </summary>
+                <div className="inner stack-sm">
+                    <p style={{ margin: 0, overflowWrap: "anywhere" }}>{f.what ?? `Expected: ${f.expected}. Found: ${f.actual}.`}</p>
+                    {f.examples.length > 1 && (
+                        <ul style={{ margin: 0, paddingLeft: 20 }} aria-label="The texts">
+                            {f.examples.slice(0, TEXTS_SHOWN).map((e) => (
+                                <li key={`${e.locale}-${e.text}`} style={{ overflowWrap: "anywhere" }}>
+                                    “{e.text}” <span className="t-meta">{e.locale}</span>
+                                </li>
+                            ))}
+                            {f.examples.length > TEXTS_SHOWN && <li className="t-meta">and {f.examples.length - TEXTS_SHOWN} more</li>}
+                        </ul>
+                    )}
+                    {f.fix && (
+                        <p style={{ margin: 0 }}>
+                            <strong>What to do:</strong> {f.fix}
+                        </p>
+                    )}
+                    {f.shots.length > 0 && shots(f.shots.slice(0, SHOTS_SHOWN))}
+                    <Disclosure label="Technical details">
+                        <div className="stack-sm">
+                            <dl className="ws-inputs">
+                                <dt>{f.where.length > 1 ? `Pages (${f.where.length})` : "Page"}</dt>
+                                <dd className="mono" style={{ overflowWrap: "anywhere" }}>
+                                    {f.where.length > 1 ? pagesLine(f) : (f.page ?? "No page named")}
+                                </dd>
+                                {f.element && (
+                                    <>
+                                        <dt>Element</dt>
+                                        <dd className="mono" style={{ overflowWrap: "anywhere" }}>
+                                            {f.element}
+                                        </dd>
+                                    </>
+                                )}
+                                <dt>Expected</dt>
+                                <dd style={{ overflowWrap: "anywhere" }}>{f.expected}</dd>
+                                <dt>Actual</dt>
+                                <dd style={{ overflowWrap: "anywhere" }}>{f.actual}</dd>
+                                <dt>Confidence</dt>
+                                <dd>{cap(f.confidenceLabel)}</dd>
+                            </dl>
+                            {f.examples.length > 1 && (
+                                <ul className="t-secondary" style={{ margin: 0, paddingLeft: 20 }} aria-label="Where each text is">
+                                    {f.examples.slice(0, EXAMPLES_SHOWN).map((e) => (
+                                        <li key={`${e.locale}-${e.text}`} style={{ overflowWrap: "anywhere" }}>
+                                            “{e.text}” on {e.page ?? "no page named"}: <span className="mono">{e.element ?? "no element named"}</span>
+                                        </li>
+                                    ))}
+                                    {f.examples.length > EXAMPLES_SHOWN && <li>and {f.examples.length - EXAMPLES_SHOWN} more</li>}
+                                </ul>
+                            )}
+                            {f.evidence.length > 0 && (
+                                <ul className="t-secondary" style={{ margin: 0, paddingLeft: 20 }} aria-label="Evidence">
+                                    {f.evidence.map((e, n) => (
+                                        <li key={n} style={{ overflowWrap: "anywhere" }}>
+                                            {e.summary}
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                            {f.steps.length > 0 && (
+                                <ol className="t-secondary" style={{ margin: 0, paddingLeft: 20 }} aria-label="Steps to see it again">
+                                    {f.steps.map((s, n) => (
+                                        <li key={n} style={{ overflowWrap: "anywhere" }}>
+                                            {s}
+                                        </li>
+                                    ))}
+                                </ol>
+                            )}
+                            {f.shots.length > SHOTS_SHOWN && shots(f.shots.slice(SHOTS_SHOWN))}
+                            {f.missingShots > 0 && <span className="t-meta">{f.missingShots === 1 ? "1 picture was" : `${f.missingShots} pictures were`} not kept.</span>}
+                        </div>
+                    </Disclosure>
                 </div>
-            )}
-            {f.missingShots > 0 && <span className="t-meta">{f.missingShots === 1 ? "1 picture was" : `${f.missingShots} pictures were`} not kept.</span>}
+            </details>
         </li>
+    );
+}
+
+function FindingList({ findings }: { findings: Finding[] }) {
+    return (
+        <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+            {findings.map((f) => (
+                <FindingItem key={f.id} f={f} />
+            ))}
+        </ul>
+    );
+}
+
+/** What the last run could not check: how much, and what went wrong only when asked (the sentence is agent-outcomes/localization.ts scanNote). */
+function Note({ text }: { text: string }) {
+    const [said, why] = text.split(" What went wrong: ");
+    return (
+        <Callout tone="warning" title="Not everything was checked">
+            <p style={{ margin: 0 }}>{said}</p>
+            {why && (
+                <Disclosure label="What went wrong">
+                    <p style={{ margin: 0, overflowWrap: "anywhere" }}>{why}</p>
+                </Disclosure>
+            )}
+        </Callout>
     );
 }
 
@@ -167,9 +240,7 @@ function OutcomeBody({ projectId, run }: { projectId: string; run?: string }) {
     const notes = (
         <>
             {o.notes.map((n) => (
-                <Callout key={`${n.jobId}-${n.text}`} tone="warning" title="Not everything was checked">
-                    <p style={{ margin: 0 }}>{n.text}</p>
-                </Callout>
+                <Note key={`${n.jobId}-${n.text}`} text={n.text} />
             ))}
         </>
     );
@@ -198,78 +269,103 @@ function OutcomeBody({ projectId, run }: { projectId: string; run?: string }) {
     const present = [...new Set(o.pages.flatMap((p) => Object.values(p.cells).map((c) => c.status)))];
     // The languages some page was really checked in, as the card and the report count them (agent-outcomes/localization.ts checkedLocales).
     const checkedIn = o.locales.filter((l) => o.pages.some((p) => p.cells[l]));
+    const first = o.findings.filter((f) => !f.quiet && !f.sourceToo);
+    const source = o.findings.filter((f) => !f.quiet && f.sourceToo);
+    const quiet = o.findings.filter((f) => f.quiet);
+    const now = first.length + source.length;
     return (
         <div className="stack" data-testid="l10n-outcome">
-            {progress}
+            {active && progress}
             {notes}
-            <p className="t-secondary" style={{ margin: 0 }} data-testid="l10n-tested">
-                Checked: {o.pages.length === 1 ? "1 page" : `${o.pages.length} pages`} in {checkedIn.length === 1 ? "1 language" : `${checkedIn.length} languages`} ({checkedIn.join(", ")}).
-                {o.baselineLocale ? ` ${o.baselineLocale} is the source language the others are compared with.` : ""} Everything listed is for a person to review; none of it is a failed test.
-            </p>
-            <section className="card card-pad stack-sm" aria-labelledby="l10n-findings" data-testid="l10n-findings">
-                <h3 className="t-card" id="l10n-findings">
-                    Findings to review ({o.findings.length})
-                </h3>
-                {o.findings.length === 0 ? (
-                    <p className="t-meta" style={{ margin: 0 }}>
-                        None. The checks found nothing to look at on the pages they covered.
+            <section className="card card-pad stack" aria-labelledby="l10n-findings" data-testid="l10n-findings">
+                <div className="stack-sm">
+                    <h3 className="t-section" id="l10n-findings" style={{ margin: 0 }}>
+                        {now ? `${plural(now, "thing")} to look at` : "Nothing to look at"}
+                    </h3>
+                    <p className="t-secondary" style={{ margin: 0 }} data-testid="l10n-tested">
+                        Checked: {plural(o.pages.length, "page")} in {plural(checkedIn.length, "language")} ({checkedIn.join(", ")}).
+                        {now ? " Each one is for a person to judge; none of it is a failed test." : ""}
                     </p>
-                ) : (
-                    <ul className="stack-sm" style={{ listStyle: "none", margin: 0, padding: 0 }}>
-                        {o.findings.map((f) => (
-                            <FindingItem key={f.id} f={f} source={o.baselineLocale} />
-                        ))}
-                    </ul>
+                </div>
+                {first.length > 0 && (
+                    <div className="stack-sm" data-testid="l10n-first">
+                        <h4 className="t-card" style={{ margin: 0 }}>
+                            Start here ({first.length})
+                        </h4>
+                        <p className="t-meta" style={{ margin: 0 }}>
+                            Only in a translation{o.baselineLocale ? `: the source language (${o.baselineLocale}) does not show ${first.length === 1 ? "it" : "them"}` : ""}.
+                        </p>
+                        <FindingList findings={first} />
+                    </div>
+                )}
+                {source.length > 0 && (
+                    <div className="stack-sm" data-testid="l10n-source-too">
+                        <h4 className="t-card" style={{ margin: 0 }}>
+                            Also in the source language ({source.length})
+                        </h4>
+                        <p className="t-meta" style={{ margin: 0 }}>
+                            The translation did not cause {source.length === 1 ? "this" : "these"}: look at the page’s own design.
+                        </p>
+                        <FindingList findings={source} />
+                    </div>
+                )}
+                {quiet.length > 0 && (
+                    <div data-testid="l10n-quiet">
+                        <Disclosure label={`Probably fine today (${quiet.length})`}>
+                            <p className="t-meta" style={{ margin: "0 0 12px" }}>
+                                A reader most likely sees nothing wrong here: text a few pixels taller than its box, or a place with no room for the longer text a translation often needs.
+                            </p>
+                            <FindingList findings={quiet} />
+                        </Disclosure>
+                    </div>
                 )}
             </section>
-            {/* Unnamed: the scroll area below carries the heading's name, and two regions may not share one. */}
-            <section className="card card-pad stack-sm" data-testid="l10n-grid">
-                <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
-                    <h3 className="t-card" id="l10n-grid" style={{ margin: 0 }}>
-                        Pages in each language
-                    </h3>
+            <section className="card card-pad" data-testid="l10n-grid">
+                <Disclosure label="Pages in each language">
                     <BadgeKey label="the grid’s words" entries={present.map((s) => ({ word: CELL[s].label, text: CELL[s].help }))} />
-                </div>
-                {/* Wider than a phone with several languages: focusable, so the keyboard can scroll it. */}
-                <div style={{ overflowX: "auto" }} role="region" aria-labelledby="l10n-grid" tabIndex={0} data-testid="l10n-grid-scroll">
-                    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "var(--type-body-sm-size)" }}>
-                        <thead>
-                            <tr>
-                                <th scope="col" style={{ textAlign: "left", padding: 8 }}>
-                                    Page
-                                </th>
-                                {o.locales.map((l) => (
-                                    <th key={l} scope="col" style={{ textAlign: "left", padding: 8, whiteSpace: "nowrap" }}>
-                                        {l}
-                                        {l === o.baselineLocale && <span className="t-meta"> · source</span>}
+                    {/* Wider than a phone with several languages: focusable, so the keyboard can scroll it. */}
+                    <div style={{ overflowX: "auto" }} role="region" aria-label="Pages in each language" tabIndex={0} data-testid="l10n-grid-scroll">
+                        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "var(--type-body-sm-size)" }}>
+                            <thead>
+                                <tr>
+                                    <th scope="col" style={{ textAlign: "left", padding: 8 }}>
+                                        Page
                                     </th>
-                                ))}
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {o.pages.map((p) => (
-                                <tr key={p.page} style={{ borderTop: "1px solid var(--border-subtle)" }}>
-                                    <th scope="row" style={{ textAlign: "left", padding: 8, verticalAlign: "top", minWidth: 112, overflowWrap: "anywhere", fontWeight: "var(--fw-medium)" }}>
-                                        {p.page}
-                                    </th>
-                                    {o.locales.map((l) => {
-                                        const c = p.cells[l];
-                                        return (
-                                            <td key={l} style={{ padding: 8, verticalAlign: "top" }} data-testid={`cell-${l}`}>
-                                                {!c ? (
-                                                    <span className="t-meta">Not checked</span>
-                                                ) : (
-                                                    <Badge tone={CELL[c.status].tone}>{c.status === "to-review" ? `To review (${c.findings})` : CELL[c.status].label}</Badge>
-                                                )}
-                                            </td>
-                                        );
-                                    })}
+                                    {o.locales.map((l) => (
+                                        <th key={l} scope="col" style={{ textAlign: "left", padding: 8, whiteSpace: "nowrap" }}>
+                                            {l}
+                                            {l === o.baselineLocale && <span className="t-meta"> · source</span>}
+                                        </th>
+                                    ))}
                                 </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </div>
+                            </thead>
+                            <tbody>
+                                {o.pages.map((p) => (
+                                    <tr key={p.page} style={{ borderTop: "1px solid var(--border-subtle)" }}>
+                                        <th scope="row" style={{ textAlign: "left", padding: 8, verticalAlign: "top", minWidth: 112, overflowWrap: "anywhere", fontWeight: "var(--fw-medium)" }}>
+                                            {p.page}
+                                        </th>
+                                        {o.locales.map((l) => {
+                                            const c = p.cells[l];
+                                            return (
+                                                <td key={l} style={{ padding: 8, verticalAlign: "top" }} data-testid={`cell-${l}`}>
+                                                    {!c ? (
+                                                        <span className="t-meta">Not checked</span>
+                                                    ) : (
+                                                        <Badge tone={CELL[c.status].tone}>{c.status === "to-review" ? `To review (${c.findings})` : CELL[c.status].label}</Badge>
+                                                    )}
+                                                </td>
+                                            );
+                                        })}
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </Disclosure>
             </section>
+            {/* What a finished run did is of less interest than what it found. */}
+            {!active && progress}
         </div>
     );
 }
@@ -506,4 +602,4 @@ export function LocalePicker({ value, onChange }: { value: LocalizationSettings;
     );
 }
 
-export const view: AgentView = { Outcome, Run, Setup };
+export const view: AgentView = { Outcome, Run, Setup, reportBelow: true };

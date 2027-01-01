@@ -159,7 +159,7 @@ describe("l10nfix-7: one row per problem across languages", () => {
             overflow("fr", "/", ".bluesky", 'Text is cut off. "Bluesky (@firefox.com)"'),
             overflow("en", "/", ".bluesky", 'Text is cut off. "Bluesky (@firefox.com)"'),
             overflow("de", "/about", ".bluesky", 'Text is cut off. "Bluesky (@firefox.com)"'),
-            // A translated heading that spills where the source heading spills too: its own row, but in the source too.
+            // A translated heading that spills where the source heading spills too: one row with both texts, led by the source's, in the source too.
             overflow("de", "/", "h1", 'Text spills out of its box. "Willkommen bei uns"'),
             overflow("en", "/", "h1", 'Text spills out of its box. "Welcome to us"'),
             // Only German: a localization problem.
@@ -173,10 +173,9 @@ describe("l10nfix-7: one row per problem across languages", () => {
         // Most severe first (the missing lang is major, the overflows minor); the rows the source shows too after the others.
         expect(rows).toEqual([
             { title: lang.description, locales: ["de"], pages: ["/about"], sourceToo: false },
-            { title: 'Text spills out of its box. "Gemeinsam schaffen wir das"', locales: ["de"], pages: ["/about"], sourceToo: false },
-            { title: 'Text is cut off. "Bluesky (@firefox.com)"', locales: ["de", "en", "fr"], pages: ["/", "/about"], sourceToo: true },
-            { title: 'Text spills out of its box. "Willkommen bei uns"', locales: ["de"], pages: ["/"], sourceToo: true },
-            { title: 'Text spills out of its box. "Welcome to us"', locales: ["en"], pages: ["/"], sourceToo: true },
+            { title: "Text spills out of its box: “Gemeinsam schaffen wir das”", locales: ["de"], pages: ["/about"], sourceToo: false },
+            { title: "Text spills out of its box: “Bluesky (@firefox.com)”", locales: ["de", "en", "fr"], pages: ["/", "/about"], sourceToo: true },
+            { title: "Text spills out of its box: “Welcome to us” and 1 more", locales: ["de", "en"], pages: ["/"], sourceToo: true },
         ]);
         // The grid still counts each page's own finding in each language.
         expect(o.pages.find((p) => p.page === "/")!.cells).toMatchObject({ de: { findings: 2 }, fr: { findings: 1 }, en: { findings: 2 } });

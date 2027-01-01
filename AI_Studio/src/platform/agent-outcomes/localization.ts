@@ -7,12 +7,12 @@
  *             /en/about are one row. A cell is "checked" (the checks ran there and found nothing) or "to-review" (it has findings). The
  *             newest run that checked a page in a locale decides that cell, so a problem an older run found and a newer run did not see
  *             again is not shown.
- *   findings  one row per problem: the findings of one check on one element with the same words are one row with every page and
- *             language it was seen in (`where`, `locales`), so a missing lang attribute on 12 pages is one row, not 12, and a cut-off label
- *             whose text is the same in every language is one row, not one per language. A row the source language shows too (`sourceToo`)
- *             is not caused by the translation: it is kept, after the others. Each finding is the newest run's
- *             of its fingerprint. A row has severity, confidence, locale, element and the pictures kept. Findings are things to review. They never fail anything: no result here is a pass or a fail of the application. The
- *             engine's own records that a check could not run or could not reach part of a page are notes, not findings.
+ *   findings  one row per problem, not per element, page and language (engine/localization/problems.ts): a narrow button is one row with
+ *             every page, language and text it was seen with. What only a translation shows is first, then what the source language shows
+ *             too (`sourceToo`: not caused by the translation), then what a reader most likely does not see today (`quiet`: a few
+ *             pixels over, or only with longer text; not counted as something to review). Each finding is the newest run's of its fingerprint. Findings are things to review: no
+ *             result here is a pass or a fail of the application. The engine's own records that a check could not run or could not reach
+ *             part of a page are notes, not findings.
  *   notes     the latest run's only (the newest one that ended or saved a report): it saved no readable report, the problems its scan
  *             reported (scan.errors), and content it could not check. An older run's note says nothing about what is shown now.
  *
@@ -20,8 +20,9 @@
  */
 import path from "node:path";
 import { z } from "zod";
+import { DETECTORS } from "../../../vendor/l10n-engine/packages/report/src/catalogue.ts";
 import { routeHash } from "../../engine/discovery/network.js";
-import { sameProblemKey } from "../../engine/localization/settings.js";
+import { isHidden, layoutOf, problemsOf, type Problem } from "../../engine/localization/problems.js";
 import { redactText } from "../../shared/redact-text.js";
 import type { Platform } from "../bootstrap.js";
 import type { Row } from "../db/db.js";
@@ -40,8 +41,12 @@ export interface L10nFindingRow {
     /** The fingerprint of the row's first finding (its most severe, then most sure, page). */
     id: string;
     jobId: string;
-    /** The one-sentence description the engine wrote. */
+    /** The one-sentence description the engine wrote; for text that does not fit, what is wrong in plain words and the text (problems.ts). */
     title: string;
+    /** What it means to a reader of the page; null when the title says it all. */
+    what: string | null;
+    /** What to do about it: the check's own advice. */
+    fix: string | null;
     detector: string;
     category: string;
     severity: L10nSeverity;
@@ -60,6 +65,10 @@ export interface L10nFindingRow {
     locales: string[];
     /** The source language shows it too (this row, or the same check on the same element of the same page): a layout problem, not a translation one. */
     sourceToo: boolean;
+    /** A reader most likely sees nothing wrong today (problems.ts isQuiet): listed, not counted as something to review. */
+    quiet: boolean;
+    /** The texts that do not fit, once per text and language: a row of the same problem on several texts names them. */
+    examples: Array<{ text: string; locale: string; page: string | null; element: string | null }>;
     element: string | null;
     expected: string;
     actual: string;
@@ -228,10 +237,12 @@ function groupRecheck(list: ReadonlyArray<{ page: string | null; line: string }>
     if (new Set(list.map((x) => x.line)).size === 1) return list[0]!.line;
     const pages = (line?: string) => list.filter((x) => (line ? x.line === line : x.line !== RECHECK.reproduced && x.line !== RECHECK.unconfirmed)).map((x) => x.page ?? "(no page)");
     const shown = pages(RECHECK.reproduced).length;
-    const notShown = pages(RECHECK.unconfirmed);
-    const unknown = pages();
+    const notShown = [...new Set(pages(RECHECK.unconfirmed))];
+    const unknown = [...new Set(pages())];
+    // Several elements of one page are places, not pages.
+    const places = new Set(list.map((x) => x.page)).size === list.length ? "pages" : "places";
     return [
-        `Checked again in a new browser window: it showed again on ${shown} of these ${list.length} pages.`,
+        `Checked again in a new browser window: it showed again on ${shown} of these ${list.length} ${places}.`,
         notShown.length ? `It did not show again on ${fewOf(notShown)}, so there it may come and go or depend on timing.` : "",
         unknown.length ? `${fewOf(unknown)} could not be opened again, so whether it shows again there is not known.` : "",
     ].filter(Boolean).join(" ");
@@ -317,7 +328,7 @@ function shotResolver(p: Reader, jobId: string): (ref: string) => string | undef
 
 export async function localizationOutcome(p: Reader, jobs: readonly JobRow[]): Promise<LocalizationOutcome> {
     const rows = new Map<string, GridRow>();
-    const findings = new Map<string, L10nFindingRow>();
+    const findings = new Map<string, Seen>();
     const notes: Array<{ jobId: string; text: string }> = [];
     // The latest run: the newest that ended or saved a report. Only its notes are kept (one still going and saving nothing has none yet).
     let latest: string | undefined;
@@ -383,6 +394,8 @@ export async function localizationOutcome(p: Reader, jobs: readonly JobRow[]): P
             const k = `${page}|${f.locale}`;
             const askedAt = askedKey(f.page, f.locale);
             if (isDecided(k, askedAt) || findings.has(f.fingerprint)) continue;
+            // Also left out when the run is saved (engine/localization/index.ts); here for the reports saved before that.
+            if (isHidden(f)) continue;
             // A check that threw is already one of scan.errors; content the checks could not enter is a gap in what was checked.
             if (f.subcategory === CHECK_ERROR) continue;
             if (f.subcategory === NOT_CHECKED) {
@@ -402,36 +415,21 @@ export async function localizationOutcome(p: Reader, jobs: readonly JobRow[]): P
             // A page the site sent the browser on to: the steps open the address asked for, which is what shows the problem.
             const asked = requestedFor(f.page, f.locale, config);
             const sentOn = asked ? `the site sends the browser on to ${f.page}` : "";
+            cellOf(page, f.locale);
             findings.set(f.fingerprint, {
-                id: f.fingerprint,
+                ...f,
                 jobId: job.id,
-                title: f.description,
-                detector: f.detector,
-                category: f.category,
-                severity: f.severity,
-                confidence: f.confidence,
-                confidenceLabel: confidenceWord(f.confidence),
-                page: pageName(f.page),
+                shownPage: pageName(f.page),
                 route: page === "(no page)" ? null : page,
-                where: [],
-                locale: f.locale,
-                locales: [],
-                sourceToo: false,
-                element: f.element ?? null,
-                expected: f.expected,
-                actual: f.actual,
                 evidence: [
                     ...(asked ? [{ kind: "redirect", summary: `The scan asked for ${asked} in ${f.locale}; ${sentOn}.` }] : []),
                     ...f.evidence.map((e) => ({ kind: e.kind, summary: e.summary })),
-                    ...((r) => (r ? [{ kind: "recheck", summary: r }] : []))(recheckOf(f)),
                 ],
+                recheck: recheckOf(f),
                 steps: asked ? f.reproduction.map((s) => (s === `Go to ${f.page}` ? `Go to ${asked} (${sentOn})` : s)) : f.reproduction,
                 shots,
                 missingShots: missing,
             });
-            const cell = cellOf(page, f.locale);
-            cell.status = "to-review";
-            cell.findings++;
         }
         if (gaps.size) note(job.id, `Some content was not checked: ${fewOf([...gaps])}.`);
         for (const k of now) decided.add(k);
@@ -441,53 +439,94 @@ export async function localizationOutcome(p: Reader, jobs: readonly JobRow[]): P
     // The baseline locale first, the others as the scan listed them.
     const ordered = baselineLocale && locales.includes(baselineLocale) ? [baselineLocale, ...locales.filter((l) => l !== baselineLocale)] : locales;
     const RANK: Record<L10nSeverity, number> = { critical: 0, major: 1, minor: 2, info: 3 };
+    const sorted = [...findings.values()].sort((a, b) => RANK[a.severity] - RANK[b.severity] || b.confidence - a.confidence || a.fingerprint.localeCompare(b.fingerprint));
+    const problems = problemsOf(sorted, baselineLocale);
+    for (const p of problems.filter((x) => !x.quiet))
+        for (const at of new Set(p.members.map((f) => cellOf(f.route ?? "(no page)", f.locale)))) {
+            at.status = "to-review";
+            at.findings++;
+        }
+    const list = problems.map((p) => rowOf(p, baselineLocale));
     return {
         runs: jobs.length,
         locales: ordered,
         baselineLocale,
         pages: [...rows.values()].sort((a, b) => a.page.localeCompare(b.page)),
-        findings: grouped([...findings.values()].sort((a, b) => RANK[a.severity] - RANK[b.severity] || b.confidence - a.confidence || a.id.localeCompare(b.id)), baselineLocale),
+        // What only a translation shows first, then what the source language shows too, then what a reader most likely does not see.
+        findings: [...list.filter((r) => !r.quiet && !r.sourceToo), ...list.filter((r) => !r.quiet && r.sourceToo), ...list.filter((r) => r.quiet)],
         notes,
     };
 }
 
-/**
- * The same problem on several pages or in several languages as one row: one check (its version left out), on one element, with the same
- * words. The first finding (in the order given: most severe, then most sure) is the row; the others add their page, language and pictures.
- * A row the source language shows too goes after the others, in the same order.
- */
-function grouped(sorted: readonly L10nFindingRow[], baseline: string | null): L10nFindingRow[] {
-    const by = new Map<string, L10nFindingRow>();
-    const check = (f: L10nFindingRow) => f.detector.split("@")[0];
-    // Each grouped finding's re-check line, by row: the row says how many showed again when they differ.
-    const rechecks = new Map<L10nFindingRow, Array<{ page: string | null; line: string }>>();
-    const recheckLine = (f: L10nFindingRow) => f.evidence.find((e) => e.kind === "recheck")?.summary;
-    for (const f of sorted) {
-        const k = sameProblemKey({ ...f, description: f.title });
-        let row = by.get(k);
-        const line = recheckLine(f);
-        if (!row) {
-            row = { ...f, where: [{ page: f.page, route: f.route }], locales: [f.locale], shots: [...f.shots] };
-            by.set(k, row);
-            rechecks.set(row, line ? [{ page: f.page, line }] : []);
-            continue;
-        }
-        if (line) rechecks.get(row)!.push({ page: f.page, line });
-        // One page in two languages is one page: /de/about and /fr/about are both /about.
-        if (!row.where.some((w) => (w.route ?? w.page) === (f.route ?? f.page))) row.where.push({ page: f.page, route: f.route });
-        if (!row.locales.includes(f.locale)) row.locales.push(f.locale);
-        for (const s of f.shots) if (!row.shots.includes(s)) row.shots.push(s);
-        row.missingShots += f.missingShots;
-    }
-    // The source language's own findings by check, element and page: a translated text that spills where the source text spills too.
-    const inSource = new Set(sorted.filter((f) => f.locale === baseline).map((f) => JSON.stringify([check(f), f.element, f.route])));
-    const rows = [...by.values()].map((r) => ({
-        ...r,
-        evidence: ((list) => [...r.evidence.filter((e) => e.kind !== "recheck"), ...(list.length ? [{ kind: "recheck", summary: groupRecheck(list) }] : [])])(rechecks.get(r)!),
-        sourceToo: r.locales.includes(baseline ?? "") || r.where.some((w) => inSource.has(JSON.stringify([check(r), r.element, w.route]))),
-    }));
-    return [...rows.filter((r) => !r.sourceToo), ...rows.filter((r) => r.sourceToo)];
+/** One finding of a run as the outcome reads it. */
+interface Seen extends Omit<z.infer<typeof FindingSchema>, "evidence"> {
+    jobId: string;
+    /** Its page as shown (pageName), and its grid row. */
+    shownPage: string | null;
+    route: string | null;
+    evidence: Array<{ kind: string; summary: string }>;
+    recheck: string | null;
+    steps: string[];
+    shots: string[];
+    missingShots: number;
 }
+
+/**
+ * A problem as one row: its first finding (the most severe, then the most sure; the source language's first when it shows it, as its text
+ * is the one most readers know) with every page, language, text and picture of the others.
+ */
+function rowOf({ members: found, sourceToo, quiet }: Problem<Seen>, baseline: string | null): L10nFindingRow {
+    const members = [...found.filter((m) => m.locale === baseline), ...found.filter((m) => m.locale !== baseline)];
+    const f = members[0]!;
+    const layout = layoutOf(f);
+    // One page in two languages is one page: /de/about and /fr/about are both /about.
+    const where: L10nFindingRow["where"] = [];
+    for (const m of members) if (!where.some((w) => (w.route ?? w.page) === (m.route ?? m.shownPage))) where.push({ page: m.shownPage, route: m.route });
+    const examples = new Map<string, L10nFindingRow["examples"][number]>();
+    for (const m of members) {
+        const text = layoutOf(m)?.text;
+        if (text !== undefined && !examples.has(`${m.locale}|${text}`)) examples.set(`${m.locale}|${text}`, { text, locale: m.locale, page: m.shownPage, element: m.element ?? null });
+    }
+    const texts = new Set([...examples.values()].map((e) => e.text)).size;
+    const rechecks = members.flatMap((m) => (m.recheck ? [{ page: m.shownPage, line: m.recheck }] : []));
+    return {
+        id: f.fingerprint,
+        jobId: f.jobId,
+        title: layout ? `${layout.title}: “${layout.text}”${texts > 1 ? ` and ${texts - 1} more` : ""}` : f.description,
+        what: layout?.what ?? null,
+        fix: adviceOf(f.detector),
+        detector: f.detector,
+        category: f.category,
+        // Never ahead of what a reader does see.
+        severity: quiet ? "info" : found[0]!.severity,
+        confidence: f.confidence,
+        confidenceLabel: confidenceWord(f.confidence),
+        page: f.shownPage,
+        route: f.route,
+        where,
+        locale: f.locale,
+        locales: [...new Set(members.map((m) => m.locale))],
+        sourceToo,
+        quiet,
+        examples: [...examples.values()],
+        element: f.element ?? null,
+        expected: f.expected,
+        actual: f.actual,
+        evidence: [...f.evidence, ...(rechecks.length ? [{ kind: "recheck", summary: groupRecheck(rechecks) }] : [])],
+        steps: f.steps,
+        shots: [...new Set(members.flatMap((m) => m.shots))],
+        missingShots: members.reduce((n, m) => n + m.missingShots, 0),
+    };
+}
+
+/** The engine's own advice for a check (its catalogue), by detector id without its version; null when it has none. */
+function adviceOf(detector: string): string | null {
+    const id = detector.split("@")[0]!;
+    return Object.hasOwn(DETECTORS, id) ? DETECTORS[id]!.fix : null;
+}
+
+/** What a person is asked to look at: not what a reader most likely does not see. */
+export const toReview = (o: Pick<LocalizationOutcome, "findings">): L10nFindingRow[] => o.findings.filter((f) => !f.quiet);
 
 export const outcome: AgentOutcomeModule<LocalizationOutcome> = {
     outcome: (ctx) => localizationOutcome(ctx.p, ctx.runs),
@@ -498,7 +537,7 @@ export const outcome: AgentOutcomeModule<LocalizationOutcome> = {
     headline: (o) => {
         if (!o.pages.length && !o.findings.length) return null;
         const checked = o.pages.filter((p) => Object.keys(p.cells).length).length;
-        return `${o.findings.length ? `${counted(o.findings.length, "finding")} to review` : "Nothing to review"}, ${counted(checked, "page")} in ${counted(checkedLocales(o).length, "language")}`;
+        return `${toReview(o).length ? `${counted(toReview(o).length, "finding")} to review` : "Nothing to review"}, ${counted(checked, "page")} in ${counted(checkedLocales(o).length, "language")}`;
     },
 };
 
@@ -516,7 +555,8 @@ export async function localizationRunEnd(p: Reader, job: JobRow, stageErrors: re
     if (!o.pages.some((r) => Object.keys(r.cells).length)) return { status: "FAILED", error: `No page could be checked in any language.${errors.length ? ` What went wrong: ${fewOf(errors)}.` : ""}` };
     const partly = scanNote(rep, stageErrors);
     if (partly) return { status: "PARTIALLY_COMPLETED", error: partly.slice(0, 900) };
-    return o.findings.length ? { status: "PARTIALLY_COMPLETED", error: pagesCheckedNote(o.findings.length) } : { status: "COMPLETED" };
+    const n = toReview(o).length;
+    return n ? { status: "PARTIALLY_COMPLETED", error: pagesCheckedNote(n) } : { status: "COMPLETED" };
 }
 
 /** The locales some page was really checked in, in the outcome's order (a chosen locale whose every page failed to open is not one). */

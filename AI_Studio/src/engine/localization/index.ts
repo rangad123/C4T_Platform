@@ -24,7 +24,8 @@ import type { AppModel } from "../understanding/app-model.js";
 import { isPrivateHost } from "../../platform/http/net-guard.js";
 import { maskText } from "../../platform/secrets/redact-text.js";
 import type { StorageState } from "../auth/storage-state.js";
-import { checkLocalizationSettings, isLanguageTag, sameProblemKey, type LocalizationSettings } from "./settings.js";
+import { isHidden, problemsOf } from "./problems.js";
+import { checkLocalizationSettings, isLanguageTag, type LocalizationSettings } from "./settings.js";
 
 export * from "./settings.js";
 
@@ -222,30 +223,16 @@ async function keepPictures(deps: LocalizationDeps, report: ScanReport, outDir: 
     return kept;
 }
 
-/**
- * Without the "text is cut off" findings about text kept for screen readers only (a "Skip to content" link in a 1x1 pixel box): cutting
- * it off is how such a box hides it from sight.
- */
-export function withoutScreenReaderText(report: ScanReport): ScanReport {
-    const tiny = (w: unknown, h: unknown) => typeof w === "number" && typeof h === "number" && w <= 1 && h <= 1;
-    const hidden = (f: ScanReport["findings"][number]) =>
-        f.evidence.some((e) => {
-            const d = (e.data ?? {}) as { clientWidth?: unknown; clientHeight?: unknown; clipRect?: { left: number; right: number; top: number; bottom: number } };
-            if (f.subcategory === "text-clipped") return tiny(d.clientWidth, d.clientHeight);
-            return f.subcategory === "clipped-by-ancestor" && !!d.clipRect && tiny(d.clipRect.right - d.clipRect.left, d.clipRect.bottom - d.clipRect.top);
-        });
-    return { ...report, findings: report.findings.filter((f) => !hidden(f)) };
-}
-
 /** The engine's own records about its coverage (a check that threw, content it could not enter): the outcome's notes, not findings. */
 const ABOUT_THE_SCAN = new Set(["check-error", "not-checked"]);
 
 /**
- * The run log's last line: the findings to review as the Outcome tab counts them (the same problem on several pages or in several
- * languages is one), and every problem the scan reported (not only pages that did not open).
+ * The run log's last line: the problems to review as the Outcome tab counts them (problems.ts), and every problem the scan reported (not
+ * only pages that did not open).
  */
 export function doneEvent(report: ScanReport, pictures: number): EngineEvent {
-    const findings = new Set(report.findings.filter((f) => !ABOUT_THE_SCAN.has(f.subcategory)).map(sameProblemKey)).size;
+    const source = report.scan.config.baselineLocale;
+    const findings = problemsOf(report.findings.filter((f) => !ABOUT_THE_SCAN.has(f.subcategory)), typeof source === "string" ? source : null).filter((p) => !p.quiet).length;
     const errors = report.scan.errors.length;
     return {
         stage: "validation",
@@ -293,7 +280,8 @@ export async function runLocalizationChecks(ctx: EngineContext, deps: Localizati
             if (e instanceof ConfigError) throw new Error(`The localization checks could not start: ${e.problems.map((p) => maskText(p, deps.secrets ?? [])).join("; ").slice(0, 600)}`);
             throw e;
         }
-        const report = withoutScreenReaderText(maskedReport(result.report, deps.secrets ?? []));
+        const masked = maskedReport(result.report, deps.secrets ?? []);
+        const report = { ...masked, findings: masked.findings.filter((f) => !isHidden(f)) };
         const pictures = await keepPictures(deps, report, outDir);
         await deps.sink.saveTextArtifact(L10N_REPORT_KIND, L10N_REPORT_FILE, reportJson(report));
         ctx.emit(doneEvent(report, pictures));

@@ -52,12 +52,6 @@ export const LocalizationSettingsSchema = z
     // The engine matches the source language exactly: "en-us" with "en-US" chosen is "en-US".
     .transform((s) => ({ ...s, baselineLocale: s.locales.find((l) => l.toLowerCase() === s.baselineLocale.toLowerCase()) ?? s.baselineLocale }));
 
-/**
- * What makes findings one row of the Outcome (agent-outcomes/localization.ts grouped): one check (its version left out), on one element,
- * with the same words, whatever the page or language. Here so that the run log (localization/index.ts doneEvent) counts the same rows.
- */
-export const sameProblemKey = (f: { detector: string; category: string; element?: string | null; description: string }): string => JSON.stringify([f.detector.split("@")[0], f.category, f.element ?? null, f.description]);
-
 /** The settings checked, or the first problem as a plain sentence. */
 export function checkLocalizationSettings(raw: unknown): { ok: true; settings: LocalizationSettings } | { ok: false; problem: string } {
     if (raw === undefined || raw === null) return { ok: false, problem: NEEDS_TWO_LOCALES };

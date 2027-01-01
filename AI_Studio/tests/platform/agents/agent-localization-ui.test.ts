@@ -86,6 +86,12 @@ describe("the Localization Testing Agent's page", () => {
         await visit(routes.projectAgent(s.pid, "localization"));
         const findings = page.getByTestId("l10n-finding");
         await pwExpect(findings).toHaveCount(3);
+        // Closed, a problem is its name, languages and pages; opened, what to do; the element and the measurements one fold deeper.
+        await pwExpect(findings.first().getByText("What to do:")).toBeHidden();
+        for (const d of await findings.locator("> details > summary").all()) await d.click();
+        await pwExpect(findings.first().getByText("What to do:")).toBeVisible();
+        await pwExpect(findings.first().getByText("Expected", { exact: true })).toBeHidden();
+        for (const d of await findings.getByText("Technical details").all()) await d.click();
         const lang = findings.filter({ hasText: "no lang attribute" }).first();
         await pwExpect(lang).toContainText("Major");
         await pwExpect(lang).toContainText("/de/about");
@@ -98,6 +104,7 @@ describe("the Localization Testing Agent's page", () => {
         await pwExpect(leaked.locator("img")).toHaveCount(0);
         await pwExpect(leaked).not.toContainText("ana.keller@example.com");
         const grid = page.getByTestId("l10n-grid");
+        await grid.getByText("Pages in each language").first().click();
         expect(await grid.locator("thead th").allTextContents()).toEqual(["Page", "en · source", "de", "fr"]);
         const row = (p: string) => grid.locator("tbody tr", { has: page.locator("th", { hasText: new RegExp(`^${p.replace(/\//g, "\\/")}$`) }) });
         // One row per page (/en/about and /de/about are /about), a cell per language; fr was checked on no page but the home page.
@@ -109,9 +116,13 @@ describe("the Localization Testing Agent's page", () => {
         // Only the latest run's notes (the stopped scan's); the older runs' say nothing about what is shown now.
         await pwExpect(page.getByTestId("l10n-outcome")).toContainText("The scan could not check everything it was asked to.");
         await pwExpect(page.getByTestId("l10n-outcome")).not.toContainText("This run saved no localization report");
-        await pwExpect(page.getByTestId("l10n-outcome")).toContainText("Everything listed is for a person to review; none of it is a failed test.");
+        await pwExpect(page.getByTestId("l10n-outcome")).toContainText("Each one is for a person to judge; none of it is a failed test.");
         await overflow.locator("img").scrollIntoViewIfNeeded();
         await pwExpect.poll(() => overflow.locator("img").evaluate((i) => (i as HTMLImageElement).complete && (i as HTMLImageElement).naturalWidth > 0)).toBe(true);
+        // The report says the same at length: folded below.
+        await pwExpect(page.getByTestId("agent-report")).toBeHidden();
+        await page.getByText("Full report, to read or download").click();
+        await pwExpect(page.getByTestId("agent-report")).toBeVisible();
         await axe("localization outcome");
         await at375();
     });

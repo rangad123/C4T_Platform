@@ -17,6 +17,8 @@ import { view as ux } from "./agents/ux";
 export interface AgentView {
     /** The Outcome tab: this agent's result only (GET /api/projects/:id/workspace/:agentId/outcome). */
     Outcome: ComponentType<{ projectId: string }>;
+    /** Its Outcome already says what to do in a few lines: the report, which says the same at length, is folded below it. */
+    reportBelow?: boolean;
     /** The Runs tab; default: the list of this agent's runs (GET …/workspace/:agentId/runs). */
     Runs?: ComponentType<{ projectId: string }>;
     /** One of its runs (`#/projects/:id/agents/:agentId/runs/:jobId`); default: the run page every project has. */
