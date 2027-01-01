@@ -404,7 +404,7 @@ describe("signed-in speed and visual checks on a real app", () => {
 
     it("keeps the script portable: environment variable names only, and it passes under plain Playwright", async () => {
         expect(scriptText).toContain("async function pageSpeedAssert");
-        expect(scriptText).toContain("storageState()");
+        expect(scriptText).toContain("storageState({ indexedDB: true })");
         expect(scriptText).toContain("process.env.TEST_USERNAME");
         expect(scriptText).toContain("process.env.TEST_PASSWORD");
         expect(scriptText).toContain('"ttfb:500 signed-in"');
