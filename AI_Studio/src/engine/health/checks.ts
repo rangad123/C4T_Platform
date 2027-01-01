@@ -13,7 +13,8 @@
  *                      noFailedRequests already covers). A third-party script's errors are not the page's; a host
  *                      the page's HTML loads a <script src> from (the app's bundle on a CDN) counts as the site's.
  *  - noFailedRequests  requests to the site that failed (network error) or answered HTTP >= 400; the host the page's HTML loads
- *                      its own scripts from counts as the site (the app's bundle and styles on a CDN).
+ *                      its own scripts from counts too, for scripts and styles only (the app's bundle on a CDN); a script of
+ *                      such a host is said as one from another host. What noMixedContent lists is not listed again.
  *                      5xx is "high", 4xx "medium". Aborted requests (navigated away) are ignored, and so is
  *                      a background fetch refused with 401 / 403 (a visitor asking /api/me).
  *  - noBrokenLinks     <a href> to the site on the page (de-duplicated, at most 40, state-changing
@@ -96,7 +97,8 @@ function installHealthCollector(page, origin) {
     // storage host). Read from the HTML as served: a widget a snippet adds later and an embedded frame's scripts stay another site's.
     const scriptHosts = new Set();
     const ownScript = (u) => { try { return isOwn(u) || scriptHosts.has(new URL(u).host); } catch (e) { return false; } };
-    const state = { origin, errors: [], failed: [], insecure: [], reading: [], ownScript };
+    const where = (u) => { try { const p = new URL(u); return (p.host === new URL(origin).host ? "" : p.host) + p.pathname + p.search; } catch (e) { return String(u); } };
+    const state = { origin, errors: [], failed: [], insecure: [], reading: [], ownScript, where };
     // The page the browser was on when something was reported (healthOnlyPage).
     const on = () => { try { return new URL(page.url()).pathname.replace(/\/+$/, "") || "/"; } catch (e) { return ""; } };
     page.on("response", (r) => {
@@ -107,7 +109,6 @@ function installHealthCollector(page, origin) {
             }
         }, () => undefined));
     });
-    const where = (u) => { try { const p = new URL(u); return (p.host === new URL(origin).host ? "" : p.host) + p.pathname + p.search; } catch (e) { return String(u); } };
     page.on("pageerror", (e) => {
         const text = String((e && e.message) || e || "");
         const scripts = String((e && e.stack) || "").match(/https?:\/\/[^\s)]+/g) || [];
@@ -130,7 +131,8 @@ function installHealthCollector(page, origin) {
     });
     // A failure on another host is kept with its address and judged when asserted (ownScript): the host the page's HTML loads its own
     // scripts from (the app's bundle and styles on a CDN) is the site's, but the HTML may not have been read yet when the failure comes.
-    const other = (u) => (isOwn(u) ? {} : { url: u });
+    // Only scripts and styles: a picture or a call of that host may be a vendor's own (a widget missing from HEALTH_WIDGET_URL).
+    const other = (u, request) => (isOwn(u) ? {} : { url: u, type: request.resourceType() });
     page.on("response", (r) => {
         const url = r.url();
         if (r.status() < 400 || HEALTH_NOISE_URL.test(url)) return;
@@ -138,13 +140,13 @@ function installHealthCollector(page, origin) {
         if ((r.status() === 401 || r.status() === 403) && /^(?:fetch|xhr)$/.test(r.request().resourceType())) return;
         // doc: the main frame's own page, which a check through a journey does not count when it is the journey's end (healthOnlyPage).
         const doc = r.request().resourceType() === "document" && r.frame() === page.mainFrame();
-        state.failed.push({ method: r.request().method(), status: r.status(), where: where(url), at: on(), doc, ...other(url) });
+        state.failed.push({ method: r.request().method(), status: r.status(), where: where(url), at: on(), doc, ...other(url, r.request()) });
     });
     page.on("requestfailed", (r) => {
         const url = r.url();
         const reason = (r.failure() && r.failure().errorText) || "network error";
         if (HEALTH_NOISE_URL.test(url) || /ERR_ABORTED|NS_BINDING_ABORTED|cancelled|Load request cancelled/i.test(reason)) return;
-        state.failed.push({ method: r.method(), status: 0, where: where(url), reason, at: on(), ...other(url) });
+        state.failed.push({ method: r.method(), status: 0, where: where(url), reason, at: on(), ...other(url, r) });
     });
     page.on("request", (r) => {
         const url = r.url();
@@ -280,6 +282,18 @@ async function healthBrokenImages(page) {
     return (Array.isArray(found) ? found : []).filter((i) => !HEALTH_NOISE_URL.test(i.src));
 }
 
+/** The http:// resources of a secure page: those it asked for, and those its HTML names (the browser may ask for a picture over https instead). */
+async function healthInsecure(page, health) {
+    if (!/^https:/i.test(page.url())) return [];
+    const dom = await page.evaluate(() => {
+        const attrs = [["img[src]", "src"], ["script[src]", "src"], ["iframe[src]", "src"], ["audio[src]", "src"], ["video[src]", "src"], ["source[src]", "src"], ["embed[src]", "src"], ["object[data]", "data"], ["link[rel~=stylesheet][href]", "href"]];
+        const found = [];
+        for (const [sel, attr] of attrs) for (const el of document.querySelectorAll(sel)) { const v = el.getAttribute(attr) || ""; if (/^http:\/\//i.test(v)) found.push(v); }
+        return found;
+    });
+    return [...new Set([...health.insecure, ...dom])].filter((u) => !HEALTH_NOISE_URL.test(u));
+}
+
 /** Run one health check against what the collector has seen. Throws "<prefix> ..." when it fails. */
 async function healthAssert(page, health, check) {
     await healthSettle(page);
@@ -301,18 +315,25 @@ async function healthAssert(page, health, check) {
     } else if (check === "noFailedRequests") {
         await Promise.all(health.reading || []);
         const own = health.ownScript;
+        // Blocked, or asked for over https and not there: the insecure address is the problem, and noMixedContent says so.
+        const insecure = new Set(health.failed.some((f) => !f.status) ? (await healthInsecure(page, health).catch(() => [])).map(health.where) : []);
         const byKey = new Map();
         for (const f of health.failed) {
-            if (f.url && !own(f.url)) continue;
+            if (f.url && !(/^(?:script|stylesheet)$/.test(f.type) && own(f.url))) continue;
+            if (!f.status && insecure.has(f.where)) continue;
             const k = f.method + " " + f.status + " " + f.where;
             const hit = byKey.get(k);
             if (hit) hit.n++; else byKey.set(k, { ...f, n: 1 });
         }
         const list = [...byKey.values()].sort((a, b) => (b.status >= 500) - (a.status >= 500));
         if (list.length === 0) return;
-        healthFail(healthPlural(list.length, "request") + " to this site failed",
-            list.map((f) => "- [" + (f.status >= 500 || f.status === 0 ? "high" : "medium") + "] " + f.method + " " + healthClip(f.where, 100) + " " +
-                (f.status ? "returned HTTP " + f.status : "failed (" + healthClip(f.reason || "network error", 40) + ")") + (f.n > 1 ? " (" + f.n + " times)" : "")));
+        const foreign = (f) => f.type === "script";
+        const scripts = list.filter(foreign).length;
+        const head = [];
+        if (list.length > scripts) head.push(healthPlural(list.length - scripts, "request") + " to this site failed");
+        if (scripts) head.push(healthPlural(scripts, "script") + " from another host did not load");
+        healthFail(head.join(" and "), list.map((f) => "- [" + (f.status >= 500 || f.status === 0 ? "high" : "medium") + "] " + (foreign(f) ? "Script from another host: " : "") + f.method + " " + healthClip(f.where, 100) + " " +
+            (f.status ? "returned HTTP " + f.status : "failed (" + healthClip(f.reason || "network error", 40) + ")") + (f.n > 1 ? " (" + f.n + " times)" : "")));
     } else if (check === "noBrokenLinks") {
         const urls = await healthLinks(page, health.origin);
         const bad = [];
@@ -339,14 +360,7 @@ async function healthAssert(page, health, check) {
             ...images.map((i) => "- [medium] Image " + (i.alt ? '"' + healthClip(i.alt, 40) + '" (' + healthClip(i.src, 100) + ")" : healthClip(i.src, 100)) + " did not load"),
         ]);
     } else if (check === "noMixedContent") {
-        if (!/^https:/i.test(page.url())) return;
-        const dom = await page.evaluate(() => {
-            const attrs = [["img[src]", "src"], ["script[src]", "src"], ["iframe[src]", "src"], ["audio[src]", "src"], ["video[src]", "src"], ["source[src]", "src"], ["embed[src]", "src"], ["object[data]", "data"], ["link[rel~=stylesheet][href]", "href"]];
-            const found = [];
-            for (const [sel, attr] of attrs) for (const el of document.querySelectorAll(sel)) { const v = el.getAttribute(attr) || ""; if (/^http:\/\//i.test(v)) found.push(v); }
-            return found;
-        });
-        const urls = [...new Set([...health.insecure, ...dom])].filter((u) => !HEALTH_NOISE_URL.test(u));
+        const urls = await healthInsecure(page, health);
         if (urls.length === 0) return;
         healthFail(healthPlural(urls.length, "insecure (http://) resource") + (urls.length === 1 ? " is" : " are") + " loaded on this secure page",
             urls.map((u) => "- [medium] " + healthClip(u, 120)));
@@ -439,7 +453,7 @@ export const HEALTH_BASIS: Record<HealthCheck, string> = {
 /** Which check a failure message came from, judged by its headline (used when no spec is at hand). */
 export function healthCheckOf(message: string): HealthCheck | undefined {
     if (/JavaScript errors? (?:was|were) reported/.test(message)) return "noConsoleErrors";
-    if (/requests? to this site failed/.test(message)) return "noFailedRequests";
+    if (/requests? to this site failed|scripts? from another host did not load/.test(message)) return "noFailedRequests";
     if (/links? on this page (?:is|are) broken|images? on this page did not load/.test(message)) return "noBrokenLinks";
     if (/insecure \(http:\/\/\) resources? (?:is|are) loaded/.test(message)) return "noMixedContent";
     if (/basic details? missing or wrong/.test(message)) return "pageBasics";

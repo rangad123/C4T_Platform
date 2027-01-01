@@ -226,7 +226,7 @@ describe("detectors: no false alarms on common layouts", () => {
         expect(issues.filter((i) => i.kind === "image-scaling").map((i) => i.selector)).toEqual(["#blurred"]);
     });
 
-    it("an SVG picture drawn larger than its own size is not called blurred; the same size as a bitmap still is", async () => {
+    it("an SVG picture drawn larger than its own size is not called blurred, nor stretched when it keeps its proportions in a box of another shape; the same size as a bitmap still is", async () => {
         const issues = await at("svg-image.html", true, (p) => measure(p, { touch: true }));
         expect(issues.filter((i) => i.kind === "image-scaling").map((i) => i.selector)).toEqual(["#bitmap"]);
     });
