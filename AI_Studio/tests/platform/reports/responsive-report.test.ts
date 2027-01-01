@@ -103,7 +103,7 @@ describe("the responsive outcome", () => {
     it("the Workspace card counts only the sizes that ran", async () => {
         const ws = await call(`/api/projects/${s.pid}/workspace`);
         // 5 columns, all of which ran somewhere (tablet portrait ran for /); the blocked run adds nothing.
-        expect(ws.body.agents.find((a: any) => a.id === "responsive-ui").headline).toBe("2 layout issues, 2 pages on 4 screen sizes");
+        expect(ws.body.agents.find((a: any) => a.id === "responsive-ui").headline).toBe("2 layout problems, 2 pages on 4 screen sizes (1 page only partly checked)");
     });
 
     it("a size where nothing ran and a page that never ran are not counted as tested", () => {
@@ -116,7 +116,7 @@ describe("the responsive outcome", () => {
             findings: [],
             notStarted: [],
         };
-        expect(responsiveModule.headline(o)).toBe("No layout issues, 1 page on 1 screen size (1 page not tested)");
+        expect(responsiveModule.headline(o)).toBe("Nothing looks broken on phone, 1 of 2 pages on 1 of 2 screen sizes");
     });
 });
 
@@ -199,7 +199,7 @@ describe("Not a bug on a layout finding", () => {
         expect(cart.dismissed).toContain("The table scrolls inside its own box by design.");
         expect(o.findings.find((f) => f.path === "/")!.dismissed).toBeNull();
         expect(o.pages.find((p) => p.path === "/cart")!.cells["mobile-s"]!.status).toBe("checked");
-        expect(responsiveModule.headline(o)).toMatch(/^1 layout issue \(1 dismissed\)/);
+        expect(responsiveModule.headline(o)).toMatch(/^1 layout problem \(1 marked not a bug\)/);
         const r: AgentReport = (await call(`/api/projects/${s.pid}/workspace/responsive-ui/report?format=json&run=${s.run}`)).body;
         expect(r.findings.map((f) => f.title)).toEqual(["The menu button is too small to tap"]);
 

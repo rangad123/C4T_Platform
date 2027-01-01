@@ -2,7 +2,7 @@ import { ChevronRight, ExternalLink } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
 import { api, artifactUrl } from "../../api";
 import { Modal } from "../../components/Modal";
-import { Badge, Button, Callout } from "../../components/ui";
+import { Badge, Button, Callout, Disclosure } from "../../components/ui";
 import { useHere } from "../auth/project-access";
 import { TRACKER_LABEL, type Integration, type IssueLink } from "../integrations/types";
 import { plural } from "../../lib/format";
@@ -357,7 +357,7 @@ function Finding({ rec, n, projectId, act }: { rec: FindingRecord; n: number; pr
  * likely cause with its label, and the actions the lifecycle allows a person who may change tests: Confirm, Not a bug (with a reason),
  * Split (out of its group) and File issue (to the first connected tracker). Anyone who can open the run can read them. An older run, or
  * one that found nothing, says so in one sentence when the project explores by objectives. A refusal from the server is shown as its
- * sentence.
+ * sentence. On an agent's page the results above say what was found: there the list is folded, under what a person can do in it.
  */
 export function CandidateFindings({ projectId, jobId, agentId, byRules, explores }: { projectId: string; /** One run's findings… */ jobId?: string; /** …or one agent's (its agent page). */ agentId?: string; /** The run's (or the agent's last run's) Job.byRules, for foundBy. */ byRules?: boolean; /** The project explores by objectives. */ explores: boolean }) {
     const got = useFetch<FindingsAnswer>(`/projects/${projectId}/candidate-findings?${jobId ? `job=${encodeURIComponent(jobId)}` : `agent=${encodeURIComponent(agentId ?? "")}`}`);
@@ -380,11 +380,11 @@ export function CandidateFindings({ projectId, jobId, agentId, byRules, explores
             ))}
         </ul>
     );
-    return (
-        <section className="card card-pad stack-sm" aria-labelledby="run-findings-h" data-testid="run-findings">
-            <h2 className="t-section" id="run-findings-h">
-                Findings to check{list.length ? ` (${list.length})` : ""}
-            </h2>
+    // Said only where it explains something missing below: a confirmed bug without a cause, a finding that could be filed.
+    const noCause = codeHost.data?.connected === false && sections.confirmed.some((r) => !r.review.cause);
+    const fileable = write && list.some((r) => !r.review.issue && actionsOf(r, true).fileIssue);
+    const body = (
+        <>
             {got.error ? (
                 <Callout tone="danger" actions={<Button size="sm" onClick={() => void got.reload()}>Try again</Button>}>
                     {describeApiError(got.error)}
@@ -395,21 +395,11 @@ export function CandidateFindings({ projectId, jobId, agentId, byRules, explores
                 </p>
             ) : (
                 <>
-                    <p className="t-secondary">{foundBy(byRules)} Confirmed bugs come first, then findings a person needs to check. {noScripts ? "Each lists the steps of its test." : "Open a finding’s saved test to see what it does."}</p>
-                    {codeHost.data?.connected === false && (
-                        <p className="t-meta" data-testid="run-findings-no-repo">
-                            No likely cause in the code: no code repository is connected. Connect GitHub in <a href={routes.integrations}>Integrations</a>.
-                        </p>
-                    )}
+                    <p className="t-secondary">{foundBy(byRules)}</p>
                     {/* Unread, File issue is not offered: say why, or it looks as if no finding could be filed. */}
-                    {write && trackers.error && !trackers.data && (
+                    {fileable && trackers.error && !trackers.data && (
                         <p className="t-meta" data-testid="run-findings-trackers-unread">
                             File issue is not shown: the project’s issue trackers could not be read. <Button size="sm" variant="ghost" onClick={() => void trackers.reload()}>Try again</Button>
-                        </p>
-                    )}
-                    {write && trackers.data?.length === 0 && (
-                        <p className="t-meta" data-testid="run-findings-no-tracker">
-                            To file a finding as an issue, connect an issue tracker in <a href={routes.projectSettings(projectId, "connections")}>Settings → Connections</a>.
                         </p>
                     )}
                     {sections.confirmed.length > 0 && (
@@ -433,8 +423,37 @@ export function CandidateFindings({ projectId, jobId, agentId, byRules, explores
                             {rows(g.findings)}
                         </details>
                     ))}
+                    {fileable && trackers.data?.length === 0 && (
+                        <p className="t-meta" data-testid="run-findings-no-tracker">
+                            To file a finding as an issue, connect an issue tracker in <a href={routes.projectSettings(projectId, "connections")}>Settings → Connections</a>.
+                        </p>
+                    )}
+                    {noCause && (
+                        <p className="t-meta" data-testid="run-findings-no-repo">
+                            To see the likely cause in the code, connect GitHub in <a href={routes.integrations}>Integrations</a>.
+                        </p>
+                    )}
                 </>
             )}
+        </>
+    );
+    // A list that could not be read stays open: it has Try again, and nothing above says it is missing.
+    if (agentId && !got.error) {
+        const label = `${write ? "Confirm, dismiss or file these problems" : "The evidence for each problem"} (${list.length})`;
+        return (
+            <section aria-label={label} data-testid="run-findings">
+                <Disclosure label={label}>
+                    <div className="stack-sm">{body}</div>
+                </Disclosure>
+            </section>
+        );
+    }
+    return (
+        <section className="card card-pad stack-sm" aria-labelledby="run-findings-h" data-testid="run-findings">
+            <h2 className="t-section" id="run-findings-h">
+                Findings to check{list.length ? ` (${list.length})` : ""}
+            </h2>
+            {body}
         </section>
     );
 }

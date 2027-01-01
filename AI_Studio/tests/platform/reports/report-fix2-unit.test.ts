@@ -77,13 +77,13 @@ const texts = (r: AgentReport) => [r.summary.headline, ...r.summary.claims, ...r
 // ── shapes of the production runs ─────────────────────────────────────────────────────────────────────────────────────────────
 
 const secCheck = (testId: string, area: SecurityOutcome["checks"][number]["area"], result: SecurityOutcome["checks"][number]["result"], extra: Partial<SecurityOutcome["checks"][number]> = {}) =>
-    ({ testId, testKey: `API-0${testId.slice(1)}`, title: `Check ${testId}`, area, layer: "api", result, reason: null, finding: null, severity: null, problems: [], requested: ["GET /"], jobId: RUN, dismissed: null, ...extra }) as SecurityOutcome["checks"][number];
+    ({ testId, testKey: `API-0${testId.slice(1)}`, title: `Check ${testId}`, area, layer: "api", result, reason: null, finding: null, severity: null, problems: [], problemTitle: null, where: [], notAgain: null, requested: ["GET /"], jobId: RUN, dismissed: null, ...extra }) as SecurityOutcome["checks"][number];
 /** Security run d9c0f31e: 7 checks, 6 passed, the Server header check found a problem whose finding is only reproduced. */
 const SERVER_HEADER = secCheck("s13", "exposure", "problem", {
     title: "The server does not reveal software versions or list folders",
     reason: "Security check failed",
     severity: "low",
-    problems: [{ severity: "low", text: 'The Server header reveals the software version ("nginx/1.24.0 (Ubuntu)"), which helps attackers pick known exploits. Hide the version in the server settings.' }],
+    problems: [{ severity: "low", title: "The server tells visitors its software version", where: [], text: 'The Server header reveals the software version ("nginx/1.24.0 (Ubuntu)"), which helps attackers pick known exploits. Hide the version in the server settings.' }],
     requested: ["GET /", "GET /uploads/"],
     finding: { id: "f13", state: "reproduced", label: "Reproduced", verified: false, firstJobId: RUN, lastJobId: RUN },
 });
@@ -106,30 +106,30 @@ const a11y = (): AccessibilityOutcome => {
 // ── P2: a rule-based fact needs no replay ─────────────────────────────────────────────────────────────────────────────────────
 
 describe("P2: rule-based facts are never \"not verified\"", () => {
-    it("Security: the Server header problem is a rule-based fact; the summary, the card and the metrics agree", async () => {
+    it("Security: the Server header problem is a rule-based fact; the summary and the metrics agree", async () => {
         const r = await report("security", security(), job("PARTIALLY_COMPLETED"));
         const f = r.findings.find((x) => x.id === "f13")!;
         expect(f).toMatchObject({ verified: false, ruleBased: true, stateLabel: "Reproduced" });
         expect(texts(r).join(" ")).not.toMatch(/not verified yet/i);
-        expect(texts(r)).toContain("Of the 1 problem: 1 rule-based fact (a fixed rule's result, which needs no replay).");
+        expect(r.summary.claims).toEqual([]);
         expect(r.metrics.notVerified).toBe(0);
         const html = renderAgentReportHtml(r);
-        expect(html).not.toContain("Reproduced · Not verified");
-        expect(html).toContain("Reproduced · Rule-based fact, needs no replay");
+        expect(html).not.toMatch(/Not verified|Not confirmed/);
+        expect(html).toContain("<dt>How sure</dt><dd>Reproduced. A fixed rule applied to what the server answered: a fact, so it needs no replay.</dd>");
     });
 
     it("Accessibility: axe results are rule-based facts, not \"5 not verified yet\"", async () => {
         const r = await report("accessibility", a11y(), job("PARTIALLY_COMPLETED"));
         expect(r.findings.every((f) => f.ruleBased && !f.verified)).toBe(true);
         expect(texts(r).join(" ")).not.toMatch(/not verified/i);
-        expect(texts(r)).toContain("Of the 5 problems: 5 rule-based facts (a fixed rule's result, which needs no replay).");
+        expect(r.summary.claims).toEqual([]);
     });
 
     it("an access problem that depends on accounts and data still waits for replay", async () => {
         const access = secCheck("s20", "access", "problem", { title: "A visitor cannot open /orders", reason: "A visitor could open /orders.", severity: "high" });
         const r = await report("security", security([access]), job("COMPLETED"));
         expect(r.findings.find((x) => x.id === "check:s20")).toMatchObject({ verified: false, ruleBased: false });
-        expect(texts(r).some((t) => /^Of the 2 problems: 1 rule-based fact .*and 1 not verified yet\.$/.test(t))).toBe(true);
+        expect(r.summary.headline).toMatch(/ 1 more still to be confirmed\.$/);
     });
 });
 
@@ -139,11 +139,11 @@ describe("P4: a failed run that tested nothing says so", () => {
     const empty: UxOutcome = { runs: 1, pages: [], counts: { problems: 0, healthy: 0, notChecked: 0, dismissed: 0 }, visualReview: false };
     it("leads with \"Nothing was tested\" and never implies partial results", async () => {
         const r = await report("ux", empty, job("FAILED", "The application could not be reached: net::ERR_CONNECTION_REFUSED"));
-        expect(r.summary.headline).toBe("Nothing was tested: run 1 ended before any page had a result. See the limitations for what it reported.");
+        expect(r.summary.headline).toBe("Nothing was tested, so this report says nothing about the application.");
         const all = texts(r).join(" ");
         expect(all).not.toMatch(/No problems? (was )?found/i);
         expect(all).not.toContain("checked first");
-        expect(r.limitations.map((c) => c.text).some((t) => t.startsWith("Run 1 failed before any page had a result, so nothing was tested. It reported: The application could not be reached"))).toBe(true);
+        expect(r.limitations.map((c) => c.text).some((t) => t.startsWith("Run 1 failed before any page had a result. It reported: The application could not be reached"))).toBe(true);
     });
 
     it("the agent's report over five failed runs that checked no page (WB_UX, WB_UI, C4T Validation on production after train 1)", async () => {
@@ -156,11 +156,11 @@ describe("P4: a failed run that tested nothing says so", () => {
             const runs = [5, 4, 3, 2, 1].map((n) => ({ ...job("FAILED", "The application could not be reached"), id: `run-${n}` }) as JobRow);
             const ctx = { p: { repo: { getProject: () => ({ name: "WB_UX" }), getLatestApplicationPublic: () => ({ url: "https://workbench.test/" }) } }, projectId: "p", agentId, runs, appModel: async () => undefined } as unknown as AgentOutcomeCtx;
             const r = (await composeAgentReport(ctx, { now: new Date("2026-11-29T10:00:00Z") }, { evidenceIndex: async () => index(), sections: REPORT_SECTIONS, analyse, outcomes: { [agentId]: { outcome: async () => outcome, runOutcome: async () => outcome, headline: AGENT_OUTCOMES[agentId]!.headline } } }))!;
-            expect(r.summary.headline, agentId).toBe("Nothing was tested: runs 1, 2, 3, 4 and 5 ended before any page had a result. See the limitations for what they reported.");
+            expect(r.summary.headline, agentId).toBe("Nothing was tested, so this report says nothing about the application.");
             const all = texts(r).join(" ");
             expect(all, agentId).not.toContain("No problem was found before");
             expect(all, agentId).not.toContain("checked first");
-            expect(r.limitations.map((c) => c.text), agentId).toContain("Runs 1, 2, 3, 4 and 5 failed before any page had a result, so nothing was tested. They reported: The application could not be reached.");
+            expect(r.limitations.map((c) => c.text), agentId).toContain("Runs 1, 2, 3, 4 and 5 failed before any page had a result. They reported: The application could not be reached.");
         }
     });
 
@@ -195,7 +195,7 @@ describe("P5: a partly completed run", () => {
 describe("P6: the Accessibility severity mix and names", () => {
     it("the headline names the real mix and the cards use axe's words", async () => {
         const r = await report("accessibility", a11y(), job("COMPLETED"));
-        expect(r.summary.headline).toMatch(/^5 problems need attention \(3 critical and 2 serious\); start with /);
+        expect(r.summary.headline).toBe("5 problems need attention (3 critical and 2 serious).");
         expect(Object.fromEntries(r.findings.map((f) => [f.id, f.severityLabel]))).toMatchObject({ "rule:image-alt": "critical", "rule:color-contrast": "serious", "rule:link-name": "serious" });
         const html = renderAgentReportHtml(r);
         expect(html).toContain(">Serious</span>");
@@ -206,7 +206,7 @@ describe("P6: the Accessibility severity mix and names", () => {
     });
     it("another agent's mix uses its own severity names", async () => {
         const r = await report("security", security(), job("COMPLETED"));
-        expect(r.summary.headline).toBe("1 problem needs attention (1 low); start with “The server does not reveal software versions or list folders”.");
+        expect(r.summary.headline).toBe("1 problem needs attention (1 low).");
     });
 });
 
@@ -221,19 +221,19 @@ const CHROMIUM = "Chromium isn't installed on the computer that runs the platfor
 const SIGN_IN = "Could not sign in as the default account: the sign-in form was still shown after the sign-in details were submitted. Check the account's username and password in Settings → Accounts, then run the agent again.";
 /** Responsive UI run 0dac1d2f: Phone and Tablet could not start, Desktop compared 2 pages, one failed to sign in. */
 function responsive(phone: "could-not-run" | "pictured" = "could-not-run"): ResponsiveOutcome {
-    const cell = (status: string, reason: string | null = null, shot: string | null = null) => ({ status, testKey: "WEB-1", reason, shot, diff: null, finding: null });
-    const row = (p: string, desktop: ReturnType<typeof cell>) => ({ path: p, cells: { "phone-375": phone === "pictured" ? cell("pictured", null, `ph${p}`) : cell("could-not-run", CHROMIUM), tablet: cell("could-not-run", CHROMIUM), desktop } });
-    return { runs: 1, viewports: VIEWPORTS, pages: [row("/", cell("same", null, "d1")), row("/login", cell("same", null, "d2")), row("/cart", cell("failed", SIGN_IN, "d3"))], issues: [], findings: [], notStarted: [] } as unknown as ResponsiveOutcome;
+    const cell = (status: string, reason: string | null = null, shot: string | null = null, cause?: string) => ({ status, testKey: "WEB-1", reason, shot, diff: null, finding: null, ...(cause ? { cause } : {}) });
+    const row = (p: string, desktop: ReturnType<typeof cell>) => ({ path: p, cells: { "phone-375": phone === "pictured" ? cell("pictured", null, `ph${p}`) : cell("could-not-run", CHROMIUM, null, "browser"), tablet: cell("could-not-run", CHROMIUM, null, "browser"), desktop } });
+    return { runs: 1, viewports: VIEWPORTS, pages: [row("/", cell("same", null, "d1")), row("/login", cell("same", null, "d2")), row("/cart", cell("failed", SIGN_IN, "d3", "sign-in"))], issues: [], findings: [], notStarted: [] } as unknown as ResponsiveOutcome;
 }
 
-describe("P3: Responsive UI says which sizes were never checked and counts failed checks", () => {
-    it("a limitation names the sizes never checked; the headline counts the one size compared and the failed check", async () => {
+describe("P3: Responsive UI says which sizes were never checked and does not count a failed check as checked", () => {
+    it("a limitation names the sizes never checked; the headline counts the one size compared and leaves out the page whose sign-in failed", async () => {
         const r = await report("responsive-ui", responsive(), job("PARTIALLY_COMPLETED"));
         const lim = r.limitations.map((c) => c.text);
         expect(lim).toContain("Phone (375×812) and Tablet (768×1024) were never checked: nothing ran at those sizes (6 of 9 page and size combinations), so the result says nothing about them. Why is said below.");
         expect(lim.some((t) => t.startsWith("/, /login and /cart at Phone (375×812) could not run") && t.includes("Chromium isn't installed"))).toBe(true);
         expect(lim).toContain(`/cart at Desktop (1280×800) failed, so its layout there is not judged: ${SIGN_IN.replace(/\.$/, "")}.`);
-        expect(texts(r)).toContain("No layout issues, 1 failed check, 3 pages on 1 screen size.");
+        expect(texts(r)).toContain("Nothing looks broken on desktop, 2 of 3 pages on 1 of 3 screen sizes.");
         // Production after train 1 still read "No layout issues, 14 pages on 3 screen sizes" and showed the failed sign-in as "could not run".
         expect(texts(r).join(" ")).not.toMatch(/on 3 screen sizes/);
         expect(lim.some((t) => t.startsWith("/cart at Desktop (1280×800) could not run"))).toBe(false);
@@ -252,7 +252,7 @@ describe("P3: Responsive UI says which sizes were never checked and counts faile
         expect(r.summary.headline).not.toMatch(/^No problems found/);
     });
     it("a size whose pages were only pictured is not counted as compared", () => {
-        expect(AGENT_OUTCOMES["responsive-ui"]!.headline(responsive("pictured"))).toBe("No layout issues, 1 failed check, 3 pages on 1 screen size plus 1 size only pictured");
+        expect(AGENT_OUTCOMES["responsive-ui"]!.headline(responsive("pictured"))).toBe("Nothing looks broken on desktop, 3 pages on 1 of 3 screen sizes (phone only pictured, 1 page only partly checked)");
     });
 });
 
@@ -281,15 +281,18 @@ describe("P7: wording and rendering leftovers", () => {
     it("Security: plain severity basis, a fitting evidence name, and the fix said once", async () => {
         const r = await report("security", security(), job("COMPLETED"));
         const f = r.findings[0]!;
-        expect(f.severityBasis).toBe("The most serious level the check gave the problems it found");
+        expect(f.severityBasis).toBe("The level the check gives this problem");
         expect(JSON.stringify(r)).not.toMatch(/stored finding|parseAccessReason|else its message/);
         expect(r.evidence.map((e) => e.label)).toContain("Security check: The server does not reveal software versions or list folders");
         expect(r.evidence.map((e) => e.label).join(" ")).not.toMatch(/API-0\d|\|0/);
         // The safe fix is the finding's next step, once: not again as a table column.
         expect(JSON.stringify(r).match(/Hide the version in the server settings/g)).toHaveLength(1);
-        expect(r.recommendations.map((c) => c.text)).toEqual(["Hide the version in the server settings (for “The server does not reveal software versions or list folders”)."]);
+        expect(r.recommendations.map((c) => c.text)).toEqual(["Hide the version in the server settings."]);
         expect(r.sections.find((s) => s.id === "security-risks")!.table!.columns.map((c) => c.key)).toEqual(["severity", "what", "where", "state"]);
         expect(renderAgentReportHtml(r).match(/Hide the version in the server settings/g)).toHaveLength(1);
+        // The check asked for two addresses; its message does not say which one showed the version, so none is named as affected.
+        expect(f.affected).toEqual([]);
+        expect(JSON.stringify(r.summary)).not.toContain("/uploads/");
     });
 });
 

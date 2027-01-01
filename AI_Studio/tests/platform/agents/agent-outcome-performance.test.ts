@@ -144,7 +144,7 @@ describe("the Performance Testing Agent's outcome", () => {
 
     it("holds only this agent's items: no other agent's checks or runs", async () => {
         const r = await get(`/api/projects/${pid}/workspace/performance/outcome`);
-        expect(Object.keys(r.body).sort()).toEqual(["calls", "load", "pages", "runs"]);
+        expect(Object.keys(r.body).sort()).toEqual(["calls", "load", "notMeasured", "pages", "problems", "runs"]);
         const all = JSON.stringify(r.body);
         for (const t of ["a11y", "users"]) expect(all).not.toContain(tests[t]);
         expect((r.body.pages as any[]).every((p) => metric(p, "lcp") !== 9000)).toBe(true);
@@ -168,17 +168,17 @@ describe("the Performance Testing Agent's outcome", () => {
         const runs = await get(`/api/projects/${pid}/workspace/performance/runs`);
         expect((runs.body as any[]).map((j) => [j.jobId, j.headline])).toEqual([
             [ids.second, "1 page timed"],
-            [ids.first, "2 pages timed, 1 over budget"],
+            [ids.first, "2 pages timed, 2 things to fix"],
             [ids.old, "1 page timed"],
         ]);
     });
 
     it("gives the card one line, and none before a run", async () => {
         const ws = await get(`/api/projects/${pid}/workspace`);
-        expect(ws.body.agents.find((a: any) => a.id === "performance").headline).toBe("3 pages timed, 1 over budget");
+        expect(ws.body.agents.find((a: any) => a.id === "performance").headline).toBe("3 pages timed, 2 things to fix");
         const bare = platform.repo.createProject({ name: "No runs", platforms: ["web"], testingModes: ["agent"] }).id as string;
         await testingAgentsOf(platform).set(bare, ["performance"], "test");
         expect((await get(`/api/projects/${bare}/workspace`)).body.agents[0]).toMatchObject({ id: "performance", status: "not-run", headline: null });
-        expect((await get(`/api/projects/${bare}/workspace/performance/outcome`)).body).toEqual({ runs: 0, pages: [], calls: [], load: [] });
+        expect((await get(`/api/projects/${bare}/workspace/performance/outcome`)).body).toEqual({ runs: 0, pages: [], calls: [], load: [], problems: [], notMeasured: [] });
     });
 });

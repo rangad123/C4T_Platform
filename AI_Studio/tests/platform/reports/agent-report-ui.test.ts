@@ -1,9 +1,9 @@
 /**
  * An agent's report on its agent page in a real browser (report/AgentReportView.tsx, report-quality RQ-E):
- * - Outcome: the report comes first, above the agent's outcome: its title, verdict and summary as the report JSON says, the key numbers,
- *   the parts to jump to; a run's page shows that run's report; both download as a web page named for the agent, project and run.
- * - A full report (the hand-written sample, served in place of the composed one): key findings before what to do next and the agent's
- *   sections, its tables, a collapsed appendix, a citation that opens the evidence at that item, and the limitations with the missing evidence.
+ * - Outcome: the report is folded below the agent's outcome: its title and summary as the report JSON says; a run's page shows that
+ *   run's report; both download as a web page named for the agent, project and run.
+ * - A full report (the hand-written sample, served in place of the composed one): the result, the problem as one closed row, what was
+ *   checked and what was not; the row and the details open to everything else, with the evidence behind one fold.
  * - The Security outcome shows a finding of the "behaviour" area (functional security checks) with what was expected and found.
  * - axe passes in light and dark, and nothing scrolls sideways at 375 px.
  *
@@ -80,6 +80,13 @@ async function visit(hash: string) {
     await page.goto(`${BASE}/${hash}`);
     await pwExpect(page.locator("h1").first()).toBeVisible();
 }
+/** The agent's page or a run's page with its report opened: it is folded below the results. */
+async function visitReport(hash: string) {
+    await visit(hash);
+    await pwExpect(page.getByTestId("agent-report")).toBeHidden();
+    await page.getByText("Full report, to read or download").click();
+    await pwExpect(page.getByTestId("agent-report")).toBeVisible();
+}
 async function axe(what: string) {
     for (const scheme of ["light", "dark"] as const) {
         await page.emulateMedia({ colorScheme: scheme });
@@ -101,15 +108,15 @@ async function narrow(name: string) {
 }
 
 describe("an agent's report on its page", () => {
-    it("Outcome: the composed report first, as its JSON says, above the agent's outcome; it downloads as a web page", async () => {
+    it("Outcome: the composed report, as its JSON says, folded below the agent's outcome; it downloads as a web page", async () => {
         const json = await (await fetch(`${BASE}/api/projects/${pid}/workspace/accessibility/report`)).json();
-        await visit(routes.projectAgent(pid, "accessibility"));
+        await visitReport(routes.projectAgent(pid, "accessibility"));
         const rep = page.getByTestId("agent-report");
         await pwExpect(rep.locator("#rep-title")).toHaveText(json.title);
         await pwExpect(page.getByTestId("report-summary")).toContainText(json.summary.headline);
-        // The report sits above the agent's own outcome.
+        // The agent's own outcome comes first.
         const [a, b] = await Promise.all([rep.boundingBox(), page.getByTestId("accessibility-outcome").boundingBox()]);
-        expect(a!.y).toBeLessThan(b!.y);
+        expect(a!.y).toBeGreaterThan(b!.y);
         const [file] = await Promise.all([page.waitForEvent("download"), rep.getByRole("button", { name: "Download report (web page)" }).click()]);
         expect(file.suggestedFilename()).toMatch(/^accessibility-report-report-store-\d{4}-\d{2}-\d{2}\.html$/);
         await axe("composed report");
@@ -117,50 +124,62 @@ describe("an agent's report on its page", () => {
         await narrow("composed-outcome-375.png");
     });
 
+    it("a run that ends while the page is open, when the checks card comes back, leaves one report on the page", async () => {
+        const card = "**/workspace?agent=accessibility";
+        await page.route(card, async (route) => {
+            const r = await route.fetch();
+            const body = await r.json();
+            body.agents[0].status = "running";
+            await route.fulfill({ response: r, body: JSON.stringify(body) });
+        });
+        try {
+            await visitReport(routes.projectAgent(pid, "accessibility"));
+            await pwExpect(page.getByTestId("preflight-check")).toHaveCount(0);
+        } finally {
+            await page.unroute(card);
+        }
+        await pwExpect(page.getByTestId("preflight-check")).toBeVisible({ timeout: 15_000 });
+        await page.getByText("Full report, to read or download").click();
+        await pwExpect(page.getByTestId("agent-report")).toBeVisible();
+        await pwExpect(page.getByTestId("agent-report")).toHaveCount(1);
+    });
+
     it("a run's page shows that run's report", async () => {
-        await visit(routes.projectAgentRun(pid, "accessibility", run1));
+        await visitReport(routes.projectAgentRun(pid, "accessibility", run1));
         const rep = page.getByTestId("agent-report");
         await pwExpect(rep).toContainText("Run 1");
         const [file] = await Promise.all([page.waitForEvent("download"), rep.getByRole("button", { name: "Download report (web page)" }).click()]);
         expect(file.suggestedFilename()).toMatch(/^accessibility-report-report-store-run-1-\d{4}-\d{2}-\d{2}\.html$/);
     });
 
-    it("a full report: key findings first, the parts to jump to, tables, a collapsed appendix, citations that open the evidence", async () => {
+    it("a full report: the result, each problem as one closed row, what was checked and what was not; the rest is folded", async () => {
         const full = sampleReport({ agentId: "accessibility" });
         await page.route("**/workspace/accessibility/report?format=json*", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(full) }));
         try {
-            await visit(routes.projectAgent(pid, "accessibility"));
+            await visitReport(routes.projectAgent(pid, "accessibility"));
             const rep = page.getByTestId("agent-report");
-            await pwExpect(rep.getByText("Problems found", { exact: true })).toBeVisible();
-            const order = await rep.evaluate((el) => Array.from(el.querySelectorAll("[data-testid]")).map((x) => x.getAttribute("data-testid")));
-            expect(order.filter((x) => ["report-summary", "report-findings", "report-next", "report-section", "report-limits", "report-evidence"].includes(x!))).toEqual([
-                "report-summary",
-                "report-findings",
-                "report-next",
-                "report-section",
-                "report-section",
-                "report-section",
-                "report-limits",
-                "report-evidence",
-            ]);
-            // A findings-only section is not repeated: its finding is under Key findings.
-            await pwExpect(rep.getByText("POST /orders leaves out the total")).toHaveCount(1);
-            await pwExpect(page.getByTestId("report-metrics").locator(".metric")).toHaveText(["3Tests", "2Passed", "1Failed", "0Not run"]);
-            // The objective is in the scope section; the hypothesis is marked Likely and AI.
-            await pwExpect(rep.locator("#rep-scope")).toContainText("Objective: Test each safe API call against the OpenAPI document.");
+            await pwExpect(page.getByTestId("report-summary")).toContainText(full.summary.headline);
             await pwExpect(page.getByTestId("report-summary")).toContainText("Likely");
-            await pwExpect(rep.locator(".rep-table tbody tr")).toHaveCount(2);
-            // The appendix is collapsed until opened from the list of parts.
-            const appendix = rep.locator("#rep-appendix-calls");
-            expect(await appendix.evaluate((d) => (d as HTMLDetailsElement).open)).toBe(false);
-            await page.getByTestId("report-nav").getByRole("button", { name: "Every call" }).click();
-            expect(await appendix.evaluate((d) => (d as HTMLDetailsElement).open)).toBe(true);
-            // A citation opens the evidence list at its item.
-            await rep.getByRole("button", { name: "Evidence 2: POST /orders, run 2" }).first().click();
-            await pwExpect(rep.locator("#rep-ev-2")).toBeInViewport();
-            await pwExpect(rep.locator("#rep-ev-2")).toContainText("POST /orders → HTTP 200 <script>x</script>");
-            await pwExpect(page.getByTestId("report-limits")).toContainText("A claim about GET /cart");
-            await pwExpect(rep.locator(".rep-finding").first()).toContainText("Failed the same way 3 of 3 times");
+            const order = await rep.evaluate((el) => Array.from(el.querySelectorAll("section[data-testid]")).map((x) => x.getAttribute("data-testid")));
+            expect(order).toEqual(["report-summary", "report-findings", "report-next", "report-scope", "report-limits", "report-details"]);
+            // The problem is said once, closed; its row opens by keyboard to what it means, what to do, how to see it again and its evidence.
+            await pwExpect(rep.getByText("POST /orders leaves out the total")).toHaveCount(1);
+            const problem = page.getByTestId("report-finding").first();
+            await pwExpect(problem).toContainText("High");
+            await pwExpect(problem.getByText("A client that reads the total breaks.")).toBeHidden();
+            await problem.locator("summary").first().focus();
+            await page.keyboard.press("Enter");
+            for (const t of ["A client that reads the total breaks.", "Return the total in every order answer.", "POST /orders with an empty cart"]) await pwExpect(problem.getByText(t)).toBeVisible();
+            await pwExpect(problem.getByText("POST /orders → HTTP 200 <script>x</script>")).toBeHidden();
+            await problem.getByText("Evidence (2)", { exact: true }).click();
+            await pwExpect(problem.getByText("POST /orders → HTTP 200 <script>x</script>")).toBeVisible();
+            // Everything else is one fold away.
+            const details = page.getByTestId("report-details");
+            await pwExpect(details.locator(".rep-table")).toBeHidden();
+            await details.getByText("Endpoints", { exact: true }).click();
+            await pwExpect(details.locator(".rep-table tbody tr")).toHaveCount(2);
+            await details.getByText("All evidence (4)", { exact: true }).click();
+            await pwExpect(details.locator("details").filter({ hasText: "All evidence (4)" }).getByText("GET /health → HTTP 200")).toBeVisible();
             await axe("full report");
             await shot("full-report.png");
             await narrow("full-report-375.png");
@@ -169,34 +188,35 @@ describe("an agent's report on its page", () => {
         }
     });
 
-    it("RQ-FIX2: at 390 px a wide table keeps readable columns and scrolls in its box; a rule-based fact is not \"Not verified\"; a listed next step is linked, not repeated", async () => {
+    it("RQ-FIX2: at 390 px a wide table keeps readable columns and scrolls in its box; a rule-based fact is not \"not confirmed\"; a shared next step is in the problem's row", async () => {
         const base = sampleReport({ agentId: "accessibility" });
-        const wide = { key: "size", label: "Screen size" };
-        const cols = [wide, ...["Same as approved", "Changed", "Pictured, not compared", "Failed", "Layout checked, no problem", "Layout problems", "Could not run or not checked"].map((label, i) => ({ key: `c${i}`, label, align: "right" as const }))];
+        const cols = [{ key: "size", label: "Screen size" }, ...["Same as approved", "Changed", "Pictured, not compared", "Failed", "Layout checked, no problem", "Layout problems", "Could not run or not checked"].map((label, i) => ({ key: `c${i}`, label, align: "right" as const }))];
         const full = sampleReport({
             agentId: "accessibility",
             sections: [...base.sections, { id: "sizes", kind: "coverage", title: "Screen sizes tried", claims: [], table: { columns: cols, rows: [{ cells: { size: "Browser Desktop (1280×800)", c0: 10, c1: 0, c2: 0, c3: 0, c4: 0, c5: 0, c6: 4 } }] } }],
-            findings: [{ ...base.findings[0]!, severity: "high", severityLabel: "serious", verified: false, ruleBased: true, stateLabel: null, recommendation: null }],
-            recommendations: [{ id: "c8", kind: "recommendation", text: "Return the total in every order answer (for “POST /orders leaves out the total”).", evidence: ["req:t1:1"], author: "rules", findingIds: ["f1"] }],
+            findings: [{ ...base.findings[0]!, severity: "high", severityLabel: "serious", verified: false, ruleBased: true, stateLabel: null, reproduction: null, confidenceBasis: null, recommendation: null }],
+            recommendations: [{ id: "c8", kind: "recommendation", text: "Return the total in every order answer.", evidence: ["req:t1:1"], author: "rules", findingIds: ["f1"] }],
         });
         await page.route("**/workspace/accessibility/report?format=json*", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(full) }));
         try {
             await page.setViewportSize({ width: 390, height: 900 });
-            await visit(routes.projectAgent(pid, "accessibility"));
+            await visitReport(routes.projectAgent(pid, "accessibility"));
             const rep = page.getByTestId("agent-report");
-            await pwExpect(rep.locator(".rep-table")).toHaveCount(2);
+            await rep.getByText("Screen sizes tried", { exact: true }).click();
+            const table = rep.getByRole("region", { name: "Report table: Screen sizes tried" });
+            await pwExpect(table).toBeVisible();
             expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
             // Production had 35–44 px first columns that broke "Screen size" one letter per line.
-            const widths = await rep.locator(".rep-table").evaluateAll((ts) => ts.map((t) => Math.round(t.querySelector("th")!.getBoundingClientRect().width)));
-            for (const w of widths) expect(w).toBeGreaterThanOrEqual(70);
-            const card = rep.locator(".rep-finding").first();
-            await pwExpect(card.locator("summary")).toContainText("Serious");
-            await pwExpect(card.locator("summary")).toContainText("Rule-based fact, needs no replay");
-            await pwExpect(card).not.toContainText("Not verified");
-            // The step is said once, under What to do next; the card links to it.
+            expect(await table.locator("th").first().evaluate((th) => th.getBoundingClientRect().width)).toBeGreaterThanOrEqual(70);
+            const row = page.getByTestId("report-finding").first();
+            await pwExpect(row.locator("summary").first()).toContainText("Serious");
+            await row.locator("summary").first().click();
+            await pwExpect(row).toContainText("A fixed rule’s result, so it needs no repeat");
+            await pwExpect(row).not.toContainText("Not confirmed");
+            // The step is said once, in the problem's own row.
             await pwExpect(rep.getByText("Return the total in every order answer", { exact: false })).toHaveCount(1);
-            await card.getByRole("button", { name: "Next step 1" }).click();
-            await pwExpect(rep.locator("#rep-next-1")).toBeInViewport();
+            await pwExpect(row.getByText("Return the total in every order answer", { exact: false })).toBeVisible();
+            await pwExpect(page.getByTestId("report-next")).toHaveCount(0);
             await shot("rq-fix2-390.png");
         } finally {
             await page.setViewportSize({ width: 1280, height: 900 });
@@ -205,17 +225,18 @@ describe("an agent's report on its page", () => {
     });
 
     it("the Security outcome shows a finding of its behaviour checks with what was expected and found", async () => {
-        const check = { testId: "t-b1", testKey: "SEC-001", title: "The sign-in answer leaks the password hash", area: "behaviour", layer: "api", result: "problem", reason: "The answer carried a password hash.", finding: { id: "f-b1", state: "confirmed", label: "Confirmed", verified: true }, severity: "high", problems: [], requested: [], jobId: run1, dismissed: null };
-        const finding = { id: "f-b1", testId: "t-b1", testKey: "SEC-001", title: check.title, area: "behaviour", label: "Confirmed", severity: "high", expected: "No secret in an API answer", observed: "passwordHash was in the answer", steps: ["Sign in", "Read the answer"], reproduced: { same: 2, of: 2 } };
+        const check = { testId: "t-b1", testKey: "SEC-001", title: "GET /api/me returns no password or other sign-in secret", problemTitle: "GET /api/me returns a password or another sign-in secret", where: ["GET /api/me"], notAgain: null, area: "behaviour", layer: "api", result: "problem", reason: "The answer carried a password hash.", finding: { id: "f-b1", state: "confirmed", label: "Confirmed", verified: true }, severity: "high", problems: [], requested: [], jobId: run1, dismissed: null };
+        const finding = { id: "f-b1", testId: "t-b1", testKey: "SEC-001", title: check.problemTitle, area: "behaviour", label: "Confirmed", severity: "high", expected: "No secret in an API answer", observed: "passwordHash was in the answer", steps: ["Sign in", "Read the answer"], reproduced: { same: 2, of: 2 } };
         const outcome = { runs: 1, checks: [check], findings: [finding], counts: { critical: 0, high: 1, medium: 0, low: 0, notVerified: 0 } };
         await page.route("**/workspace/security/outcome*", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(outcome) }));
         try {
             await visit(routes.projectAgent(pid, "security"));
             const problem = page.getByTestId("security-problem");
+            await pwExpect(problem).toContainText("GET /api/me returns a password or another sign-in secret");
             await pwExpect(problem).toContainText("Application behaviour");
             await pwExpect(problem.getByTestId("security-finding")).toContainText("No secret in an API answer");
             await pwExpect(problem.getByTestId("security-finding")).toContainText("passwordHash was in the answer");
-            await pwExpect(problem.getByTestId("security-verification")).toContainText("Confirmed");
+            await pwExpect(problem.getByTestId("security-finding")).toContainText("Confirmed");
         } finally {
             await page.unroute("**/workspace/security/outcome*");
         }

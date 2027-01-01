@@ -128,5 +128,12 @@ export const CHECKED: CaseOutcome = {
     ],
 };
 
-export const OUTCOMES = { checked: CHECKED, full: FULL, stopped: STOPPED, empty: EMPTY, "stopped-empty": STOPPED_EMPTY, "running-empty": RUNNING_EMPTY, requirements: REQUIREMENTS, "same-title": SAME_TITLE } as const;
+/** A second run said TC-012 and TC-004 in other words: each pair is marked on both. */
+const SAID_AGAIN: Record<string, string> = { "TC-012": "Sign in is refused with a wrong password", "TC-004": "Filter the products by category and by price at once" };
+export const ALIKE: CaseOutcome = {
+    ...FULL,
+    cases: FULL.cases.flatMap((c) => (SAID_AGAIN[c.id] ? [{ ...c, maybeSame: [`${c.id}-2`] }, { ...c, id: `${c.id}-2`, title: SAID_AGAIN[c.id]!, priority: "low" as const, maybeSame: [c.id] }] : [c])),
+};
+
+export const OUTCOMES = { alike: ALIKE, checked: CHECKED, full: FULL, stopped: STOPPED, empty: EMPTY, "stopped-empty": STOPPED_EMPTY, "running-empty": RUNNING_EMPTY, requirements: REQUIREMENTS, "same-title": SAME_TITLE } as const;
 export type OutcomeFixture = keyof typeof OUTCOMES;

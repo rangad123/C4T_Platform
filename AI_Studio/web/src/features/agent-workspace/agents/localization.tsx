@@ -573,4 +573,4 @@ export function LocalePicker({ value, onChange }: { value: LocalizationSettings;
     );
 }
 
-export const view: AgentView = { Outcome, Run, Setup, reportBelow: true };
+export const view: AgentView = { Outcome, Run, Setup };

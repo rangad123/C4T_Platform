@@ -7,8 +7,11 @@
 .bug-ref { color: var(--text-muted); font-weight: var(--fw-medium); }
 
 .bug-section { display: grid; gap: var(--space-4); min-width: 0; }
-.bug-section-head { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
-.bug-section-head h2 { margin: 0; }
+.bug-section h2 { margin: 0; }
+.bug-fold, .bug-none { border-top: 1px solid var(--border-subtle); }
+.bug-fold:first-child, .bug-none:first-child { border-top: 0; }
+.bug-fold-title { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.bug-none { margin: 0; padding: var(--space-3) 0; }
 .bug-section p { margin: 0; }
 .bug-sub { margin: 0; font-size: var(--type-body-sm-size); font-weight: var(--fw-semibold); color: var(--text-secondary); }
 .bug-value { font-weight: var(--fw-medium); }
@@ -55,15 +58,12 @@
 .bug-jira-link .field { flex: 1 1 200px; }
 .bug-jira-error { flex-basis: 100%; }
 
-.bug-bar { position: sticky; bottom: 0; z-index: 2; display: grid; gap: var(--space-2); padding: var(--space-4); background: var(--surface-raised); border: 1px solid var(--border-default); border-radius: var(--radius-card); box-shadow: var(--shadow-md); }
+.bug-bar { display: grid; gap: var(--space-2); }
 .bug-failure { margin: 0; }
-@media (max-width: 700px) { .bug-bar { position: static; box-shadow: none; } }
 
 .triage-run { display: grid; gap: var(--space-2); min-width: 0; }
-.triage-run .btn { width: 100%; }
 .triage-run p { margin: 0; }
 .triage-run .run-line { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
-.triage-run .run-line .btn { width: auto; }
 .triage-run .run-now { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; min-width: 0; }
 .triage-run .run-now li { display: grid; min-width: 0; overflow-wrap: anywhere; }
 .triage-run .run-problem { color: var(--status-warning-fg); overflow-wrap: anywhere; }

@@ -159,7 +159,7 @@ export const OPTION_WORDS: Record<TriageOption, string> = {
 };
 
 /** "all" is the Bugs list (values as filed), "triaged" the bugs the AI analysed (current values); the rest show current values. */
-export type TriageTab = "all" | "triaged" | "needsReview" | "duplicates" | "critical" | "defer";
+export type TriageTab = "all" | "triaged" | "needsReview" | "duplicates" | "critical" | "high" | "medium" | "defer";
 export const IMPORT_FIELDS = [
     "externalRef",
     "title",
@@ -200,7 +200,7 @@ export interface Run {
 export interface TriageSummary {
     tiles: { total: number; critical: number; high: number; medium: number; low: number; duplicates: number; awaitingApproval: number };
     insights: { fixNow: number; duplicates: number; invalid: number; deferred: number; awaiting: number };
-    tabs: Record<TriageTab, number>;
+    tabs: Record<Exclude<TriageTab, "high" | "medium">, number>;
     newOrChanged: number;
     /** Bugs not verified, closed, not a bug or a duplicate: what "Re-analyse all bugs" analyses. */
     openBugs: number;

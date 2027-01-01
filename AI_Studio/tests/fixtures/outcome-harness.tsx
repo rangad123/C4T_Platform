@@ -21,7 +21,9 @@ const show = (o: typeof outcome) =>
         <h1 className="t-page" style={{ marginBottom: 24 }}>
             Practice Store
         </h1>
-        <CaseOutcome outcome={o} downloadHref={href} emptyActions={<button className="btn btn-primary">Explore</button>} />
+        {/* As on the agent's page, whose own heading sits between the project's and the result's. */}
+        <h2 className="t-section">Test Case Generation Agent</h2>
+        <CaseOutcome outcome={o} projectId="p1" downloadHref={href} emptyActions={<button className="btn btn-primary">Explore</button>} />
     </main>,
     );
 if (q.get("grow") === "1") {

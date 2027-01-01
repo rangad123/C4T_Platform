@@ -19,6 +19,8 @@ import { permissionRuleFor } from "../../../src/platform/auth/roles.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
 import { CandidateFindingStore } from "../../../src/platform/findings/candidate-finding-store.js";
 import { recordObservations } from "../../../src/platform/quality/drift-store.js";
+import { executionFinding } from "../../../src/platform/findings/adapters.js";
+import type { ScriptRun } from "../../../src/engine/validation/runner.js";
 import { putText } from "../../../src/platform/storage/object-store.js";
 import { DEFAULT_JOB_OPTIONS, type JobStatus } from "../../../src/platform/repo.js";
 import { testingAgentsOf } from "../../../src/platform/testing-agents/routes.js";
@@ -174,7 +176,7 @@ describe("the API Testing Agent's outcome", () => {
 
     it("holds only this agent's items: no other agent's tests or findings, no pages, page checks or test cases", async () => {
         const r = await get(`/api/projects/${pid}/workspace/api/outcome`);
-        expect(Object.keys(r.body).sort()).toEqual(["findings", "headline", "notTested", "runs", "summary", "tests"]);
+        expect(Object.keys(r.body).sort()).toEqual(["findings", "headline", "notTested", "problems", "runs", "summary", "tests", "title"]);
         expect(rows(r.body, "GET /admin")).toEqual([]);
         expect(rows(r.body, "GET /slow")).toEqual([]);
         expect((r.body.findings as any[]).map((f) => f.testId)).toEqual([tests.health]);
@@ -201,13 +203,13 @@ describe("the API Testing Agent's outcome", () => {
 
     it("gives the card the same line the Outcome tab says, and none before a run", async () => {
         const ws = await get(`/api/projects/${pid}/workspace`);
-        expect(ws.body.agents.find((a: any) => a.id === "api").headline).toBe("5 API tests: 3 passed, 2 failed, 1 verified finding");
-        expect((await get(`/api/projects/${pid}/workspace/api/outcome`)).body.headline).toBe("5 API tests: 3 passed, 2 failed, 1 verified finding");
+        expect(ws.body.agents.find((a: any) => a.id === "api").headline).toBe("2 API calls have a problem. 3 of 5 checks passed");
+        expect((await get(`/api/projects/${pid}/workspace/api/outcome`)).body.headline).toBe("2 API calls have a problem. 3 of 5 checks passed");
         const bare = platform.repo.createProject({ name: "No runs", platforms: ["web"], testingModes: ["agent"] }).id as string;
         await testingAgentsOf(platform).set(bare, ["api"], "test");
         const empty = await get(`/api/projects/${bare}/workspace`);
         expect(empty.body.agents[0]).toMatchObject({ id: "api", status: "needs-input", headline: null });
-        expect((await get(`/api/projects/${bare}/workspace/api/outcome`)).body).toEqual({ runs: 0, headline: "0 API tests: 0 passed, 0 failed", summary: { tests: 0, passed: 0, failed: 0, notRun: 0 }, tests: [], findings: [], notTested: [] });
+        expect((await get(`/api/projects/${bare}/workspace/api/outcome`)).body).toEqual({ runs: 0, title: "No API call was tested", headline: "No API call was tested", summary: { tests: 0, passed: 0, failed: 0, notRun: 0 }, tests: [], findings: [], problems: [], notTested: [] });
     });
 });
 
@@ -246,7 +248,7 @@ describe("the API report", () => {
         const html = r.body;
         expect(html).toContain("API Store");
         expect(html).toContain("Run 2");
-        expect(html).toContain("3 API tests: 2 passed, 1 failed");
+        expect(html).toContain("1 API call has a problem. 2 of 3 checks passed");
         expect(html).toContain("/users/{id}");
         // A failed row: what it expected and what came back, and the contract's difference, escaped.
         expect(html).toMatch(/POST \/orders<\/td>.*HTTP 200<\/td><td>HTTP 201/s);
@@ -260,7 +262,7 @@ describe("the API report", () => {
         const all = await raw(`/api/projects/${pid}/workspace/api/report`);
         expect(all.statusCode).toBe(200);
         expect(all.body).toContain("All runs");
-        expect(all.body).toContain("5 API tests: 3 passed, 2 failed, 1 verified finding");
+        expect(all.body).toContain("2 API calls have a problem. 3 of 5 checks passed");
         expect(all.body).toContain("Answered 500.");
         expect((await raw(`/api/projects/${pid}/workspace/api/report?run=${ids.security}`)).statusCode).toBe(404);
         expect((await raw(`/api/projects/${pid}/workspace/api/report?run=nope`)).statusCode).toBe(404);
@@ -331,5 +333,72 @@ describe("what a run did not test, and a failed test's own answer", () => {
         expect(html).not.toContain("expected 2, got 4");
         // The full test list says the same: this test got 403.
         expect(html).toMatch(/GET \/api\/admin\/orders<\/td>.*HTTP 2xx<\/td><td>HTTP 403<\/td>/s);
+    });
+
+    it("a failure a person marked not a bug is listed with their reason and counted nowhere", async () => {
+        const url = `/api/projects/${project}/workspace/api/outcome`;
+        expect((await get(url)).body.title).toBe("1 API call has a problem");
+        const store = new CandidateFindingStore(platform.sql);
+        const t = platform.repo.getTest(cart)!;
+        const fake = { status: "failed", failedStepIndex: 1, steps: [{ index: 1, title: "2", status: "failed", error: "failed" }], responses: [], error: "failed" } as unknown as ScriptRun;
+        const { finding } = await store.upsert({ projectId: project, jobId: run, testId: cart, finding: executionFinding({ id: t.id, title: t.title, spec: t.spec }, fake) });
+        await store.transition(project, finding.id, { to: "not_a_bug", by: "person", actor: { label: "Asha" }, reason: "Only admins may list orders." });
+        const o = (await get(url)).body;
+        expect(o.title).toBe("Nothing to fix");
+        expect(o.problems.map((p: any) => [p.kind, p.what])).toEqual([["dismissed", "A person marked this not a bug: Only admins may list orders."]]);
+        const r = (await get(`/api/projects/${project}/workspace/api/report?run=${run}&format=json`)).body;
+        expect(r.findings).toEqual([]);
+        expect(JSON.stringify(r.limitations)).toContain("Only admins may list orders.");
+    });
+});
+
+/** Seen live: six signed-in calls answered 401 and read as six application failures; the page said "HTTP 200, 401" for one of them. */
+describe("the test account was not signed in", () => {
+    it("is one problem of the run, not one failure per call, and the report does not count it against the application", async () => {
+        const project = platform.repo.createProject({ name: "Signed out", platforms: ["web"], testingModes: ["agent"] }).id as string;
+        await testingAgentsOf(platform).set(project, ["api"], "test");
+        const app2 = platform.repo.createApplication(project, "http://127.0.0.1:6535", { ...DEFAULT_JOB_OPTIONS });
+        const run = (await platform.repo.createJob(project, app2, { ...DEFAULT_JOB_OPTIONS, agentId: "api" as never })).id as string;
+        platform.repo.setJobStatus(run, "COMPLETED");
+        const suite = platform.repo.getOrCreateSuite(project, "API", "api");
+        const add = async (k: number, p: string, o: { tag: string; expected: string; auth?: "none"; status: "VALIDATED" | "NEEDS_REVIEW" | "FAILED_VALIDATION" }) => {
+            const spec = TestSpecSchema.parse({ testId: `API-00${k}`, title: `GET ${p}: ${o.tag}`, kind: "api", category: "API", tags: ["api", o.tag], preconditions: ["A valid API credential is configured (API_TOKEN)"], steps: [{ action: "request", method: "GET", path: p, ...(o.auth ? { auth: o.auth } : {}) }, { action: "assertResponse", check: "statusClass", expected: o.expected }] });
+            const id = platform.repo.insertTest({ projectId: project, suiteId: suite, jobId: run, spec, framework: "playwright-api", validationStatus: "PENDING", meta: { endpoint: `GET ${p}`, layer: "api" } });
+            platform.repo.updateTest(id, { validationStatus: o.status, reason: o.status === "VALIDATED" ? null : "2. Request succeeds — Error: expect(received).toBe(expected)\n\nExpected: 2\nReceived: 4" });
+            if (o.status === "VALIDATED") return;
+            const rel = `${project}/_artifacts/${id}/attempt-1/responses.json`;
+            const saved = await putText(platform.store, rel, JSON.stringify([{ method: "GET", path: p, status: 401 }]));
+            platform.repo.addArtifact({ projectId: project, jobId: run, testId: id, kind: "responses", path: rel, size: saved.size });
+        };
+        let k = 0;
+        for (const p of ["/api/admin/users", "/api/cart/items", "/api/orders"]) {
+            await add(++k, p, { tag: "happy-path", expected: "2xx", status: k % 2 ? "NEEDS_REVIEW" : "FAILED_VALIDATION" });
+            await add(++k, p, { tag: "auth", expected: "4xx", auth: "none", status: "VALIDATED" });
+        }
+        recordObservations(platform.db, { projectId: project, jobId: run, responses: ["/api/admin/users", "/api/cart/items", "/api/orders"].map((path) => ({ method: "GET", path, status: 401, obs: null })) });
+        const o = (await get(`/api/projects/${project}/workspace/api/outcome`)).body;
+        expect(o.problems.map((p: any) => [p.kind, p.title])).toEqual([["sign-in", "The test account was not signed in (3 calls answered 401)"]]);
+        expect(o.headline).toBe("Not fully tested: the sign-in did not work. 3 of 6 checks passed");
+        const report = (await get(`/api/projects/${project}/workspace/api/report?run=${run}&format=json`)).body;
+        expect(report.findings).toEqual([]);
+        expect(JSON.stringify(report.limitations)).toContain("got 401 (not signed in)");
+    });
+
+    it("the report lists the failures of one call for one reason as one finding, like the page", async () => {
+        const project = platform.repo.createProject({ name: "One cause", platforms: ["web"], testingModes: ["agent"] }).id as string;
+        await testingAgentsOf(platform).set(project, ["api"], "test");
+        const app2 = platform.repo.createApplication(project, "http://127.0.0.1:6536", { ...DEFAULT_JOB_OPTIONS });
+        const run = (await platform.repo.createJob(project, app2, { ...DEFAULT_JOB_OPTIONS, agentId: "api" as never })).id as string;
+        platform.repo.setJobStatus(run, "COMPLETED");
+        const suite = platform.repo.getOrCreateSuite(project, "API", "api");
+        for (const [k, title] of ["GET /orders: succeeds with a valid request", "Workflow: list → detail (GET /orders → GET /orders/{id})"].entries()) {
+            const spec = TestSpecSchema.parse({ testId: `API-00${k + 1}`, title, kind: "api", category: "API", steps: [{ action: "request", method: "GET", path: "/orders" }, { action: "assertResponse", check: "statusClass", expected: "2xx" }] });
+            const id = platform.repo.insertTest({ projectId: project, suiteId: suite, jobId: run, spec, framework: "playwright-api", validationStatus: "PENDING", meta: { layer: "api" } });
+            platform.repo.updateTest(id, { validationStatus: "NEEDS_REVIEW", reason: "Server error: GET /orders returned 500" });
+        }
+        const o = (await get(`/api/projects/${project}/workspace/api/outcome`)).body;
+        const report = (await get(`/api/projects/${project}/workspace/api/report?run=${run}&format=json`)).body;
+        expect(o.problems.map((p: any) => p.title)).toEqual(["Listing orders fails with a server error"]);
+        expect(report.findings.map((f: any) => f.title)).toEqual(["Listing orders fails with a server error"]);
     });
 });

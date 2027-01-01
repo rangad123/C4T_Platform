@@ -68,7 +68,7 @@ async function uxReport(outcome: UxOutcome) {
 const brokenOn = (p: string, n: number, visual: UxPage["visual"] = null): UxPage => ({
     path: p,
     state: "problems",
-    checks: [{ check: "noBrokenLinks", summary: "1 link on this page is broken", problems: [{ severity: "medium", text: `/gone-${n} returned HTTP 404` }], advice: "Fix or remove the listed links." }],
+    checks: [{ check: "noBrokenLinks", summary: "1 link on this page is broken", problems: [{ severity: "medium", text: "/gone returned HTTP 404" }], advice: "Fix or remove the listed links." }],
     note: null,
     run: 1,
     jobId: RUN,
@@ -78,9 +78,9 @@ const brokenOn = (p: string, n: number, visual: UxPage["visual"] = null): UxPage
 const LINKS: UxOutcome = { runs: 1, pages: [brokenOn("/a", 1), brokenOn("/b", 2), brokenOn("/c", 3)], counts: { problems: 3, healthy: 0, notChecked: 0, dismissed: 0 }, visualReview: false };
 
 describe("reports-2: the UX report lists each problem once", () => {
-    it("the same check on three pages is one finding, and the headline counts one problem", async () => {
+    it("the same broken link on three pages is one finding, and the headline counts one problem", async () => {
         const r = await uxReport(LINKS);
-        expect(r.findings.map((f) => f.id)).toEqual(["ux:noBrokenLinks"]);
+        expect(r.findings.map((f) => f.title)).toEqual(["A link leads to a page that does not exist: /gone"]);
         expect(r.findings[0]!.affected).toEqual(["/a", "/b", "/c"]);
         expect(r.summary.headline).toMatch(/^1 problem needs attention/);
     });
@@ -88,7 +88,12 @@ describe("reports-2: the UX report lists each problem once", () => {
     it("an AI screen review note joins as its own finding and does not repeat the rule-based ones", async () => {
         const look = { state: "please-look" as const, notes: [{ severity: "low" as const, text: "The footer overlaps the cart button." }], note: null, screenshot: "shot-1", run: 1, jobId: RUN, testId: "v1" };
         const r = await uxReport({ ...LINKS, pages: [brokenOn("/a", 1, look), brokenOn("/b", 2), brokenOn("/c", 3)], visualReview: true });
-        expect(r.findings.map((f) => f.id).sort()).toEqual(["ux-visual:/a", "ux:noBrokenLinks"]);
+        expect(r.findings.map((f) => f.title).sort()).toEqual(["/a: the AI screen review asks a person to look", "A link leads to a page that does not exist: /gone"]);
+        // The note is a suggestion on the page, so the report counts the broken link only.
+        expect(r.summary.headline).toMatch(/^1 problem needs attention/);
+        const clean = await uxReport({ ...LINKS, pages: [{ ...brokenOn("/a", 1, look), state: "healthy", checks: [] }], counts: { problems: 0, healthy: 1, notChecked: 0, dismissed: 0 }, visualReview: true });
+        expect(clean.summary.verdict).toBe("no-problems-found");
+        expect(clean.summary.headline).toBe("1 low issue to consider.");
     });
 });
 

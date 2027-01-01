@@ -304,7 +304,7 @@ describe("reports-9: the API report judges a multi-call check by the call that f
         expect(row.path).toBe("/api/login");
         expect(row.expectedStatus).toBe("429");
         const f = apiSections.findings(o, evidenceIndex()).find((x) => x.testId === t)!;
-        expect(f.title).toMatch(/^POST \/api\/login: /);
+        expect(f.title).toBe("The call POST /api/login is not stopped after too many tries");
         expect(f.fields?.expected).toEqual(["HTTP 429"]);
         // The control sign-in with the right password (security-6), the 5 failed ones and the last one.
         expect(f.steps.filter((s) => /send POST \/api\/login/.test(s))).toHaveLength(7);

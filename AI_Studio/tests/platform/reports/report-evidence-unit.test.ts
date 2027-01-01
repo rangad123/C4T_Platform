@@ -96,6 +96,10 @@ describe("evidence of a run, never another run's", () => {
         expect(req.excerpt).not.toContain("qa@example.test");
         expect(ix.run(runA, "Run 1")).toMatchObject({ id: `run:${runA}`, jobId: runA, agentId: "api" });
         expect(ix.project({ kind: "requirement", key: "R-4", label: "Requirement R-4" })).toMatchObject({ jobId: null, agentId: null });
+        // A check's key is an internal id: without a name of its own, the evidence says what kind of check it was.
+        const unnamed = ix.check({ testId, jobId: runA, kind: "axe-rule", key: "color-contrast|/cart|3", text: "3 elements" })!;
+        expect(unnamed.label).toMatch(/^Accessibility rule result, /);
+        expect(unnamed.label).not.toContain("color-contrast|");
         // Each ref once, everything built from this index is this run's and this agent's (or project-level).
         const refs = ix.refs();
         expect(new Set(refs.map((r) => r.id)).size).toBe(refs.length);

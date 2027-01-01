@@ -6,6 +6,7 @@
  */
 import type { A11yImpact } from "../../../engine/a11y/audit.js";
 import { FOCUS_VISIBLE_RULE, KEYBOARD_TRAP_RULE } from "../../../engine/a11y/keyboard.js";
+import { IMPACT_WORDS, ruleWords } from "../../../engine/a11y/words.js";
 import type { A11yIssue, A11yPage, AccessibilityOutcome } from "../../agent-outcomes/accessibility.js";
 import { claim, type Claim, type EvidenceRef, type ReportFinding, type ReportSection, type Severity } from "../agent-report.js";
 import type { EvidenceIndex } from "../evidence.js";
@@ -14,17 +15,10 @@ import { cited, counted, explored, firstLine, ids, listed } from "./util.js";
 
 /** axe's impact levels as the report's severities. */
 const SEVERITY: Record<A11yImpact, Severity> = { critical: "critical", serious: "high", moderate: "medium", minor: "low" };
-/** What axe's impact level says about the people affected (axe's own definitions of the levels). */
-const IMPACT: Record<A11yImpact, string> = {
-    critical: "can stop people who use a screen reader, keyboard or other assistive technology from using this part of the page at all",
-    serious: "makes this part of the page hard, sometimes impossible, to use with assistive technology",
-    moderate: "makes the page harder to use for some people with disabilities",
-    minor: "is a small barrier or annoyance for some people with disabilities",
-};
-
 const ruleRef = (ev: EvidenceIndex, p: A11yPage, i: A11yIssue): EvidenceRef | undefined =>
     p.testId ? ev.check({ testId: p.testId, jobId: p.jobId, kind: "axe-rule", key: `${i.rule}|${p.path}`, text: `${i.rule} on ${p.path}: ${i.elements} element${i.elements === 1 ? "" : "s"}, first ${i.where}` }) : undefined;
 const auditRef = (ev: EvidenceIndex, p: A11yPage) => (p.testId ? ev.test({ testId: p.testId, jobId: p.jobId, label: `Accessibility audit of ${p.path}, run ${p.run}` }) : undefined);
+const titleOf = (i: { rule: string; help: string; severity: A11yImpact }) => ruleWords(i.rule, i.help, i.severity).title;
 const withIssues = (o: AccessibilityOutcome) => o.pages.filter((p) => p.state === "issues");
 
 function rules(o: AccessibilityOutcome, ev: EvidenceIndex): ReportSection {
@@ -44,12 +38,12 @@ function rules(o: AccessibilityOutcome, ev: EvidenceIndex): ReportSection {
     return {
         id: "a11y-rules",
         kind: "findings",
-        title: "Rules broken",
+        title: "Problems by rule",
         claims,
         table: {
-            columns: [{ key: "rule", label: "Rule" }, { key: "impact", label: "Impact" }, { key: "pages", label: "Pages", align: "right" }, { key: "elements", label: "Elements", align: "right" }, { key: "help", label: "What it asks" }],
+            columns: [{ key: "problem", label: "Problem" }, { key: "impact", label: "Impact" }, { key: "pages", label: "Pages", align: "right" }, { key: "elements", label: "Elements", align: "right" }, { key: "rule", label: "Rule" }, { key: "wcag", label: "WCAG" }],
             rows: o.rules.map((r) => ({
-                cells: { rule: r.rule, impact: r.severity, pages: r.pages, elements: r.elements, help: r.help },
+                cells: { problem: titleOf(r), impact: r.severity, pages: r.pages, elements: r.elements, rule: r.rule, wcag: ruleWords(r.rule, r.help, r.severity).wcag ?? "" },
                 evidence: ids(pages.flatMap((p) => p.issues.filter((i) => i.rule === r.rule).map((i) => ruleRef(ev, p, i)))),
                 tone: r.severity === "critical" || r.severity === "serious" ? ("bad" as const) : ("warn" as const),
             })),
@@ -66,8 +60,8 @@ function affectedPages(o: AccessibilityOutcome, ev: EvidenceIndex): ReportSectio
         title: "Affected pages and elements",
         claims: [],
         table: {
-            columns: [{ key: "page", label: "Page" }, { key: "rule", label: "Rule" }, { key: "impact", label: "Impact" }, { key: "elements", label: "Elements", align: "right" }, { key: "where", label: "First element" }],
-            rows: pages.flatMap((p) => p.issues.map((i) => ({ cells: { page: p.path, rule: i.rule, impact: i.severity, elements: i.elements, where: i.where }, evidence: ids(ruleRef(ev, p, i)) }))),
+            columns: [{ key: "page", label: "Page" }, { key: "problem", label: "Problem" }, { key: "impact", label: "Impact" }, { key: "elements", label: "Elements", align: "right" }, { key: "where", label: "First elements" }],
+            rows: pages.flatMap((p) => p.issues.map((i) => ({ cells: { page: p.path, problem: titleOf(i), impact: i.severity, elements: i.elements, where: i.where }, evidence: ids(ruleRef(ev, p, i)) }))),
             note: pages.some((p) => p.moreRules) ? "An older run's audit names five rules at most; the rest are counted, not named." : undefined,
         },
     };
@@ -79,13 +73,12 @@ function needsCheck(o: AccessibilityOutcome, ev: EvidenceIndex): ReportSection |
     return {
         id: "a11y-needs-check",
         kind: "results",
-        title: "Needs a person's check",
-        claims: cited("observation", `On ${counted(pages.length, "page")} axe could not decide ${counted(pages.reduce((n, p) => n + p.review.length, 0), "rule")} by itself (for example colour contrast over an image); a person decides these, and they are not counted as issues.`, ids(pages.map((p) => auditRef(ev, p)))),
+        title: "For a person to look at",
+        claims: cited("observation", `On ${counted(pages.length, "page")} the automatic check could not decide ${counted(pages.reduce((n, p) => n + p.review.length, 0), "rule")} by itself (for example colour contrast over an image); a person decides these, and they are not counted as issues.`, ids(pages.map((p) => auditRef(ev, p)))),
         table: {
-            columns: [{ key: "page", label: "Page" }, { key: "rule", label: "Rule" }, { key: "where", label: "First element" }, { key: "help", label: "What to check" }],
-            rows: pages.flatMap((p) => p.review.map((i) => ({ cells: { page: p.path, rule: i.rule, where: i.where, help: i.help }, evidence: ids(auditRef(ev, p)) }))),
+            columns: [{ key: "page", label: "Page" }, { key: "problem", label: "Possible problem" }, { key: "where", label: "First elements" }, { key: "check", label: "What to check" }],
+            rows: pages.flatMap((p) => p.review.map((i) => ({ cells: { page: p.path, problem: titleOf(i), where: i.where, check: ruleWords(i.rule, i.help, i.severity).unsure }, evidence: ids(auditRef(ev, p)) }))),
         },
-        collapsed: true,
     };
 }
 
@@ -105,13 +98,14 @@ function findingOf(o: AccessibilityOutcome, rule: AccessibilityOutcome["rules"][
     const refs = ids(hits.map(({ p, i }) => ruleRef(ev, p, i)));
     const paths = hits.map(({ p }) => p.path);
     const keyboard = isKeyboard(rule.rule);
+    const words = ruleWords(rule.rule, rule.help, rule.severity);
     return {
         id: `rule:${rule.rule}`,
-        title: `${rule.help} (${rule.rule})`,
+        title: words.title,
         severity: SEVERITY[rule.severity],
         severityLabel: rule.severity,
         severityBasis: keyboard ? `keyboard check impact "${rule.severity}"` : `axe impact "${rule.severity}"`,
-        impact: cited("observation", `${counted(rule.elements, "element")} on ${counted(rule.pages, "page")} ${rule.elements === 1 ? "breaks" : "break"} this rule; a "${rule.severity}" issue ${IMPACT[rule.severity]}.`, refs)[0] ?? null,
+        impact: cited("observation", `${words.fix ? `${words.what} ` : ""}${counted(rule.elements, "element")} on ${counted(rule.pages, "page")} ${rule.elements === 1 ? "breaks" : "break"} this rule; a "${rule.severity}" issue ${IMPACT_WORDS[rule.severity]}.`, refs)[0] ?? null,
         confidence: null,
         confidenceBasis: keyboard
             ? "An automated keyboard check (it pressed only Tab and Shift+Tab and noted where focus went; rule-based, not AI judgement): a fact, so it needs no replay"
@@ -122,7 +116,7 @@ function findingOf(o: AccessibilityOutcome, rule: AccessibilityOutcome["rules"][
         stateLabel: null,
         affected: [...new Set(paths)],
         claims: hits.flatMap(({ p, i }) => cited("fact", `${p.path}: ${counted(i.elements, "element")}, first ${i.where}.`, ids(ruleRef(ev, p, i)))),
-        recommendation: claim("recommendation", `${rule.help}: fix ${counted(rule.elements, "element")}${hits[0] ? ` (first ${hits[0].i.where} on ${hits[0].p.path})` : ""}${rule.pages > 1 ? `, probably in the shared template since ${rule.pages} pages break it` : ""}, then run the audit again.`, refs, "rules", "axe's rule description"),
+        recommendation: claim("recommendation", `${words.fix ? `${words.fix} Fix` : `${rule.help}: fix`} ${counted(rule.elements, "element")}${hits[0] ? ` (first ${hits[0].i.where} on ${hits[0].p.path})` : ""}${rule.pages > 1 ? `, probably in the shared template since ${rule.pages} pages break it` : ""}, then run the audit again.`, refs, "rules", "axe's rule description"),
         reproduction: null,
         steps: stepsOf(rule.rule, paths[0] ?? "the page", hits[0]?.i.where ?? "the page"),
         evidence: refs,
@@ -131,7 +125,7 @@ function findingOf(o: AccessibilityOutcome, rule: AccessibilityOutcome["rules"][
 }
 
 export const accessibilitySections: AgentSectionBuilder<AccessibilityOutcome> = {
-    objective: () => "Audit each page of the application with axe against the WCAG 2.0 and 2.1 level A and AA rules, walk through it with the Tab key for keyboard traps and focus that cannot be seen, and list the rules each page breaks, the elements affected and how serious each is.",
+    objective: () => "Check each page of the application against the WCAG 2.0 and 2.1 level A and AA rules, walk through it with the Tab key for keyboard traps and focus that cannot be seen, and list the rules each page breaks, the elements affected and how serious each is.",
     sections: (o, ev) => [rules(o, ev), affectedPages(o, ev), needsCheck(o, ev)].filter((s): s is ReportSection => s !== null),
     findings: (o, ev) => o.rules.map((r) => findingOf(o, r, ev)),
     limitations: (o, ev) => {

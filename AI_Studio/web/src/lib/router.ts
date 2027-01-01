@@ -110,6 +110,8 @@ export const routes = {
     run: (id: string, jobId: string) => `#/projects/${id}/runs/${jobId}`,
     /** One testing agent of a project with the Agent Workspace: its Outcome, Runs or Settings (features/agent-workspace/AgentPage.tsx). */
     projectAgent: (id: string, agentId: string, tab?: AgentTab) => `#/projects/${id}/agents/${agentId}${tab && tab !== "outcome" ? `?tab=${tab}` : ""}`,
+    /** The Test Case Generation agent's page with its list searched for one test case (a run's page links to a case that run did not write). */
+    projectCase: (id: string, caseId: string) => `#/projects/${id}/agents/test-generation?find=${encodeURIComponent(caseId)}`,
     /** One run of that agent. */
     projectAgentRun: (id: string, agentId: string, jobId: string) => `#/projects/${id}/agents/${agentId}/runs/${jobId}`,
     /** Scheduled runs (a run sequence message links to one run with `run`). */

@@ -44,6 +44,19 @@ export const runStatusOf = (job: Pick<Job, "status" | "error" | "cancelled">): A
 /** A run's checks before it started (preflight), when it has them. */
 export const preflightOf = (job: Pick<Job, "progress"> | null | undefined): PreflightResult | undefined => job?.progress?.preflight;
 
+/**
+ * True when a run has results to show. A run that failed before its checks ran still lists the pages it explored as "not checked" and its
+ * tests as 0, which says nothing. Layout and localization checks make no test script, so their headline says whether they found anything.
+ */
+export function hasResults(job: AgentRun): boolean {
+    if (!job.headline) return false;
+    if (runStatusOf(job) === "done" || job.agentId === "responsive-ui") return true;
+    if (job.agentId === "localization") return !job.headline.startsWith("Nothing to review, 0 pages");
+    const c = job.counters;
+    // "failed" too: a run that breaks between batches has kept the results of the ones before, and its counters are still 0.
+    return ["running", "done", "failed"].includes(job.progress.validation) || c.testsValidated + c.testsFailedValidation + c.testsNeedingReview > 0;
+}
+
 /** The checks before the run: shown before a run, and on a run that did not start. */
 export const NOT_STARTED_HELP = "A check before the run found something missing. Nothing was tested and no AI was used.";
 
@@ -70,6 +83,24 @@ export const QUEUED_HELP = "Nothing has started this run yet: it waits for the A
 export function failedWhy(a: Pick<WorkspaceAgent, "status" | "lastRun">): string | null {
     const e = a.status === "failed" || a.status === "not-started" ? a.lastRun?.error : null;
     return e && e !== "Cancelled" ? friendlyError(e).body : null;
+}
+
+/** An agent's result line that leaves something to do (each agent writes its own: platform/agent-outcomes, `headline`). */
+const FOUND = /\bto (fix|review|check)\b|\bha(s|ve) a problem\b|\bproblems? in \d|^Problems: |\blayout (issue|problem)|\bnot verified yet\b|\bstill open\b|^Not fully tested\b|\blooks? different\b/;
+/** A result line that says part of it, or all of it, has no answer. */
+const UNANSWERED = /\bnot checked\b|^Nothing was checked\b|^No API call was tested\b|without a clear answer/;
+
+/** The Workspace's groups, each agent in one of them: something to do, a result (or a run going), never run. */
+export type AgentGroup = "attention" | "other" | "not-run";
+export function groupOf(a: Pick<WorkspaceAgent, "status" | "lastRun" | "headline">): AgentGroup {
+    // One that misses an input and never ran is still not run yet: its line says what it needs.
+    if (a.status === "not-run" || (a.status === "needs-input" && !a.lastRun)) return "not-run";
+    if (a.status === "failed" || a.status === "not-started" || a.status === "needs-input") return "attention";
+    if (a.status === "running") return "other";
+    const line = a.headline ?? "";
+    const partly = a.status === "done" && a.lastRun?.status === "PARTIALLY_COMPLETED";
+    if (pagesNotChecked(a.lastRun?.error) || (partly && UNANSWERED.test(line))) return "attention";
+    return !/^(nothing|no) /i.test(line) && (partly || FOUND.test(line)) ? "attention" : "other";
 }
 
 /** The status as the card says it (SPEC §1): Not run yet, Running n%, Done (when), Stopped (what it found is kept), Failed, Needs input. */

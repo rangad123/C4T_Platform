@@ -24,6 +24,8 @@ import { DEFAULT_JOB_OPTIONS } from "../../../src/platform/repo.js";
 import { testingAgentsOf } from "../../../src/platform/testing-agents/routes.js";
 import { buildServer } from "../../../src/platform/server.js";
 import { putText } from "../../../src/platform/storage/object-store.js";
+import { outcome as responsiveModule } from "../../../src/platform/agent-outcomes/responsive-ui.js";
+import { uncheckedOf } from "../../../src/platform/agent-outcomes/responsive-ui-words.js";
 import { addVariantExecution } from "../../../src/platform/runs/variants-store.js";
 
 const KEY = "agent-outcome-responsive-key-3e9b";
@@ -172,7 +174,7 @@ describe("the Responsive UI Testing Agent's outcome", () => {
 
     it("says on the Workspace card what it found; /orders and /help never ran, so they are not counted as tested (PF4)", async () => {
         const ws = await call(`/api/projects/${pid}/workspace`);
-        expect(ws.body.agents.find((a: any) => a.id === "responsive-ui").headline).toBe("2 layout issues, 4 pages on 3 screen sizes plus 1 size only pictured (2 pages not tested)");
+        expect(ws.body.agents.find((a: any) => a.id === "responsive-ui").headline).toBe("1 layout problem, 2 pages look different from the approved picture, 4 of 6 pages on 3 of 4 screen sizes (phone only pictured, 1 page only partly checked)");
     });
 
     it("a run's \"started with\" sizes include the desktop the main run always checks, narrowest first (FIX5)", async () => {
@@ -268,5 +270,98 @@ describe("Responsive UI: only real layout results are issues, and each size is o
         expect(new Set(labels).size).toBe(labels.length);
         expect(o.viewports.map((v: any) => v.id)).not.toContain("laptop");
         expect(cells["/help"].desktop).toBeDefined();
+    });
+});
+
+describe("Responsive UI: a page that was not checked says why, and an older run's sizes do not stay (round 11)", () => {
+    const NO_BROWSER = "Chromium isn't installed on the computer that runs the platform, so this check couldn't run.";
+    /** A project with one run of desktop visual checks, repeated at the sizes given. */
+    async function seeded(name: string, variants: string[]) {
+        const repo = platform.repo;
+        const p = repo.createProject({ name, platforms: ["web"], testingModes: ["agent"] }).id as string;
+        await testingAgentsOf(platform).set(p, ["responsive-ui"] as never, "test");
+        const appId = repo.createApplication(p, "http://127.0.0.1:6537", { ...DEFAULT_JOB_OPTIONS });
+        const suite = repo.getOrCreateSuite(p, "General", "general");
+        const run = async (v: string[]) => (await repo.createJob(p, appId, { ...DEFAULT_JOB_OPTIONS, agentId: "responsive-ui", visual: true, variants: v } as never)).id as string;
+        const job = await run(variants);
+        const desktop = (testId: string, jobId: string, ok: boolean) => repo.addExecution({ testId, scriptId: null, jobId, attempt: 1, status: ok ? "passed" : "failed", durationMs: 9, startedAt: new Date().toISOString(), steps: [] });
+        const check = (testId: string, url: string, status: "VALIDATED" | "FAILED_VALIDATION" | "NEEDS_REVIEW", reason?: string) => {
+            const id = repo.insertTest({ projectId: p, suiteId: suite, jobId: job, spec: visual(testId, url), framework: "playwright", validationStatus: status, meta: { visual: true } });
+            if (reason) repo.updateTest(id, { reason });
+            return { id, execution: desktop(id, job, status === "VALIDATED") };
+        };
+        const repeat = (testId: string, jobId: string, v: string, status: "passed" | "failed" | "unavailable", reason?: string) => addVariantExecution(repo.db, { testId, scriptId: null, jobId, variant: v, status, ...(reason ? { reason } : {}), durationMs: 8, startedAt: new Date().toISOString(), steps: [] });
+        const outcome = async (q = "") => (await call(`/api/projects/${p}/workspace/responsive-ui/outcome${q}`)).body;
+        return { p, job, run, desktop, check, repeat, outcome };
+    }
+
+    it("phone and tablet whose browser was missing are untested with the cause; a failed desktop check says sign-in, changing page or test, and is no result", async () => {
+        const s = await seeded("Responsive causes", ["phone-375", "tablet-768"]);
+        const tests = [
+            s.check("WEB-001", "/", "VALIDATED"),
+            s.check("WEB-002", "/live", "FAILED_VALIDATION", "Page is not visually stable between two consecutive loads (dynamic content?), so it cannot be baselined. 900 pixels differ."),
+            s.check("WEB-003", "/cart", "FAILED_VALIDATION", "Could not sign in as the default account: the sign-in form was still shown after the sign-in details were submitted."),
+            s.check("WEB-004", "/spa/", "FAILED_VALIDATION", "3. Click Start — TimeoutError: locator.click: Timeout 10000ms exceeded."),
+        ];
+        for (const t of tests) for (const v of ["phone-375", "tablet-768"]) s.repeat(t.id, s.job, v, "unavailable", NO_BROWSER);
+        platform.repo.setJobStatus(s.job, "COMPLETED");
+        const o = await s.outcome();
+        const cause = (v: string) => Object.fromEntries(o.pages.map((x: any) => [x.path, x.cells[v].cause]));
+        expect(cause("desktop")).toEqual({ "/": undefined, "/live": "unstable", "/cart": "sign-in", "/spa/": "test" });
+        expect(cause("phone-375")).toEqual({ "/": "browser", "/live": "browser", "/cart": "browser", "/spa/": "browser" });
+        expect(o.issues).toEqual([]);
+        expect(responsiveModule.headline(o)).toBe("Nothing looks broken on desktop, 1 of 4 pages on 1 of 3 screen sizes");
+        expect(uncheckedOf(o).sizes.map((u) => [u.cause, u.viewports.map((v) => v.id)])).toEqual([["browser", ["phone-375", "tablet-768"]]]);
+        // The sizes said above are not said again page by page.
+        expect(uncheckedOf(o).pages.map((u) => [u.cause, u.at.map((x) => `${x.path} ${x.viewport.id}`)])).toEqual([["unstable", ["/live desktop"]], ["sign-in", ["/cart desktop"]], ["test", ["/spa/ desktop"]]]);
+
+        // A later run on today's sizes: the sizes nothing ever ran at are the old run's, kept on its own page.
+        const later = await s.run(["mobile-m", "tablet-p"]);
+        s.desktop(tests[0]!.id, later, true);
+        for (const v of ["mobile-m", "tablet-p"]) s.repeat(tests[0]!.id, later, v, "passed");
+        platform.repo.setJobStatus(later, "COMPLETED");
+        expect((await s.outcome()).viewports.map((v: any) => v.id)).toEqual(["mobile-m", "tablet-p", "desktop"]);
+        expect((await s.outcome(`?run=${s.job}`)).viewports.map((v: any) => v.id)).toEqual(["phone-375", "tablet-768", "desktop"]);
+    });
+
+    it("an earlier phone size's failure gives way once today's sizes ran; a size today's run left out stays", async () => {
+        const s = await seeded("Responsive earlier sizes", ["phone-375", "mobile-l"]);
+        const home = s.check("WEB-001", "/", "VALIDATED");
+        s.repeat(home.id, s.job, "phone-375", "failed", "Click Pay - the button is covered");
+        s.repeat(home.id, s.job, "mobile-chrome", "failed", "Click Pay - the button is covered");
+        platform.repo.setJobStatus(s.job, "COMPLETED");
+        expect((await s.outcome()).issues.map((i: any) => i.viewport)).toEqual(["phone-375", "mobile-chrome"]);
+        const later = await s.run(["mobile-m"]);
+        s.desktop(home.id, later, true);
+        s.repeat(home.id, later, "mobile-m", "passed");
+        platform.repo.setJobStatus(later, "COMPLETED");
+        expect((await s.outcome()).issues.map((i: any) => i.viewport)).toEqual(["mobile-chrome"]);
+    });
+
+    it("a repeat that was sent to another page, or whose page never holds still, is no layout problem", async () => {
+        const s = await seeded("Responsive not reached", ["mobile-m"]);
+        const orders = s.check("WEB-001", "/orders", "VALIDATED");
+        s.repeat(orders.id, s.job, "mobile-m", "failed", "3. Still on /orders: the page was not left for a sign-in page - Error: expect(page).toHaveURL(expected) failed");
+        const news = s.check("WEB-002", "/news", "VALIDATED");
+        s.repeat(news.id, s.job, "mobile-m", "failed", "2. Page matches its approved baseline screenshot - Error: Failed to take two consecutive stable screenshots.");
+        platform.repo.setJobStatus(s.job, "COMPLETED");
+        const o = await s.outcome();
+        expect(o.issues).toEqual([]);
+        expect(o.pages.map((x: any) => x.cells["mobile-m"].cause)).toEqual(["elsewhere", "unstable"]);
+    });
+
+    it("a changed page carries the approved picture it was compared with, and can be approved only while that run is the test's newest", async () => {
+        const s = await seeded("Responsive approve", []);
+        const repo = platform.repo;
+        const cart = s.check("WEB-001", "/cart", "NEEDS_REVIEW", "Visual change: 840 pixels differ from the approved baseline.");
+        const file = (kind: string, name: string, executionId?: string) => repo.addArtifact({ projectId: s.p, jobId: s.job, testId: cart.id, ...(executionId ? { executionId } : {}), kind, path: `${s.p}/x/${kind}/${name}`, size: 10 });
+        file("baseline", "WEB-001-2.win32-chrome.png");
+        const approved = file("baseline", "WEB-001-2.linux-chromium.png");
+        file("visual-actual", "WEB-001-2.linux-chromium-actual.png", cart.execution);
+        repo.setJobStatus(s.job, "COMPLETED");
+        const cell = async () => (await s.outcome()).pages[0].cells.desktop;
+        expect(await cell()).toMatchObject({ status: "changed", approved, approvable: true, testId: cart.id });
+        repo.addExecution({ testId: cart.id, scriptId: null, jobId: null, attempt: 1, status: "failed", durationMs: 9, startedAt: new Date(Date.now() + 1000).toISOString(), steps: [] });
+        expect(await cell()).toMatchObject({ status: "changed", approvable: false });
     });
 });

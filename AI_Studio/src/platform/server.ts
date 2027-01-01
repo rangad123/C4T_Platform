@@ -48,6 +48,7 @@ import { assertAllowedTarget } from "./http/net-guard.js";
 import { loadTargetProblem } from "./http/load-guard.js";
 import { isLoadSpec, LOAD_MAX_ENDPOINTS, LOAD_MAX_REQUESTS } from "../engine/performance/load.js";
 import { registerFeatureRoutes } from "./routes/index.js";
+import { listedRuns } from "./testing-agents/workspace.js";
 import { checkedAgentChoice, testingAgentsOf, withAgentChoice } from "./testing-agents/routes.js";
 import { agentRunOptions, caseRunOptions, runAgentOf } from "./testing-agents/agents.js";
 import { CASE_AGENT_PLAN_REFUSED, caseAgentOptions, refuseTestsInCaseAgentProject, requirementsOnlyRun } from "./cases/agent.js";
@@ -418,10 +419,15 @@ export async function buildServer(p: Platform): Promise<FastifyInstance> {
             .filter((r) => query.archived === "include" || !r.archived_at)
             .filter((r) => !query.folder || (query.folder === "none" ? !r.folder_id : r.folder_id === query.folder))
             .filter((r) => !needle || `${String(r.name ?? "")} ${String(r.url ?? "")}`.toLowerCase().includes(needle));
-        if (query.limit === undefined && query.offset === undefined) return rows.map(withSetup);
+        // Each listed project's agents and what their newest runs found (testing-agents/workspace.ts).
+        const listed = (page: typeof rows) => {
+            const runs = listedRuns(p.db, page.map((r) => String(r.id)));
+            return page.map((r) => ({ ...withSetup(r), latest_runs: runs.get(String(r.id)) ?? [] }));
+        };
+        if (query.limit === undefined && query.offset === undefined) return listed(rows);
         const limit = query.limit ?? 20;
         const offset = query.offset ?? 0;
-        return { projects: rows.slice(offset, offset + limit).map(withSetup), total: rows.length, limit, offset };
+        return { projects: listed(rows.slice(offset, offset + limit)), total: rows.length, limit, offset };
     });
     app.get("/api/projects/:id", async (req) => {
         const { id } = req.params as { id: string };

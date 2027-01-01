@@ -1,28 +1,20 @@
 /**
  * One testing agent's report (reports/agent-report.ts AgentReport) as one self-contained HTML file, and through pdf.ts the same page as a
- * PDF. The order a reader needs: title and scope, the summary with the verdict and key numbers, the key findings, what to do next, then the
- * agent's own sections, the limitations and missing evidence, the evidence list and the glossary, with a contents list for long reports.
+ * PDF. First what a manager reads: the result in one sentence, each problem once (what it means, what to do, how to see it again), what
+ * was checked and what was not. Then the appendix: each problem's details and evidence, the agent's own sections, other evidence, terms.
  *
  * Safety: every text is HTML-escaped (it comes from the tested application, the AI or a person); no script, no external file, and no
  * screenshot is ever embedded: the report names the evidence (label and run) and says the file is kept in AI Studio.
  * Colours and type follow the Crowd4Test tokens (web/src/styles/tokens.css values, copied: the file must stand alone).
  */
 import type { AgentReport, Claim, EvidenceRef, ReportFinding, ReportSection, ReportTable } from "./agent-report.js";
-import { cap, esc, when } from "./writing.js";
+import { cap, esc, listWords, normalise, sentence, when } from "./writing.js";
 
 /** An anchor id from a section id: letters, digits and dashes only. */
 const anchor = (id: string) => `s-${id.replace(/[^a-zA-Z0-9-]+/g, "-")}`;
-
-export const VERDICT_WORD: Record<AgentReport["summary"]["verdict"], string> = {
-    "problems-found": "Problems found",
-    "no-problems-found": "No problems found",
-    incomplete: "Incomplete",
-    "not-run": "Not run",
-};
-export const CLAIM_WORD: Record<Claim["kind"], string> = { fact: "Fact", observation: "Observed", hypothesis: "Likely", recommendation: "Next step" };
 const SCREENSHOT_KINDS = new Set<EvidenceRef["kind"]>(["screenshot", "visual-diff", "baseline", "video", "trace"]);
-/** "tests" → "Tests", "notRun" → "Not run", "pages_checked" → "Pages checked". */
-export const metricLabel = (k: string) => cap(k.replace(/[_-]+/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase());
+/** More limits than this continue in the appendix. */
+const LIMITS_SHOWN = 5;
 
 /** The scope line: which runs the report covers. */
 export function scopeText(r: AgentReport): string {
@@ -36,126 +28,139 @@ export function findingNext(r: Pick<AgentReport, "recommendations">, f: ReportFi
     return f.recommendation ? [f.recommendation] : r.recommendations.filter((c) => c.findingIds?.includes(f.id));
 }
 
+/** How sure the problem is and why, in words (as the web's AgentReportView). */
+const howSure = (f: ReportFinding) => {
+    // A basis that only restates the replay count ("3 of 3 attempts failed the same way") is the Repeated line: said once.
+    const basis = f.reproduction?.of && f.confidenceBasis?.includes(`${f.reproduction.same} of ${f.reproduction.of}`) ? null : f.confidenceBasis;
+    const state = f.verified ? (f.stateLabel ?? "Confirmed") : f.stateLabel;
+    return [state, !f.verified && !f.ruleBased ? "Not confirmed by a repeat yet" : null, basis ?? (f.ruleBased ? "A fixed rule's result, so it needs no repeat" : null)].filter((x): x is string => Boolean(x)).map(sentence).join(" ");
+};
+
+/** What the problem is and means: the agent's own sentence on its impact; an impact that is only likely stands behind what was seen. */
+export const meaning = (f: ReportFinding): Claim[] => (f.impact && f.impact.kind !== "hypothesis" ? [f.impact] : [...f.claims, ...(f.impact ? [f.impact] : [])]);
+
 export interface AgentReportHtmlOptions {
-    /** Extra trusted HTML (already escaped by its renderer) placed as the last section, e.g. the API agent's full test table. */
+    /** Extra trusted HTML (already escaped by its renderer) placed after the agent's sections, e.g. the API agent's full test table. */
     appendix?: { title: string; html: string };
 }
 
 export function renderAgentReportHtml(r: AgentReport, opts: AgentReportHtmlOptions = {}): string {
     const runNo = new Map(r.scope.runs.map((x) => [x.jobId, x.number]));
-    // Evidence is numbered in the order it is listed; a claim cites [E3].
+    // Evidence is numbered in the order it is listed.
     const evNo = new Map(r.evidence.map((e, i) => [e.id, i + 1]));
-    const cites = (ids: string[]) => {
-        const known = ids.filter((id) => evNo.has(id));
-        return known.length ? ` <span class="cite">${known.map((id) => `<a href="#e-${evNo.get(id)}">E${evNo.get(id)}</a>`).join(" ")}</span>` : "";
+    /** The evidence of a whole part as ranges ("E1–E12, E15"), once at its end: never after each sentence. */
+    const evidenceLine = (ids: string[]) => {
+        const ns = [...new Set(ids.flatMap((id) => evNo.get(id) ?? []))].sort((a, b) => a - b);
+        const ranges: Array<[number, number]> = [];
+        for (const n of ns) if (ranges.at(-1)?.[1] === n - 1) ranges.at(-1)![1] = n; else ranges.push([n, n]);
+        const link = (n: number) => `<a href="#e-${n}">E${n}</a>`;
+        return ns.length ? `<p class="mute">Evidence: ${ranges.map(([a, b]) => (a === b ? link(a) : `${link(a)}–${link(b)}`)).join(", ")}</p>` : "";
     };
-    const claimLi = (c: Claim) =>
-        `<li><span class="kind kind-${c.kind}">${CLAIM_WORD[c.kind]}</span> ${esc(c.text)}${c.author === "ai" ? ' <span class="by">AI</span>' : ""}${cites(c.evidence)}${c.basis ? `<br><span class="mute">${esc(c.basis)}</span>` : ""}</li>`;
-    const claims = (cs: Claim[]) => (cs.length ? `<ul class="claims">${cs.map(claimLi).join("")}</ul>` : "");
-    const findingsById = new Map(r.findings.map((f) => [f.id, f]));
+    /** A likely explanation is never stated as a fact, and an AI's sentence says so; everything else is plain text. */
+    const say = (c: Claim) => `${c.kind === "hypothesis" && !/\blikely\b/i.test(c.text) ? "Likely: " : ""}${esc(c.text)}${c.author === "ai" ? ' <span class="mute">(written by AI)</span>' : ""}${c.basis ? ` <span class="mute">${esc(c.basis)}</span>` : ""}`;
+    const list = (cs: Claim[]) => (cs.length > 1 ? `<ul>${cs.map((c) => `<li>${say(c)}</li>`).join("")}</ul>` : cs.map((c) => `<p>${say(c)}</p>`).join(""));
+    const evidenceOf = (cs: Claim[]) => cs.flatMap((c) => c.evidence);
 
     const table = (t: ReportTable) =>
         `<div class="tw"><table><thead><tr>${t.columns.map((c) => `<th${c.align === "right" ? ' class="num"' : ""}>${esc(c.label)}</th>`).join("")}</tr></thead><tbody>${t.rows
-            .map(
-                (row) =>
-                    `<tr${row.tone ? ` class="tone-${row.tone}"` : ""}>${t.columns.map((c, i) => `<td${c.align === "right" ? ' class="num"' : ""}>${esc(row.cells[c.key] ?? "—")}${i === t.columns.length - 1 && row.evidence ? cites(row.evidence) : ""}</td>`).join("")}</tr>`,
-            )
+            .map((row) => `<tr${row.tone ? ` class="tone-${row.tone}"` : ""}>${t.columns.map((c) => `<td${c.align === "right" ? ' class="num"' : ""}>${esc(row.cells[c.key] ?? "—")}</td>`).join("")}</tr>`)
             .join("")}</tbody></table></div>${t.note ? `<p class="mute">${esc(t.note)}</p>` : ""}`;
+    const part = (id: string, title: string, body: string) => `<section id="${id}"><h2>${esc(title)}</h2>${body}</section>`;
+    const section = (s: ReportSection) => part(anchor(s.id), s.title, `${list(s.claims)}${s.table ? table(s.table) : ""}${evidenceLine([...evidenceOf(s.claims), ...(s.table?.rows ?? []).flatMap((x) => x.evidence ?? [])])}`);
 
-    const nextFor = (f: ReportFinding) => findingNext(r, f);
-    // A next step listed under What to do next is said there once; each finding it covers links to it by number.
-    const nextNo = new Map(r.recommendations.map((c, i) => [c, i + 1]));
-    const finding = (f: ReportFinding, n: number) => {
-        // A rule-based fact needs no replay: never "Not verified" (as the web's AgentReportView).
-        const meta = [f.stateLabel, f.verified ? "Verified" : f.ruleBased ? "Rule-based fact, needs no replay" : "Not verified", f.confidence ? `${cap(f.confidence)} confidence` : null].filter(Boolean).join(" · ");
-        const dl: string[] = [];
-        if (f.affected.length) dl.push(`<dt>Affected</dt><dd>${f.affected.map((a) => `<span class="mono">${esc(a)}</span>`).join(", ")}</dd>`);
-        if (f.impact) dl.push(`<dt>Impact</dt><dd>${esc(f.impact.text)}${cites(f.impact.evidence)}</dd>`);
-        if (f.severityBasis) dl.push(`<dt>Severity basis</dt><dd>${esc(f.severityBasis)}</dd>`);
-        // A confidence basis that only restates the replay count ("Confirmed: 3 of 3 attempts failed the same way") is the Repeated line
-        // below plus the state above: said once.
-        const restates = f.reproduction?.of && f.confidenceBasis?.includes(`${f.reproduction.same} of ${f.reproduction.of}`);
-        if (f.confidenceBasis && !restates) dl.push(`<dt>Confidence basis</dt><dd>${esc(f.confidenceBasis)}</dd>`);
-        if (f.reproduction?.of) dl.push(`<dt>Repeated</dt><dd>Failed the same way ${f.reproduction.same} of ${f.reproduction.of} times</dd>`);
-        return `<article class="finding" id="f-${n}"><header><span class="sev sev-${f.severity ?? "none"}">${esc(f.severity ? cap(f.severityLabel ?? f.severity) : "No severity")}</span> <strong>${esc(f.title)}</strong></header>
-<p class="mute">${esc(meta)}</p>${dl.length ? `<dl>${dl.join("")}</dl>` : ""}${claims(f.claims)}${f.steps.length ? `<p class="h4">Steps to reproduce</p><ol>${f.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>` : ""}${nextFor(f).map((c) => (nextNo.has(c) ? `<dl class="next"><dt>What to do</dt><dd><a href="#n-${nextNo.get(c)}">Next step ${nextNo.get(c)}</a></dd></dl>` : `<p class="next"><strong>What to do:</strong> ${esc(c.text)}${cites(c.evidence)}</p>`)).join("")}${f.evidence.length ? `<p class="mute">Evidence:${cites(f.evidence)}</p>` : ""}</article>`;
-    };
-    const findingNo = new Map(r.findings.map((f, i) => [f.id, i + 1]));
-
-    const section = (s: ReportSection) => {
-        const refs = (s.findings ?? []).filter((id) => findingsById.has(id));
-        const objective = s.id === "scope" && r.scope.objective ? `<p><strong>Objective:</strong> ${esc(r.scope.objective)}</p>` : "";
-        return `<section id="${anchor(s.id)}"><h2>${esc(s.title)}</h2>${objective}${claims(s.claims)}${s.table ? table(s.table) : ""}${refs.length ? `<ul class="refs">${refs.map((id) => `<li><a href="#f-${findingNo.get(id)}">${esc(findingsById.get(id)!.title)}</a></li>`).join("")}</ul>` : ""}</section>`;
+    // A step several problems share is written at the first of them; the others point to it.
+    const stepAt = new Map<string, number>();
+    const problem = (f: ReportFinding) => {
+        const n = r.findings.indexOf(f) + 1;
+        const steps = findingNext(r, f).map((c) => {
+            const at = stepAt.get(normalise(c.text));
+            if (at !== undefined) return `The same as for <a href="#f-${at}">problem ${at}</a>.`;
+            stepAt.set(normalise(c.text), n);
+            return `${esc(c.text)}${c.author === "ai" ? ' <span class="mute">(written by AI)</span>' : ""}`;
+        });
+        const where = f.affected.filter((a) => !f.title.includes(a));
+        return `<article class="finding" id="f-${n}"><header>${n}. <strong>${esc(f.title)}</strong>${f.severity ? ` <span class="sev sev-${f.severity}">${esc(cap(f.severityLabel ?? f.severity))}</span>` : ""}</header>
+${where.length ? `<p class="mute">${esc(listWords(where, 3))}</p>` : ""}${list(meaning(f).map((c) => ({ ...c, basis: undefined })))}${steps.length ? `<p class="next"><strong>What to do:</strong> ${steps.join(" ")}</p>` : ""}${f.steps.length ? `<p class="h4">How to see it again</p><ol>${f.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>` : ""}<p class="mute"><a href="#d-${n}">${f.evidence.length ? `Evidence (${f.evidence.length}) and details` : "Details"}</a></p></article>`;
     };
 
-    // A findings section that only lists findings repeats Key findings above: left out. Every other section is shown in the composer's order.
-    const shown = r.sections.filter((s) => !(s.kind === "findings" && !s.claims.length && !s.table));
-    // The contents list: the fixed parts that have something to say, with the agent's own sections in their order.
-    const toc: Array<[string, string]> = [["summary", "Summary"]];
-    if (r.findings.length) toc.push(["findings", `Key findings (${r.findings.length})`]);
-    if (r.recommendations.length) toc.push(["next", "What to do next"]);
-    for (const s of shown) toc.push([anchor(s.id), s.title]);
-    if (r.limitations.length || r.missingEvidence.length) toc.push(["limits", "Limitations"]);
-    if (opts.appendix) toc.push(["appendix", opts.appendix.title]);
-    if (r.evidence.length) toc.push(["evidence", `Evidence (${r.evidence.length})`]);
-    if (r.glossary.length) toc.push(["glossary", "Terms used"]);
-
-    const metrics = Object.entries(r.metrics);
-    const evidenceLi = (e: EvidenceRef, i: number) => {
-        const run = e.jobId && runNo.has(e.jobId) ? `Run ${runNo.get(e.jobId)}` : e.jobId ? "" : "Project";
+    const listed = new Set<string>();
+    const evidenceItems = (ids: string[]) => {
+        const fresh = ids.filter((id) => evNo.has(id) && !listed.has(id));
+        const before = ids.filter((id) => listed.has(id));
+        fresh.forEach((id) => listed.add(id));
+        return `${fresh.length ? `<ol class="evidence">${fresh.map((id) => evidenceLi(r.evidence[evNo.get(id)! - 1]!)).join("")}</ol>` : ""}${evidenceLine(before).replace("Evidence:", fresh.length ? "Also:" : "Evidence:")}`;
+    };
+    const evidenceLi = (e: EvidenceRef) => {
+        const run = e.kind === "run" ? "" : e.jobId && runNo.has(e.jobId) ? `Run ${runNo.get(e.jobId)}` : e.jobId ? "" : "Project";
         const kept = e.artifactId && SCREENSHOT_KINDS.has(e.kind) ? `<br><span class="mute">The file is kept in AI Studio; people with access to the project open it there.</span>` : "";
-        return `<li id="e-${i + 1}"><span class="mono">E${i + 1}</span> ${esc(e.label)} <span class="mute">${esc(e.kind)}${run ? ` · ${esc(run)}` : ""}</span>${e.excerpt ? `<pre>${esc(e.excerpt)}</pre>` : ""}${kept}</li>`;
+        return `<li id="e-${evNo.get(e.id)}"><span class="mono">E${evNo.get(e.id)}</span> ${esc(e.label)}${run ? ` <span class="mute">${esc(run)}</span>` : ""}${e.excerpt ? `<pre>${esc(e.excerpt)}</pre>` : ""}${kept}</li>`;
     };
+    const details = (f: ReportFinding, n: number) => {
+        const dl: Array<[string, string]> = [["How sure", howSure(f)]];
+        if (f.affected.length > 3) dl.push(["Where", f.affected.join(", ")]);
+        if (f.reproduction?.of) dl.push(["Repeated", `Failed the same way ${f.reproduction.same} of ${f.reproduction.of} times`]);
+        if (f.confidence) dl.push(["Confidence", cap(f.confidence)]);
+        if (f.impact?.kind === "hypothesis" && f.impact.basis) dl.push(["Why likely", sentence(f.impact.basis)]);
+        if (f.severityBasis) dl.push(["Why this severity", sentence(f.severityBasis)]);
+        return `<article id="d-${n}"><h3><a href="#f-${n}">Problem ${n}</a>: ${esc(f.title)}</h3><dl>${dl.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>${list(f.claims.filter((c) => !meaning(f).includes(c)))}${evidenceItems(f.evidence)}</article>`;
+    };
+
+    const problems = r.findings.filter((f) => !f.toConsider);
+    const consider = r.findings.filter((f) => f.toConsider);
+    const scope = r.sections.find((s) => s.kind === "scope");
+    // With no problem of its own (Test Case Generation), a list of what needs a look is the result: shown first, not in the appendix.
+    const lists = r.findings.length ? [] : r.sections.filter((s) => s.kind === "findings" && s.table);
+    const rest = r.sections.filter((s) => s !== scope && !lists.includes(s) && (s.claims.length || s.table));
+    const loose = r.recommendations.filter((c) => !c.findingIds?.some((id) => r.findings.some((f) => f.id === id)));
+    const limits = r.limitations.slice(0, LIMITS_SHOWN);
+    const more = r.limitations.slice(LIMITS_SHOWN);
+
+    const appendix: Array<[id: string, title: string, html: string]> = [];
+    const add = (id: string, title: string, body: string) => body && appendix.push([id, title, part(id, title, body)]);
+    add("details", "Details and evidence of each problem", r.findings.map((f, i) => details(f, i + 1)).join(""));
+    for (const s of rest) appendix.push([anchor(s.id), s.title, section(s)]);
+    if (opts.appendix) add("appendix", opts.appendix.title, opts.appendix.html);
+    add("limits-more", "What was not checked, continued", more.length ? `${list(more)}${evidenceLine(evidenceOf(more))}` : "");
+    add("missing", "Left out because its evidence is missing", r.missingEvidence.length ? `<ul>${r.missingEvidence.map((m) => `<li>${esc(m.what)} <span class="mute">${esc(m.why)}</span></li>`).join("")}</ul>` : "");
+    const others = evidenceItems(r.evidence.filter((e) => !listed.has(e.id)).map((e) => e.id));
+    add("evidence", r.findings.length ? "Other evidence" : "Evidence", others);
+    add("glossary", "Terms used", r.glossary.length ? `<dl>${r.glossary.map((g) => `<dt>${esc(g.term)}</dt><dd>${esc(g.meaning)}</dd>`).join("")}</dl>` : "");
+    add("about", "About this report", `${r.scope.objective && scope ? `<p>${esc(r.scope.objective)}</p>` : ""}<p>Every sentence was written from the stored results${r.summary.author === "ai" ? "; the summary was written by AI and checked against its evidence" : ", without AI unless it says so"}. Screenshots and other files are never put into this file; they stay in AI Studio.</p>`);
 
     return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(r.title)}</title>
 <style>
-:root{--fg:#17130f;--fg2:#4a423b;--mute:#625950;--line:#e4dfd9;--sunken:#f1ede8;--bg:#faf8f5;--brand:#086055;--brand-bg:#eaf6f3;--ok:#1f6b3a;--ok-bg:#e3f0e6;--bad:#a8321f;--bad-bg:#f9e3dd;--warn:#8a5200;--warn-bg:#f8ebd0;--info:#1f5f7a;--info-bg:#e0edf2}
+:root{--fg:#17130f;--fg2:#4a423b;--mute:#625950;--line:#e4dfd9;--sunken:#f1ede8;--bg:#faf8f5;--brand:#086055;--brand-bg:#eaf6f3;--ok:#1f6b3a;--ok-bg:#e3f0e6;--bad:#a8321f;--bad-bg:#f9e3dd;--warn:#8a5200;--warn-bg:#f8ebd0}
 *{box-sizing:border-box}body{font:15px/1.6 "Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--fg);background:var(--bg);margin:0 auto;padding:32px 28px;max-width:960px}
-h1{font-size:26px;line-height:1.25;font-weight:600;margin:0 0 6px}h2{font-size:18px;font-weight:600;margin:36px 0 12px;padding-bottom:6px;border-bottom:1px solid var(--line)}.h4{font-weight:600;margin:10px 0 4px}
-a{color:var(--brand)}.mute{color:var(--mute);font-size:13px}.mono,pre,.kind,.by,.cite,.verdict{font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace}
-.eyebrow{font:600 12px/1 "JetBrains Mono",ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--brand);margin:0 0 10px}
-.lead{font-size:18px;line-height:1.45;font-weight:600;margin:6px 0 12px}
-.verdict{display:inline-block;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;border-radius:999px;padding:3px 10px;background:var(--sunken);color:var(--fg2)}
-.v-problems-found{background:var(--bad-bg);color:var(--bad)}.v-no-problems-found{background:var(--ok-bg);color:var(--ok)}.v-incomplete{background:var(--warn-bg);color:var(--warn)}
-.panel{border:1px solid var(--line);border-radius:14px;padding:18px 22px;margin:16px 0}
-.stats{display:flex;flex-wrap:wrap;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:14px 0}.stat{flex:1 1 130px;padding:10px 14px;outline:1px solid var(--line)}.stat b{display:block;font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}
-.toc{columns:2 220px;margin:0;padding-left:20px}.toc li{break-inside:avoid}
-ul.claims{list-style:none;padding:0;margin:8px 0}ul.claims li{margin:6px 0;padding-left:0}
-.kind{display:inline-block;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;border-radius:999px;padding:1px 8px;background:var(--sunken);color:var(--fg2);margin-right:4px}.kind-hypothesis{background:var(--info-bg);color:var(--info)}.kind-recommendation{background:var(--brand-bg);color:var(--brand)}
-.by{font-size:11px;color:var(--info)}.cite{font-size:11.5px;white-space:nowrap}.cite a{text-decoration:none}
-.finding{border:1px solid var(--line);border-radius:10px;padding:14px 18px;margin:12px 0;break-inside:avoid}.finding header{font-size:16px}.finding p{margin:6px 0}.finding ol{margin:4px 0;padding-left:22px}
+h1{font-size:26px;line-height:1.25;font-weight:600;margin:0 0 6px}h2{font-size:18px;font-weight:600;margin:32px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line)}h3{font-size:15px;font-weight:600;margin:22px 0 4px}.h4{font-weight:600;margin:10px 0 4px}
+p{margin:6px 0;overflow-wrap:anywhere}li{overflow-wrap:anywhere}ul,ol{margin:6px 0;padding-left:22px}a{color:var(--brand)}.mute{color:var(--mute);font-size:13px}.mono,pre{font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace}
+.summary{border-left:4px solid var(--line);padding:4px 0 4px 16px;margin:18px 0}.v-problems-found{border-color:var(--bad)}.v-no-problems-found{border-color:var(--ok)}.v-incomplete{border-color:var(--warn)}
+.lead{font-size:20px;line-height:1.4;font-weight:600;margin:0}
+.finding{border:1px solid var(--line);border-radius:10px;padding:14px 18px;margin:12px 0;break-inside:avoid}.finding header{font-size:16px}
 .sev{display:inline-block;font:600 11px/1.8 "JetBrains Mono",ui-monospace,monospace;letter-spacing:.06em;text-transform:uppercase;border-radius:999px;padding:0 8px;background:var(--sunken);color:var(--fg2)}.sev-critical,.sev-high{background:var(--bad-bg);color:var(--bad)}.sev-medium{background:var(--warn-bg);color:var(--warn)}
 .next{background:var(--brand-bg);border-radius:6px;padding:8px 12px}
+.appendix{margin-top:48px;padding-top:8px;border-top:2px solid var(--fg2)}.appendix>.top{font-size:20px;font-weight:600;margin:12px 0}.toc{columns:2 220px}.toc li{break-inside:avoid}
 dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 16px;margin:8px 0}dt{color:var(--mute)}dd{margin:0;overflow-wrap:anywhere}
 .tw{overflow-x:auto}.tw>table{min-width:520px}table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:break-word}th{font-weight:600;color:var(--fg2);background:var(--sunken)}.num{text-align:right;font-variant-numeric:tabular-nums}tr{break-inside:avoid}
 .tone-bad td:first-child{box-shadow:inset 3px 0 var(--bad)}.tone-warn td:first-child{box-shadow:inset 3px 0 var(--warn)}.tone-ok td:first-child{box-shadow:inset 3px 0 var(--ok)}.tone-mute td{color:var(--mute)}
 pre{margin:4px 0 0;padding:8px 10px;background:var(--sunken);border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.5px}
 ol.evidence{list-style:none;padding:0}ol.evidence li{padding:8px 0;border-bottom:1px solid var(--line)}
-.res-fail{color:var(--bad);font-weight:600}.res-pass{color:var(--ok);font-weight:600}.box{border:1px solid var(--line);border-radius:6px;padding:10px 16px;margin:10px 0;break-inside:avoid}.box p{margin:0 0 6px}.pre{white-space:pre-wrap}
+.res-fail{color:var(--bad);font-weight:600}.res-pass{color:var(--ok);font-weight:600}.pre{white-space:pre-wrap}
 @media(max-width:600px){body{padding:16px}dl{grid-template-columns:1fr}.toc{columns:1}}
-@media print{body{padding:0;max-width:none;background:none}h2{break-after:avoid}.panel{break-inside:avoid}a{color:inherit;text-decoration:none}}
+@media print{body{padding:0;max-width:none;background:none}h2,h3{break-after:avoid}.appendix{break-before:page;margin-top:0;border-top:0}a{color:inherit;text-decoration:none}}
 </style></head><body>
-<p class="eyebrow">${esc(r.scope.projectName)}</p>
 <h1>${esc(r.title)}</h1>
 <p class="mute">${[r.scope.application ? esc(r.scope.application) : "", esc(scopeText(r)), `Generated ${esc(when(r.generatedAt))}`].filter(Boolean).join(" · ")}</p>
-<section id="summary" class="panel">
-<span class="verdict v-${r.summary.verdict}">${VERDICT_WORD[r.summary.verdict]}</span>
-<p class="lead">${esc(r.summary.headline)}</p>
-${claims(r.summary.claims)}
-${metrics.length ? `<div class="stats">${metrics.map(([k, v]) => `<div class="stat"><b>${esc(v)}</b><span class="mute">${esc(metricLabel(k))}</span></div>`).join("")}</div>` : ""}
-<p class="mute">${r.summary.author === "ai" ? "The summary was written by AI and checked against the evidence it cites." : "Every sentence was written from the stored results, without AI."}</p>
-</section>
-${toc.length > 3 ? `<nav aria-label="Contents"><h2>Contents</h2><ol class="toc">${toc.map(([id, t]) => `<li><a href="#${id}">${esc(t)}</a></li>`).join("")}</ol></nav>` : ""}
-${r.findings.length ? `<section id="findings"><h2>Key findings</h2>${r.findings.map((f, i) => finding(f, i + 1)).join("\n")}</section>` : ""}
-${r.recommendations.length ? `<section id="next"><h2>What to do next</h2><ol>${r.recommendations.map((c, i) => `<li id="n-${i + 1}">${esc(c.text)}${c.author === "ai" ? ' <span class="by">AI</span>' : ""}${cites(c.evidence)}</li>`).join("")}</ol></section>` : ""}
-${shown.map(section).join("\n")}
-${r.limitations.length || r.missingEvidence.length ? `<section id="limits"><h2>Limitations</h2>${claims(r.limitations)}${r.missingEvidence.length ? `<p class="h4">Evidence that is missing</p><ul>${r.missingEvidence.map((m) => `<li>${esc(m.what)} <span class="mute">${esc(m.why)}</span></li>`).join("")}</ul>` : ""}</section>` : ""}
-${opts.appendix ? `<section id="appendix"><h2>${esc(opts.appendix.title)}</h2>${opts.appendix.html}</section>` : ""}
-${r.evidence.length ? `<section id="evidence"><h2>Evidence</h2><p class="mute">Screenshots and other files are never put into this file; they stay in AI Studio.</p><ol class="evidence">${r.evidence.map(evidenceLi).join("")}</ol></section>` : ""}
-${r.glossary.length ? `<section id="glossary"><h2>Terms used</h2><dl>${r.glossary.map((g) => `<dt>${esc(g.term)}</dt><dd>${esc(g.meaning)}</dd>`).join("")}</dl></section>` : ""}
-<p class="mute">Generated by Crowd4Test AI Studio on ${esc(when(r.generatedAt))}.</p>
+<section id="summary" class="summary v-${r.summary.verdict}"><p class="lead">${esc(r.summary.headline)}</p>${list(r.summary.claims)}</section>
+${problems.length ? part("findings", `Problems (${problems.length})`, problems.map(problem).join("\n")) : ""}
+${consider.length ? part("consider", `To consider (${consider.length})`, consider.map(problem).join("\n")) : ""}
+${lists.map(section).join("\n")}
+${loose.length ? part("next", "What to do next", list(loose)) : ""}
+${scope?.claims.length ? part(anchor(scope.id), scope.title, `${list(scope.claims)}${evidenceLine(evidenceOf(scope.claims))}`) : ""}
+${limits.length ? part("limits", "What was not checked, and why", `${list(limits)}${more.length ? `<p class="mute"><a href="#limits-more">${more.length} more in the appendix</a></p>` : ""}${evidenceLine(evidenceOf(limits))}`) : ""}
+<div class="appendix"><p class="top">Appendix</p>${appendix.length > 3 ? `<nav aria-label="Contents"><ol class="toc">${appendix.map(([id, t]) => `<li><a href="#${id}">${esc(t)}</a></li>`).join("")}</ol></nav>` : ""}
+${appendix.map(([, , html]) => html).join("\n")}</div>
 </body></html>
 `;
 }

@@ -1,6 +1,6 @@
 import { CalendarClock, History } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import type { PreflightResult } from "../../api";
+import type { Job, PreflightResult } from "../../api";
 import { firstBlocker } from "../../../../src/engine/preflight/types.js";
 import { ProjectHub, type HubSection } from "../../components/ProjectHub";
 import { Badge, Callout, Disclosure, EmptyState, ErrorState, ListSkeleton } from "../../components/ui";
@@ -15,12 +15,12 @@ import { RunDetail } from "../runs/RunDetail";
 import { RelTime } from "../runs/RunTime";
 import type { AgentDetail, AgentId } from "../testing-agents/testing-agents";
 import { AgentDefaults } from "./AgentSettings";
-import { AGENT_VIEWS, type AgentView } from "./registry";
+import { AGENT_VIEWS } from "./registry";
 import { AgentReportView } from "./report/AgentReportView";
-import { PreflightCheck, RunAgentLink, RunBlocker } from "./Preflight";
+import { PreflightCheck, RunAgentLink, RunBlocker, RunPreflight } from "./Preflight";
 import { RunStatus } from "./RunStatus";
-import { RunFailed, RunFailedOf } from "./RunFailed";
-import { failedWhy, runHelp, runStatusOf, statusWords, type AgentRun, type WorkspaceAnswer } from "./workspace";
+import { RunFailed } from "./RunFailed";
+import { failedWhy, hasResults, preflightOf, runHelp, runStatusOf, statusWords, type AgentRun, type WorkspaceAnswer } from "./workspace";
 import { pagesNotChecked } from "../../../../src/platform/testing-agents/rule-based.js";
 import "./workspace.css";
 
@@ -48,27 +48,19 @@ export function AgentPage({ id, agentId, tab, runId }: { id: string; agentId: st
             hint: "What this agent found: its result only",
             render: body(() => (
                 <div className="stack">
-                    {/* Test Case Generation's Outcome says why its run failed in its own words; every other agent's says it here. */}
                     {/* Before Run: the checks its start makes, so a missing piece shows here and not inside a failed report. */}
                     {a!.status !== "running" && <OwnChecks projectId={id} agentId={agentId} onResult={setPf} />}
-                    {agentId !== "test-generation" && a!.status === "not-started" && failedWhy(a!) && (
-                        <Callout tone={statusWords(a!).tone} title="The last run did not start">
-                            <span data-testid="agent-failed-why">{failedWhy(a!)}</span>
-                        </Callout>
-                    )}
-                    {/* Where it stopped, why, what to do next, and Retry from the failed step (sheet 34.4, 34.5, 35.3, 35.7). */}
-                    {agentId !== "test-generation" && a!.status === "failed" && a!.lastRun && <RunFailed projectId={id} agentId={agentId} job={a!.lastRun} title="The last run failed" onStarted={() => void ws.reload()} />}
-                    {/* The report first (summary, key findings, what to do next), refetched when a run ends; the full outcome below it. */}
                     {view ? (
-                        <WithReport view={view} report={(a!.runs > 0 || !view.reportBelow) && <AgentReportView key={`${a!.runs}-${a!.status}`} projectId={id} agentId={agentId} />}>
+                        <RunResults projectId={id} agentId={agentId} job={a!.lastRun} onStarted={() => void ws.reload()}>
                             <view.Outcome projectId={id} />
-                        </WithReport>
+                            {a!.runs > 0 && <FoldedReport key={`report-${a!.runs}-${a!.status}`} projectId={id} agentId={agentId} />}
+                        </RunResults>
                     ) : (
                         <NotShownYet name={a!.name} />
                     )}
                     {/* What a check agent found, to Confirm, call Not a bug or file as an issue; shown only when it found any. */}
                     {/* Keyed like the report: it reads once, so a run that ends while the page is open would not show what it found. */}
-                    {agentId !== "test-generation" && <CandidateFindings key={`${a!.runs}-${a!.status}`} projectId={id} agentId={agentId} byRules={a!.lastRun?.byRules} explores={false} />}
+                    {agentId !== "test-generation" && <CandidateFindings key={`findings-${a!.runs}-${a!.status}`} projectId={id} agentId={agentId} byRules={a!.lastRun?.byRules} explores={false} />}
                 </div>
             )),
         },
@@ -80,10 +72,10 @@ export function AgentPage({ id, agentId, tab, runId }: { id: string; agentId: st
                 runId ? (
                     // Keyed by the run: Retry opens the new run's page, whose parts must not keep the failed run's answers.
                     <div className="stack" key={runId}>
-                        <RunFailedOf projectId={id} agentId={agentId} jobId={runId} onStarted={() => void ws.reload()} />
-                        <WithReport view={view} report={view && <AgentReportView key={`${runId}-${a!.status}`} projectId={id} agentId={agentId} runId={runId} />}>
+                        <RunResultsOf projectId={id} agentId={agentId} jobId={runId} onStarted={() => void ws.reload()}>
                             {view?.Run ? <view.Run projectId={id} jobId={runId} /> : <RunDetail id={id} jobId={runId} />}
-                        </WithReport>
+                            {view && <FoldedReport key={`report-${runId}-${a!.status}`} projectId={id} agentId={agentId} runId={runId} />}
+                        </RunResultsOf>
                         {/* What this run knew and reused (RunDetail has it already); it shows itself only when the run recorded something.
                             Not on a Test Case Generation run: its page shows only what it added to the tree (founder, case-agent-run-ui OLD_RUN_WORDS). */}
                         {view?.Run && agentId !== "test-generation" && <ExplorerKnowledge projectId={id} jobId={runId} />}
@@ -133,19 +125,61 @@ export function AgentPage({ id, agentId, tab, runId }: { id: string; agentId: st
     );
 }
 
-/** An agent's report and its own screen: the report first, or folded below when the screen already says it all (AgentView.reportBelow). */
-function WithReport({ view, report, children }: { view: AgentView | null; report: ReactNode; children: ReactNode }) {
-    return view?.reportBelow ? (
+/** The agent's report, which says the results above it at length. */
+function FoldedReport(props: { projectId: string; agentId: string; runId?: string }) {
+    return (
+        <Disclosure label="Full report, to read or download">
+            <AgentReportView {...props} />
+        </Disclosure>
+    );
+}
+
+/**
+ * The results (children) under what a person must know first about `job`, the newest run or, with `single`, the run opened: a run that failed
+ * says where it stopped, why, and offers Retry (sheet 34.4, 34.5, 35.3, 35.7), one that did not start says what was missing. Under such a
+ * run only results some run really has are shown, and an earlier run's say so. Test Case Generation's own screens say why its run failed.
+ */
+export function RunResults({ projectId, agentId, job, single, onStarted, children }: { projectId: string; agentId: string; job: Job | null; single?: boolean; onStarted?: () => void; children: ReactNode }) {
+    const status = job && runStatusOf(job);
+    const own = agentId === "test-generation";
+    const bad = status === "failed" || status === "not-started";
+    const runs = useFetch<AgentRun[]>(bad && !own ? `/projects/${projectId}/workspace/${agentId}/runs` : null);
+    if (!job || !bad || (own && !(single && status === "failed"))) return <>{children}</>;
+    const listed = runs.data?.find((r) => r.jobId === job.jobId);
+    const preflight = preflightOf(job);
+    const notice =
+        status === "failed" ? (
+            <RunFailed projectId={projectId} agentId={agentId} job={listed ?? job} title={single ? undefined : "The last run failed"} onStarted={onStarted} />
+        ) : single && preflight ? (
+            <RunPreflight result={preflight} />
+        ) : (
+            <Callout tone={statusWords({ status, lastRun: job }).tone} title={single ? "This run did not start" : "The last run did not start"}>
+                <span data-testid="agent-failed-why">{failedWhy({ status, lastRun: job })}</span>
+            </Callout>
+        );
+    // A list that could not be read hides nothing.
+    if (own || runs.error) return <>{notice}{children}</>;
+    if (!runs.data) return <>{notice}<ListSkeleton rows={2} /></>;
+    const withResults = (single ? runs.data.filter((r) => r === listed) : runs.data).filter(hasResults);
+    const from = withResults[0];
+    return (
         <>
-            {children}
-            {report && <Disclosure label="Full report, to read or download">{report}</Disclosure>}
-        </>
-    ) : (
-        <>
-            {report}
-            {children}
+            {notice}
+            {from && from !== listed && (
+                <p className="t-secondary" style={{ margin: 0 }} data-testid="earlier-results">
+                    The results below are from {withResults.length > 1 ? "earlier runs, the newest being " : ""}
+                    <a href={routes.projectAgentRun(projectId, agentId, from.jobId)}>{withResults.length > 1 ? "the run" : "an earlier run"}</a> started <RelTime iso={from.createdAt} />.
+                </p>
+            )}
+            {from && children}
         </>
     );
+}
+
+/** One run's page: the run read by its id, polled while it goes, so a failure shows the moment it ends. */
+function RunResultsOf({ jobId, ...rest }: { projectId: string; agentId: string; jobId: string; onStarted?: () => void; children: ReactNode }) {
+    const job = useFetch<Job>(`/test-generation/${encodeURIComponent(jobId)}`, (d) => (!d || isActive(d.status) ? 3000 : null));
+    return <RunResults {...rest} job={job.data ?? null} single />;
 }
 
 /** The checks before a run, for a person who may start one: the server refuses them to anyone else (tests.generate), who would see that refusal on every visit. */

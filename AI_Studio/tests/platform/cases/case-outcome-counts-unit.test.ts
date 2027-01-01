@@ -41,7 +41,7 @@ describe("one page count on every screen (M5)", () => {
     it("a page-only outcome: 2 pages everywhere", () => {
         const s = screens(one({ pages: [page("/"), page("/cart")], cases: [kase("Open home", "/"), kase("Open the cart", "/cart"), kase("Pay", "/cart")] }));
         expect(s.counts).toEqual({ cases: 3, pages: 2, areas: 0 });
-        expect(s.dashboard).toBe("2 pages, 3 test cases, from 1 run");
+        expect(s.dashboard).toBe("3 test cases for 2 pages");
         expect(s.runPage).toBe(s.dashboard);
         expect(s.runAddedPages).toBe(2);
         expect(s.projectsRow).toBe("3 test cases, 2 pages");
@@ -51,7 +51,7 @@ describe("one page count on every screen (M5)", () => {
     it("a requirements-only outcome: 0 pages everywhere, and the areas are named as requirement areas", () => {
         const s = screens(one({ cases: ["REQ-1 Sign in", "REQ-2 Search", "REQ-3 Pay"].flatMap((a) => [kase(`Verify ${a}`, "", a), kase(`Check ${a}`, "", a)]) }));
         expect(s.counts).toEqual({ cases: 6, pages: 0, areas: 3 });
-        expect(s.dashboard).toBe("6 test cases in 3 requirement areas, from 1 run");
+        expect(s.dashboard).toBe("6 test cases for 3 requirement areas");
         expect(s.runPage).toBe(s.dashboard);
         expect(s.runAddedPages).toBe(0);
         expect(s.projectsRow).toBe("6 test cases, 3 requirement areas");
@@ -63,7 +63,7 @@ describe("one page count on every screen (M5)", () => {
     it("pages and areas together are counted apart", () => {
         const s = screens(one({ pages: [page("/")], cases: [kase("Open home", "/"), kase("Sign in", "", "REQ-1 Sign in")] }));
         expect(s.counts).toEqual({ cases: 2, pages: 1, areas: 1 });
-        expect(s.dashboard).toBe("1 page, 1 requirement area, 2 test cases, from 1 run");
+        expect(s.dashboard).toBe("2 test cases for 1 page and 1 requirement area");
         expect(s.runPage).toBe(s.dashboard);
         expect(s.projectsRow).toBe("2 test cases, 1 page, 1 requirement area");
         expect(s.workbookPages).toBe(1);

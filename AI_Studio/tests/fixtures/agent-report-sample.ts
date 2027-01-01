@@ -41,7 +41,7 @@ export function sampleReport(over: Partial<AgentReport> = {}): AgentReport {
                 },
             },
             { id: "findings", kind: "findings", title: "Findings", claims: [], findings: ["f1"] },
-            { id: "appendix-calls", kind: "appendix", title: "Every call", claims: [{ id: "c4", kind: "observation", text: "GET /health answered 200.", evidence: ["req:t2:1"], author: "rules" }], collapsed: true },
+            { id: "appendix-calls", kind: "appendix", title: "Every call", claims: [{ id: "c4", kind: "observation", text: "GET /health answered 200.", evidence: ["req:t2:1"], author: "rules" }] },
         ],
         findings: [
             {

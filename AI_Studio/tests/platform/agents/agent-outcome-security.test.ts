@@ -27,6 +27,8 @@ import { CandidateFindingStore } from "../../../src/platform/findings/candidate-
 import { executionFinding } from "../../../src/platform/findings/adapters.js";
 import { DEFAULT_JOB_OPTIONS } from "../../../src/platform/repo.js";
 import { testingAgentsOf } from "../../../src/platform/testing-agents/routes.js";
+import { evaluateSecurity, PROBE_ORIGIN, SECURITY_CHECKS, type SecurityCall, type SecurityCheck } from "../../../src/engine/security/checks.js";
+import { failingTitle, problemTitle } from "../../../src/platform/agent-outcomes/security.js";
 import { buildServer } from "../../../src/platform/server.js";
 
 const KEY = "agent-outcome-security-key-7c2a";
@@ -186,7 +188,7 @@ describe("the Security Testing Agent's outcome", () => {
         expect(byKey["API-001"]).toMatchObject({ area: "headers", result: "problem", severity: "medium", finding: { id: ids.headersFinding, state: "reproduced", verified: false } });
         expect(byKey["API-001"].reason).toContain("Content-Security-Policy");
         // A rule-based failure is a fact: its problems with their severity, what was requested and what came back.
-        expect(byKey["API-001"]).toMatchObject({ problems: [{ severity: "medium", text: "No Content-Security-Policy." }], requested: ["GET /"], jobId: ids.first });
+        expect(byKey["API-001"]).toMatchObject({ problems: [{ severity: "medium", title: "No Content-Security-Policy", where: ["/"], text: "No Content-Security-Policy." }], requested: ["GET /"], jobId: ids.first });
         expect(byKey["API-005"]).toMatchObject({
             area: "exposure",
             result: "problem",
@@ -194,8 +196,8 @@ describe("the Security Testing Agent's outcome", () => {
             finding: { id: ids.secretsFinding, state: "confirmed", verified: true },
             requested: ["GET /.env", "GET /.git/HEAD"],
             problems: [
-                { severity: "critical", text: "/.env can be downloaded by anyone (it holds secret settings)." },
-                { severity: "critical", text: "/.git/HEAD can be downloaded by anyone." },
+                { severity: "critical", title: "Anyone can download /.env", where: ["/.env"], text: "/.env can be downloaded by anyone (it holds secret settings)." },
+                { severity: "critical", title: "Anyone can download /.git/HEAD", where: ["/.git/HEAD"], text: "/.git/HEAD can be downloaded by anyone." },
             ],
         });
         expect(byKey["API-002"]).toMatchObject({ area: "exposure", result: "passed", reason: null, finding: null, problems: [], severity: null });
@@ -268,7 +270,7 @@ describe("the Security Testing Agent's outcome", () => {
         expect(old["API-001"]).toMatchObject({ result: "problem" });
         expect(old["API-001"].reason).toContain("echoes any Origin");
         // That run's own problem, as a fact.
-        expect(old["API-001"]).toMatchObject({ severity: "high", problems: [{ severity: "high", text: "The server echoes any Origin with credentials allowed." }], jobId: older });
+        expect(old["API-001"]).toMatchObject({ severity: "high", problems: [{ severity: "high", text: "The server echoes any Origin with credentials allowed.", where: ["/"] }], jobId: older });
         expect(old["API-002"]).toMatchObject({ result: "could-not-check" });
         expect(old["API-002"].reason).toContain("ECONNREFUSED");
         const now = await result(`?run=${newer}`);
@@ -311,7 +313,7 @@ describe("the Security Testing Agent's outcome", () => {
     it("says on the Workspace card what it found", async () => {
         const ws = await call(`/api/projects/${pid}/workspace`);
         // The critical and high problems are not hidden behind "no verified findings" (H2).
-        expect(ws.body.agents.find((a: any) => a.id === "security").headline).toBe("2 critical, 1 high, 1 medium, 1 access problem not verified yet, 2 of 9 checks passed");
+        expect(ws.body.agents.find((a: any) => a.id === "security").headline).toBe("Problems: 2 critical, 1 high, 1 medium, 1 access problem not verified yet. 2 of 9 checks passed");
     });
 
     // The functional checks the Security agent now makes itself (a sign-in secret in an API answer, a stated sign-in limit): behaviour
@@ -381,5 +383,122 @@ describe("the Security Testing Agent's outcome", () => {
             const by = Object.fromEntries((await call(url)).body.checks.map((c: any) => [c.testKey, c.layer]));
             expect(by).toEqual({ "API-010": "api", "WEB-001": "web", "API-001": "web" });
         }
+    });
+
+    // Live, 2026-12: two runs of 7 checks read "12 of 14 checks passed", with the one problem listed twice.
+    it("counts a check once whatever the number of runs: the newest result, a confirmed finding kept, a person's verdict kept", async () => {
+        const repo = platform.repo;
+        const hp = repo.createProject({ name: "Two runs", platforms: ["web"], testingModes: ["agent"] }).id as string;
+        await testingAgentsOf(platform).set(hp, ["security"] as never, "test");
+        const appId = repo.createApplication(hp, "http://127.0.0.1:6537", { ...DEFAULT_JOB_OPTIONS });
+        const suite = repo.getOrCreateSuite(hp, "General", "general");
+        let key = 0;
+        const store = new CandidateFindingStore(platform.sql);
+        const made = async (results: Record<string, [typeof headers, "VALIDATED" | "NEEDS_REVIEW" | "PENDING", string?]>) => {
+            const j = (await repo.createJob(hp, appId, { ...DEFAULT_JOB_OPTIONS, agentId: "security" } as never)).id;
+            const made: Record<string, string> = {};
+            for (const [name, [s, status, reason]] of Object.entries(results)) {
+                // Each run makes its checks again, under new keys.
+                const again = { ...s, testId: `${s.kind === "api" ? "API" : "WEB"}-${String(++key).padStart(3, "0")}` };
+                made[name] = repo.insertTest({ projectId: hp, suiteId: suite, jobId: j, spec: again, framework: s.kind === "api" ? "playwright-api" : "playwright", validationStatus: status, meta: s.kind === "api" ? { security: true } : { access: true } });
+                if (reason) repo.updateTest(made[name], { reason });
+                repo.addExecution({ testId: made[name], scriptId: null, jobId: j, attempt: 1, status: status === "VALIDATED" ? "passed" : "failed", durationMs: 1, startedAt: `2026-12-0${key > 6 ? 2 : 1}T10:00:${String(key).padStart(2, "0")}.000Z`, steps: [] });
+                if (reason) made[`${name}Finding`] = (await store.upsert({ projectId: hp, jobId: j, testId: made[name], finding: executionFinding({ id: made[name], title: s.title, spec: again }, failed(reason)) })).finding.id;
+            }
+            repo.setJobStatus(j, "COMPLETED");
+            return { j, ...made } as Record<string, string>;
+        };
+        const banner = 'Security check failed: 1 detail about the server is exposed\n- [low] The Server header reveals the software version ("nginx/1.24.0 (Ubuntu)"), which helps attackers pick known exploits. Hide the version in the server settings.';
+        const folder = "Security check failed: 1 detail about the server is exposed\n- [medium] /uploads/ lists the files in a folder (directory listing). Turn off directory listing in the server settings.";
+        const server = spec("API-001", "The server does not reveal software versions or list folders", [{ action: "request", method: "GET", path: "/" }, { action: "request", method: "GET", path: "/uploads/" }, { action: "assertResponse", check: "noInfoDisclosure" }]);
+        const open = (p: string) => `Access control check failed: 1 page may be open to someone who should not see it\n- [high] Someone who is not signed in can open ${p}.`;
+        const page = (p: string) => spec("WEB-001", `Not signed in: cannot open ${p}`, [{ action: "navigate", url: p }, { action: "assert", check: "url", expected: "/login" }], "web");
+        const first = await made({
+            server: [server, "NEEDS_REVIEW", banner],
+            files: [files, "VALIDATED"],
+            headers: [headers, "NEEDS_REVIEW", "Security check failed: 1 header\n- [low] Referrer-Policy is missing or unsafe, so full page addresses may leak. Add Referrer-Policy: strict-origin-when-cross-origin."],
+            admin: [page("/admin"), "NEEDS_REVIEW", open("/admin")],
+            profile: [page("/profile"), "NEEDS_REVIEW", open("/profile")],
+            listing: [listing, "NEEDS_REVIEW", folder],
+        });
+        const attempt = { outcome: "failed", failedStep: 1, check: "url", error: open("/admin") };
+        await store.transition(hp, first.adminFinding!, { to: "verification_pending", by: "engine" });
+        await store.transition(hp, first.adminFinding!, { to: "reproduced", by: "engine", set: { severity: "high", attempts: [attempt, attempt] } });
+        await store.transition(hp, first.adminFinding!, { to: "confirmed", by: "person", reason: "Seen it myself." });
+        await store.transition(hp, first.profileFinding!, { to: "not_a_bug", by: "person", actor: { label: "Asha" }, reason: "Public by design." });
+        const second = await made({
+            server: [server, "NEEDS_REVIEW", banner],
+            files: [files, "VALIDATED"],
+            headers: [headers, "VALIDATED"],
+            admin: [page("/admin"), "VALIDATED"],
+            profile: [page("/profile"), "NEEDS_REVIEW", open("/profile")],
+            listing: [listing, "PENDING"],
+        });
+        const o = (await call(`/api/projects/${hp}/workspace/security/outcome`)).body;
+        const by = Object.fromEntries(o.checks.map((c: any) => [c.title, c]));
+        expect(o.checks).toHaveLength(6);
+        // Found by both runs: one problem, named by what is wrong; the message does not say which address showed it, so none is named.
+        expect(by[server.title]).toMatchObject({ testId: second.server, jobId: second.j, problems: [{ severity: "low", title: "The server tells visitors its software version", where: [] }] });
+        // Fixed since: the older problem is gone.
+        expect(by[headers.title]).toMatchObject({ result: "passed", problems: [] });
+        // The newest run ended before this check: the older problem is not hidden, and it is said.
+        expect(by[listing.title]).toMatchObject({ result: "problem", jobId: first.j, notAgain: "The run ended before this check.", problems: [{ title: "Anyone can see the list of files in a folder", where: ["/uploads/"] }] });
+        // Confirmed by a person in the first run: still open although the newest check passes.
+        expect(by["Not signed in: cannot open /admin"]).toMatchObject({ result: "passed", finding: { id: first.adminFinding, verified: true } });
+        expect(o.findings.map((f: any) => [f.id, f.testId, f.title])).toEqual([[first.adminFinding, first.admin, "Anyone can open /admin without signing in"]]);
+        // Marked not a bug in the first run: the same answer in the next run is not a new problem.
+        expect(by["Not signed in: cannot open /profile"]).toMatchObject({ testId: second.profile, result: "problem", dismissed: "A person marked this not a bug: Public by design." });
+        expect(o.counts).toEqual({ critical: 0, high: 0, medium: 1, low: 1, notVerified: 0 });
+        const ws = await call(`/api/projects/${hp}/workspace`);
+        expect(ws.body.agents.find((a: any) => a.id === "security").headline).toBe("Problems: 1 medium, 1 low. 3 of 6 checks passed, 1 confirmed finding still open");
+        // The first run's own page still shows what that run found.
+        const old = (await call(`/api/projects/${hp}/workspace/security/outcome?run=${first.j}`)).body;
+        expect(old.checks.find((c: any) => c.title === headers.title)).toMatchObject({ result: "problem" });
+        // The report lists the same problems, named the same way.
+        const report = (await call(`/api/projects/${hp}/workspace/security/report?format=json`)).body;
+        expect(report.findings.map((f: any) => f.title).sort()).toEqual(["Anyone can open /admin without signing in", "Anyone can see the list of files in a folder", "The server tells visitors its software version"]);
+        expect(JSON.stringify(report.findings.map((f: any) => f.affected))).not.toContain("/files/");
+    });
+});
+
+describe("a problem is named by what is wrong", () => {
+    const at = (path: string, headers: Record<string, string>, extra: Partial<SecurityCall> = {}): SecurityCall => ({ status: 200, headers, text: "", url: `https://shop.test${path}`, sent: {}, setCookies: [], ...extra });
+    const cases: Record<Exclude<SecurityCheck, "tlsCertificate">, SecurityCall[][]> = {
+        securityHeaders: [[at("/", {})], [at("/", { "strict-transport-security": "max-age=60" })]],
+        cookieFlags: [[at("/", {}, { setCookies: ["sid=1", "auth=2"] })]],
+        corsPolicy: [
+            [at("/", { "access-control-allow-origin": PROBE_ORIGIN, "access-control-allow-credentials": "true" }, { sent: { origin: PROBE_ORIGIN } })],
+            [at("/", { "access-control-allow-origin": "null", "access-control-allow-credentials": "true" }, { sent: { origin: "null" } })],
+            [at("/", { "access-control-allow-origin": PROBE_ORIGIN }, { sent: { origin: PROBE_ORIGIN } })],
+            [at("/", { "access-control-allow-origin": "*", "access-control-allow-credentials": "true" }, { sent: { origin: PROBE_ORIGIN } })],
+        ],
+        noExposedFiles: [[at("/.env", {}, { text: "KEY=value" })]],
+        noInfoDisclosure: [[at("/", { server: "nginx/1.24.0", "x-powered-by": "Express", "x-aspnet-version": "4.0" }), at("/uploads/", {}, { text: "<title>Index of /uploads/</title>" })]],
+        openRedirect: [[at("/go?next=x", { location: "https://c4t-probe.invalid/" }, { status: 302, url: "https://shop.test/go?next=https://c4t-probe.invalid/" })]],
+    };
+    it("every line the rule-based checks write has a plain title, without a header name, a selector or a status", async () => {
+        expect(Object.keys(cases).sort()).toEqual(SECURITY_CHECKS.filter((c) => c !== "tlsCertificate").sort());
+        const lines: string[] = [];
+        for (const [check, calls] of Object.entries(cases)) for (const c of calls) {
+            const message = await evaluateSecurity(check as SecurityCheck, c);
+            expect(message, check).toBeTruthy();
+            lines.push(...message!.split("\n").filter((l) => l.startsWith("- [")).map((l) => l.replace(/^- \[\w+\] /, "")));
+        }
+        for (const line of lines) {
+            const title = problemTitle(line);
+            expect(title, line).not.toMatch(/Policy|X-|Origin|header|HttpOnly|redirect/i);
+            expect(line.startsWith(title), `${title} repeats the line`).toBe(false);
+        }
+    });
+    it("the certificate's title is its own sentence, without the fix", () => {
+        expect(problemTitle("The HTTPS certificate expired on 2026-11-01, so browsers show a full-page warning. Renew it.")).toBe("The HTTPS certificate expired on 2026-11-01");
+        expect(problemTitle("The HTTPS certificate is not valid for shop.test (it is issued for other.test). Get a certificate that covers this address.")).toBe("The HTTPS certificate is not valid for shop.test");
+    });
+    it("an access or behaviour check's title is turned round; a refusal or a server error is not called open", () => {
+        expect(failingTitle("“buyer” account: cannot open /admin", "")).toBe("The “buyer” account can open /admin");
+        expect(failingTitle("“a” account: cannot read a record of “b” through the API (GET /api/orders/1)", "")).toBe("The “a” account can read a record of “b” through the API");
+        expect(failingTitle("“a” account: cannot call GET /api/x", "Access control check failed: 1 refusal differs from the API document\n- [medium] …")).toBe("The API refuses a call with another answer than its document states");
+        expect(failingTitle("Sign-in is limited after 5 failed attempts", "Expected status 429, got 200.")).toBe("Sign-in is not limited after 5 failed attempts");
+        expect(failingTitle("Sign-in is limited after 5 failed attempts", "Server error: POST /api/login returned 500")).toBe("The application answered a security check with a server error");
     });
 });

@@ -25,7 +25,7 @@ A source switched off is refused with 409 and a sentence saying to turn it on in
 |---|---|---|
 | Bug description analysis | The AI writes a summary, lists missing information and describes the impact, with impact flags (data loss, security, financial loss, blocks the workflow, workaround). | None of these, so no impact flag can raise a bug's severity or priority. |
 | Bug categorisation | The AI classifies the bug, and the run sets its category. | No classification and no category from the run. |
-| Duplicate detection (with review) | Each bug is matched with the project's other bugs, and the AI compares the candidates. | No matching; no matches are stored, and no duplicate count shows (dashboard tiles, insights, tabs, report). |
+| Duplicate detection (with review) | Each bug is matched with the project's other bugs, and the AI compares the candidates. | No matching; no matches are stored, and no duplicate count shows (dashboard, report). |
 | Severity recommendation | The priority model's severity is suggested and set. | No severity from the run; Approve does not ask for one. |
 | Priority recommendation | The priority model's priority is suggested and set. | No priority from the run; Approve does not ask for one. |
 | Developer assignment | The member who fixed most earlier bugs of the same category is suggested. Nobody is suggested without that history. | No suggestion; Approve does not ask for an assignee. |
@@ -34,6 +34,20 @@ A source switched off is refused with 409 and a sentence saying to turn it on in
 | Bug closure (human verification) | A verified bug can be closed. | Verified is the end. |
 
 Turning an option off never clears what an earlier run wrote for it.
+
+## The dashboard
+
+**What to do next** comes first: the bugs to fix now, those waiting for approval, the possible duplicates to decide, then the less urgent
+counts. Each count is there once, without zeros, and opens the list of exactly those bugs (search and filters are cleared).
+
+* **One current value per bug:** the counts read the bug's current severity and priority. A value from the report or a person is kept; the
+  AI's value is there only where the report gave none. So a bug filed Critical counts as Critical even when the AI suggests less.
+* **To fix now** is an open bug with severity Critical or priority P0. Such a bug is in no other priority count, whatever its priority.
+* **One main action:** **Run AI triage** while bugs are new or changed, else **Review the waiting bugs**. **More** holds **Re-analyse all
+  bugs** and the report. The last run's model, time and tokens are folded.
+
+Below it, **Bugs** lists every bug as it was filed and **Triaged bugs** those the AI has analysed, with their current values. A column that
+is empty on every row of the page is left out.
 
 ## Bugs and statuses
 
@@ -118,7 +132,7 @@ not analysed yet says "Not checked yet. AI triage looks for duplicates when it a
      is dropped.
    * When the comparison cannot be used, the rule matches stand.
 
-**Possible duplicates** on the dashboard (the tile and the insight) counts the open bugs in a proposed exact or likely pair: a pair of two
+**Possible duplicates** on the dashboard counts the open bugs in a proposed exact or likely pair: a pair of two
 closed bugs can no longer be decided, so it counts nothing.
 
 A bare HTTP status is also ignored by **Seen elsewhere** (the same defect in another Bug Triage project of the same organisation that the
@@ -187,7 +201,7 @@ The sections, in order:
 1. **Intake:** bugs added, imported, entered by hand, marked duplicate.
 2. **Time to fix:** bugs fixed, median days to fix and from fix to verified, and the share reopened after a fix.
 3. **Bugs added in this period, by status.**
-4. **Now, as on the dashboard:** the dashboard's tiles, counted by the same code: total bugs, Critical (fix immediately), High, Medium
+4. **Now, as on the dashboard:** the dashboard's counts, by the same code: total bugs, Critical (fix immediately), High, Medium
    and Low priority, possible duplicates (left out when Duplicate detection is off) and awaiting approval. A critical bug counts under
    Critical, not under its priority.
 5. **Open bugs by priority** and **Open bugs by severity**, each with "Not set".

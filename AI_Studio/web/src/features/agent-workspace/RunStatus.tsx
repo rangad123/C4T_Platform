@@ -32,19 +32,14 @@ export function askedLine(a: RunAsked): string {
 }
 
 /**
- * The newest run's progress on an agent's Outcome page, kept once the run ends (sheet 35.6): its stages in their final states and what it
- * was started with, so the page does not turn into the bare outcome when the run finishes. A run that did not start has its own notice.
+ * A run's progress on an agent's page, kept once the run ends (sheet 35.6) as one line with its steps and what it was started with folded
+ * under it. A run that failed or did not start has its own notice, which holds them (RunFailed.tsx).
  */
 export function RunProgress({ job, onChanged }: { job: Job & { asked?: RunAsked }; onChanged: () => void }) {
-    if (runStatusOf(job) === "not-started") return null;
+    if (["not-started", "failed"].includes(runStatusOf(job))) return null;
     return (
-        <div className="stack-sm" data-testid="run-progress">
-            {job.asked && (
-                <p className="t-meta" style={{ margin: 0, overflowWrap: "anywhere" }} data-testid="run-asked">
-                    Started with: {askedLine(job.asked)}
-                </p>
-            )}
-            <JobProgress job={job} onChanged={onChanged} />
+        <div data-testid="run-progress">
+            <JobProgress job={job} onChanged={onChanged} asked={job.asked && askedLine(job.asked)} />
         </div>
     );
 }

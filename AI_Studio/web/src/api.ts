@@ -148,6 +148,19 @@ export interface ProjectRow {
     /** A Bug Triage project has no platform, URL, tests or runs (absent = "testing"). */
     projectType?: ProjectType;
     triageSettings?: TriageSettings;
+    /** Each of its agents' newest run, newest first (src/platform/testing-agents/workspace.ts listedRuns); absent from older servers. */
+    latest_runs?: ListedRun[];
+}
+
+export interface ListedRun {
+    /** Null: a run that names no agent. */
+    agentId: string | null;
+    status: JobStatus;
+    error: string | null;
+    /** Its checks with a result, those that found a problem and those without a clear result; null when it counts none. */
+    checks: { total: number; found: number; unclear: number } | null;
+    /** It saved something to read, also when it failed. */
+    saved: boolean;
 }
 
 export interface ProjectDetail {

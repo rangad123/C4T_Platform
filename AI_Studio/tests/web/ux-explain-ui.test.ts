@@ -2,11 +2,8 @@
  * UX-D in a real browser: explain in place, AI transparency, the decided vocabulary and honest numbers on screen.
  *
  * The platform underneath is real (a seeded project; the failure facts, `failure` block, scripts and controls come from the real
- * test-detail answer; the repair is applied and undone through the real healing and step-editor routes). Only two things are
- * stood in for: a run's finish (no worker runs here, so the test marks the queued job finished the way the worker would) and the
- * runner list/status answer of the phone-tests check (an agent that is online with no phone), which is shaped exactly as the
- * platform answers it. A front server forwards everything else.
- * Ports: 6430 front (the address the browser uses), 6431 platform.
+ * test-detail answer; the repair is applied and undone through the real healing and step-editor routes). Only a run's finish is
+ * stood in for: no worker runs here, so the test marks the queued job finished the way the worker would.
  *
  * Requires web/dist (build inside the browser lock):
  *   node scripts/with-lock.mjs browser -- node node_modules/vite/bin/vite.js build web
@@ -14,7 +11,6 @@
  * Set UXD_SHOTS=<folder> to also write screenshots.
  */
 import fs from "node:fs";
-import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { AxeBuilder } from "@axe-core/playwright";
@@ -31,15 +27,13 @@ import { TERMINAL_STATES } from "../../src/platform/repo.js";
 import { buildServer } from "../../src/platform/server.js";
 import { addTest, seedProject, seedRun, type Seed } from "../fixtures/dashboard-seed.js";
 
-const FRONT_PORT = 6430;
 const PLATFORM_PORT = 6431;
-const BASE = `http://127.0.0.1:${FRONT_PORT}`;
+const BASE = `http://127.0.0.1:${PLATFORM_PORT}`;
 const ORIGIN = "http://127.0.0.1:6439";
 
 let dataDir = "";
 let platform: Platform;
 let server: Awaited<ReturnType<typeof buildServer>>;
-let frontServer: http.Server;
 let browser: Browser;
 let context: BrowserContext;
 let page: Page;
@@ -47,18 +41,6 @@ let shop: Seed;
 let second: Seed;
 const ids: Record<string, string> = {};
 const consoleErrors: string[] = [];
-
-async function front(req: http.IncomingMessage, res: http.ServerResponse) {
-    const chunks: Buffer[] = [];
-    for await (const c of req) chunks.push(c as Buffer);
-    const raw = Buffer.concat(chunks);
-    const method = req.method ?? "GET";
-    const headers: Record<string, string> = {};
-    for (const [k, v] of Object.entries(req.headers)) if (typeof v === "string" && !["host", "connection", "content-length"].includes(k)) headers[k] = v;
-    const upstream = await fetch(`http://127.0.0.1:${PLATFORM_PORT}${req.url}`, { method, headers, body: method === "GET" || method === "HEAD" ? undefined : new Uint8Array(raw) });
-    const buf = Buffer.from(await upstream.arrayBuffer());
-    res.writeHead(upstream.status, { "content-type": upstream.headers.get("content-type") ?? "application/octet-stream" }).end(buf);
-}
 
 // ── seeding ─────────────────────────────────────────────────────────────────
 
@@ -137,8 +119,6 @@ beforeAll(async () => {
     platform = bootstrap(loadConfig({ DATA_DIR: dataDir, SECRET_KEY: "test-secret-key-0123456789", HOST: "127.0.0.1", PORT: String(PLATFORM_PORT) }));
     server = await buildServer(platform);
     await server.listen({ port: PLATFORM_PORT, host: "127.0.0.1" });
-    frontServer = http.createServer((req, res) => void front(req, res).catch((e) => res.writeHead(500).end(String(e))));
-    await new Promise<void>((r) => frontServer.listen(FRONT_PORT, "127.0.0.1", r));
 
     shop = seedProject(platform, "Atlas shop", ORIGIN);
     second = seedProject(platform, "Second shop", "http://127.0.0.1:6438");
@@ -215,8 +195,6 @@ beforeAll(async () => {
 afterAll(async () => {
     await browser?.close();
     // Live-update streams the page opened can keep a connection alive; end them so closing the servers cannot wait on them.
-    frontServer?.closeAllConnections?.();
-    frontServer?.close();
     server?.server?.closeAllConnections?.();
     await server?.close();
     platform?.db.close();

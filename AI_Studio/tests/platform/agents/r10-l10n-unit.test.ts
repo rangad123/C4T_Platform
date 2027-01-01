@@ -119,7 +119,7 @@ describe("localization-4: a problem the source language shows too", () => {
         const r = await get<AgentReport>(`/api/projects/${pid}/workspace/localization/report?format=json&run=${runs[0]}`);
         expect(r.findings.map((f) => [f.title, Boolean(f.toConsider)])).toEqual([["The <html> element has no lang attribute.", true]]);
         expect(r.summary.verdict).toBe("no-problems-found");
-        expect(r.summary.headline).toMatch(/^1 Major issue to consider; start with “The <html> element has no lang attribute/);
+        expect(r.summary.headline).toBe("1 major issue to consider.");
     });
 
     it("a problem only the translation has is still a problem found", async () => {

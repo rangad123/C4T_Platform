@@ -8,6 +8,7 @@
 import { CONTRACT_FAILURE_PREFIX } from "../../engine/contracts/check.js";
 import { operationKey } from "../../engine/contracts/drift.js";
 import { reproduction } from "../../engine/findings/classify.js";
+import { dismissedTests } from "./accessibility.js";
 import { STATE_LABEL, toReviewReason, type FindingState } from "../../engine/findings/lifecycle.js";
 import type { TestSpec } from "../../engine/spec/schema.js";
 import { jobBelongsTo } from "../testing-agents/workspace.js";
@@ -16,6 +17,7 @@ import { listSnapshots } from "../quality/drift-store.js";
 import { fromCandidate, hideSecrets } from "../findings/adapters.js";
 import type { JobRow, TestRow } from "../repo.js";
 import { counted, type AgentOutcomeCtx, type AgentOutcomeModule } from "./types.js";
+import { apiTitle, judgeSignIn, problemsOf, type ApiProblem } from "./api-problems.js";
 import { statedExpectation, VERIFIED_STATES as VERIFIED } from "./security.js";
 
 export type ContractMatch = "matches" | "differs" | "not-checked";
@@ -46,6 +48,8 @@ export interface ApiTestRow {
     couldNotValidate?: boolean;
     /** A failed test whose finding is not an application defect yet: why it is listed to review, not as a problem. */
     toReview?: string;
+    /** A failed test whose every finding a person marked "not a bug": the sentence that says so. */
+    dismissed?: string;
     /** The run this row comes from. */
     jobId: string;
     /** The statuses that run saw for its endpoint (the report's and the Workspace card's "actual"). */
@@ -54,6 +58,14 @@ export interface ApiTestRow {
     evidence: ApiEvidence | null;
     /** What kind of check the test is, from its tags (api/test-specs.ts, workflows.ts): happy-path, auth, validation, boundary, not-found, workflow… */
     checks?: string[];
+    /** The status this test was judged on, when the run kept it. */
+    got?: number;
+    /** Whether its judged call was sent with the project's sign-in. */
+    auth?: "none" | "sent";
+    /** The named test account it signs in as; absent for the project's own. */
+    account?: string;
+    /** A 401 on a signed-in call (api-problems.ts judgeSignIn): this call's own refusal, or the sign-in that did not hold. */
+    signIn?: "refused" | "ended" | "never";
 }
 
 export interface ApiFinding {
@@ -77,14 +89,21 @@ export interface ApiOutcome {
     runs: number;
     /** One run's report (`?run=`): which run, numbered as in the Runs list. */
     run?: { jobId: string; number: number; status: JobRow["status"]; createdAt: string };
-    /** The card's line, said again above the table (apiHeadline). */
+    /** The result in one sentence, the first card's title. */
+    title?: string;
+    /** The Workspace card's line: that sentence and the counts. */
     headline: string;
     /** The counts the card's headline and the Outcome tab both say. */
     summary: { tests: number; passed: number; failed: number; notRun: number };
     tests: ApiTestRow[];
     findings: ApiFinding[];
-    /** What the newest run left untested, and why, in words (its generation events): calls that change data, event streams, checks past the per-call limit. */
-    notTested?: Array<{ jobId: string; text: string }>;
+    /** The failed tests and the findings as problems, one per cause. */
+    problems?: ApiProblem[];
+    /**
+     * What the newest run left untested, and why, in words (its generation events): calls that change data, event streams, checks past the
+     * per-call limit; `count` calls, workflows or checks each, `changesData` the ones a setting leaves out.
+     */
+    notTested?: Array<{ jobId: string; text: string; count?: number; changesData?: boolean }>;
 }
 
 /**
@@ -177,11 +196,11 @@ function rowOf(t: TestRow, job: JobRow, ops: Record<string, { statuses: number[]
         ...(t.validationStatus === "FAILED_VALIDATION" ? { couldNotValidate: true } : {}),
         jobId: job.id,
         answered,
-        evidence:
-            result === "fail"
-                ? { request: { method: req?.method ?? method, path: req?.path ?? path, query: req?.query ?? null, body }, calls: steps.filter(isReq).map(callWords), response: { statuses: answered, reason: clip(reason.trim(), 1500) } }
-                : null,
+        // A passed test's goes once the sign-in is judged (build).
+        evidence: { request: { method: req?.method ?? method, path: req?.path ?? path, query: req?.query ?? null, body }, calls: steps.filter(isReq).map(callWords), response: { statuses: answered, reason: clip(reason.trim(), 1500) } },
         checks: t.spec.tags.filter((x) => x !== "api"),
+        auth: req?.auth === "none" ? "none" : "sent",
+        ...(t.spec.testData.signInAs ? { account: t.spec.testData.signInAs } : {}),
     };
 }
 
@@ -220,11 +239,15 @@ async function findingsOf(ctx: AgentOutcomeCtx, runs: JobRow[]): Promise<ApiFind
  * the evidence then says what this test got back.
  */
 async function ownAnswers(ctx: AgentOutcomeCtx, t: ApiTestRow): Promise<void> {
-    if (!t.evidence) return;
+    if (!t.evidence || t.result !== "fail") return;
     const kept = ctx.p.repo.db.get<{ path: string }>("SELECT path FROM artifacts WHERE test_case_id = ? AND job_id = ? AND kind = 'responses' ORDER BY created_at DESC LIMIT 1", t.testId, t.jobId);
     const list: unknown = kept ? await ctx.p.store.getBytes(kept.path).then((b) => JSON.parse(b.toString("utf8")) as unknown).catch(() => []) : [];
     const statuses = (Array.isArray(list) ? list : []).map((x: { status?: unknown }) => x?.status).filter((s): s is number => typeof s === "number");
     if (statuses.length) t.evidence.response.statuses = statuses;
+    // Without its own answers: the one in its reason, else the only status its endpoint gave.
+    const said = /(?:\breturned|\banswered|, got)(?: HTTP)? (\d{3})\b/.exec(t.evidence.response.reason)?.[1];
+    const got = statuses.at(-1) ?? (said ? Number(said) : t.answered.length === 1 ? t.answered[0] : undefined);
+    if (got !== undefined) t.got = got;
 }
 
 const CHANGES_DATA_OFF = "“Include API tests that change data” is off in What the agents need";
@@ -237,38 +260,37 @@ function notTestedOf(ctx: AgentOutcomeCtx, job: JobRow | undefined): NonNullable
     for (const e of ctx.p.repo.listEvents(job.id, 0, 5000) as Array<{ kind: string; message: string }>) {
         if (e.kind === "api_mutating_skipped") calls = Number(/^Skipped (\d+) /.exec(e.message)?.[1] ?? 0);
         else if (e.kind === "api_workflows_generated") flows = Number(/; (\d+) state-changing workflows skipped/.exec(e.message)?.[1] ?? 0);
-        else if (e.kind === "api_endpoint_skipped" || e.kind === "api_cases_capped") out.push({ jobId: job.id, text: `${e.message.replace(/\.$/, "")}.` });
+        else if (e.kind === "api_endpoint_skipped" || e.kind === "api_cases_capped") out.push({ jobId: job.id, text: `${e.message.replace(/\.$/, "")}.`, count: e.kind === "api_cases_capped" ? Number(/: (\d+) more checks /.exec(e.message)?.[1] ?? 1) : 1 });
     }
     const parts = [calls ? counted(calls, "API call") : null, flows ? counted(flows, "workflow") : null].filter(Boolean);
-    if (parts.length) out.unshift({ jobId: job.id, text: `${parts.join(" and ")} that change data ${calls + flows === 1 ? "was" : "were"} not tested: ${CHANGES_DATA_OFF}.` });
+    if (parts.length) out.unshift({ jobId: job.id, text: `${parts.join(" and ")} that change data ${calls + flows === 1 ? "was" : "were"} not tested: ${CHANGES_DATA_OFF}.`, count: calls + flows, changesData: true });
     return out;
 }
 
 async function build(ctx: AgentOutcomeCtx, runs: JobRow[]): Promise<ApiOutcome> {
     const tests = testsOf(ctx, runs);
     await Promise.all(tests.map((t) => ownAnswers(ctx, t)));
+    const findings = await findingsOf(ctx, runs);
+    judgeSignIn(tests, new Set(findings.map((f) => f.testId)));
+    for (const t of tests) if (t.result !== "fail") t.evidence = null;
     const failed = tests.filter((t) => t.result === "fail" && !t.couldNotValidate);
     const found = await new CandidateFindingStore(ctx.p.sql).ofTests(ctx.projectId, failed.map((t) => t.testId));
+    const notABug = await dismissedTests(ctx);
     for (const t of failed) {
-        const why = toReviewReason(found.filter((f) => f.testId === t.testId));
+        const own = found.filter((f) => f.testId === t.testId);
+        const why = toReviewReason(own);
         if (why) t.toReview = why;
+        else if (own.length && own.every((f) => f.state === "not_a_bug")) t.dismissed = notABug.get(t.testId) ?? "A person marked this not a bug.";
     }
     const n = (r: ApiResult) => tests.filter((t) => t.result === r).length;
     const summary = { tests: tests.length, passed: n("pass"), failed: n("fail"), notRun: n("not-run") };
-    const findings = await findingsOf(ctx, runs);
-    return { runs: runs.length, headline: apiHeadline({ summary, findings, tests }), summary, tests, findings, notTested: notTestedOf(ctx, runs[0]) };
+    const problems = problemsOf(tests, findings);
+    const title = apiTitle(tests, problems);
+    return { runs: runs.length, title, headline: apiHeadline({ title, summary }), summary, tests, findings, problems, notTested: notTestedOf(ctx, runs[0]) };
 }
 
-/**
- * The one line the Workspace card shows, and the Outcome tab above its table: "12 API tests: 10 passed, 2 failed (1 to review), 1 verified
- * finding". The failed tests to review are the ones the report lists apart, not as problems.
- */
-export function apiHeadline(o: Pick<ApiOutcome, "summary" | "findings" | "tests">): string {
-    const s = o.summary;
-    const review = o.tests.filter((t) => t.toReview).length;
-    const parts = [`${s.passed} passed`, `${s.failed} failed${review ? ` (${review} to review)` : ""}`, s.notRun ? `${s.notRun} not run` : null, o.findings.length ? counted(o.findings.length, "verified finding") : null].filter(Boolean);
-    return `${counted(s.tests, "API test")}: ${parts.join(", ")}`;
-}
+/** The one line the Workspace card and the report show: "2 API calls have a problem. 33 of 39 checks passed". */
+const apiHeadline = (o: { title: string; summary: ApiOutcome["summary"] }): string => (o.summary.tests > o.summary.notRun ? `${o.title}. ${o.summary.passed} of ${counted(o.summary.tests - o.summary.notRun, "check")} passed` : o.title);
 
 export const outcome: AgentOutcomeModule<ApiOutcome> = {
     outcome: (ctx) => build(ctx, ctx.runs),

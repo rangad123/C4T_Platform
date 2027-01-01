@@ -3,8 +3,8 @@
  * and invalid data they use, traceability to requirements and what nothing covers. The cases are written, not run: there is no pass/fail.
  * Evidence: the tree's pages and the project's requirements (project-level refs); the cases are the merged outcome of this agent's runs.
  */
-import type { CaseOutcome, CaseOutcomeCase, CaseOutcomeTreeNode } from "../../cases/outcome-types.js";
-import { outcomeCounts } from "../../cases/outcome-types.js";
+import type { CaseOutcome, CaseOutcomeCase } from "../../cases/outcome-types.js";
+import { adviceOf, outcomeCounts, templateOf } from "../../cases/outcome-types.js";
 import { claim, type Claim, type ReportSection } from "../agent-report.js";
 import type { EvidenceIndex } from "../evidence.js";
 import type { AgentSectionBuilder } from "./index.js";
@@ -14,14 +14,10 @@ const PRIORITIES = ["critical", "high", "medium", "low"] as const;
 const pageRef = (ev: EvidenceIndex, path: string, title: string) => ev.project({ kind: "page", key: path, label: `Page ${path}${title ? ` (${title})` : ""}` });
 const reqRef = (ev: EvidenceIndex, ref: string, title: string) => ev.project({ kind: "requirement", key: ref, label: `Requirement ${ref}: ${title}` });
 const where = (c: CaseOutcomeCase) => c.page || c.area || "";
+const API_ADVICE = "Add the API description (an OpenAPI document): the agent then sees every operation the API offers, not only the ones the pages called.";
 const hasData = (c: CaseOutcomeCase, kind: "invalid" | "boundary") => (c.testData ?? []).some((d) => d.kind === kind);
 const linked = (c: CaseOutcomeCase) => Boolean(c.requirement.trim());
 
-/**
- * Pages of one template count as one for coverage (owner 2026-11-29): a path that differs only by a number (/products/1, /orders/1004,
- * /spa/#/notes/2) or by its query (/products?page=2) is covered when any page of it has a test case.
- */
-const templateOf = (n: Pick<CaseOutcomeTreeNode, "node" | "page">) => (n.page ? n.page.split("?")[0]!.replace(/\/\d+(?=\/|$)/g, "/:id") : n.node);
 /** The tree's nodes whose template no test case covers. */
 const uncoveredNodes = (o: CaseOutcome) => {
     const nodes = o.tree.filter((n) => n.node);
@@ -55,11 +51,15 @@ function scenarios(o: CaseOutcome, ev: EvidenceIndex): ReportSection {
     const n = (f: (c: CaseOutcomeCase) => boolean) => o.cases.filter(f).length;
     const pagesOf = (cs: CaseOutcomeCase[]) => [...new Set(cs.map(where).filter(Boolean))].slice(0, 20).map((p) => pageRef(ev, p, "").id);
     const manual = n((c) => c.type === "manual");
-    const claims = cited(
-        "fact",
-        `${counted(o.cases.length, "test case")}: ${o.cases.length - manual} to automate, ${manual} manual; by priority ${PRIORITIES.map((p) => `${n((c) => c.priority === p)} ${p}`).join(", ")}.`,
-        pagesOf(o.cases),
-    );
+    const alike = o.cases.filter((c) => c.maybeSame?.length);
+    const claims = [
+        ...cited(
+            "fact",
+            `${counted(o.cases.length, "test case")}: ${o.cases.length - manual} to automate, ${manual} manual; by priority ${PRIORITIES.map((p) => `${n((c) => c.priority === p)} ${p}`).join(", ")}.`,
+            pagesOf(o.cases),
+        ),
+        ...(alike.length ? cited("observation", `${alike.length} of them may be the same as another one in other words: ${listed(alike.map((c) => c.id), 8)}. All are kept and counted; the agent's page shows them side by side.`, pagesOf(alike)) : []),
+    ];
     return {
         id: "tcg-scenarios",
         kind: "results",
@@ -93,7 +93,6 @@ function boundaries(o: CaseOutcome, ev: EvidenceIndex): ReportSection {
                 cells: { id: c.id, title: c.title, data: (c.testData ?? []).filter((d) => d.kind !== "valid").map((d) => `${d.field} (${d.kind}): ${d.missing ? "missing" : d.value || "(empty)"}`).join("; ") },
             })),
         },
-        collapsed: true,
     };
 }
 
@@ -140,7 +139,10 @@ export const testGenerationSections: AgentSectionBuilder<CaseOutcome> = {
         for (const r of o.runs.filter((x) => x.status === "failed" || x.status === "stopped"))
             out.push(...cited("fact", `The run started ${r.startedAt.slice(0, 16).replace("T", " ")} UTC ${r.status === "failed" ? `stopped early${r.reason ? `: ${firstLine(r.reason)}` : ""}` : "was stopped"}; it added ${counted(r.addedPages, "page")} and ${counted(r.addedCases, "test case")}.`, ids(ev.run(r.jobId, `Run started ${r.startedAt.slice(0, 16).replace("T", " ")} UTC`))));
         if (o.runs.length && !o.cases.length) out.push(...cited("fact", "No test case was written, so nothing is covered yet.", ids(o.runs.map((r) => ev.run(r.jobId, "Run")))));
-        for (const m of o.missing) out.push(claim("recommendation", `Provide what the exploration could not learn: ${m}`, [], "rules", "the application model's missing-context notes"));
+        // Only what a person can act on: how the pages were read stays on the agent's page, under its technical details.
+        const advice = adviceOf(o);
+        for (const m of advice.broken) out.push(claim("recommendation", m, [], "rules", "the application model's missing-context notes"));
+        if (advice.api) out.push(claim("recommendation", API_ADVICE, [], "rules", "the application model's missing-context notes"));
         // What is absent has nothing to cite: said as advice, never as a bare fact.
         if (o.cases.length && !(o.uncovered?.length || o.cases.some(linked))) out.push(claim("recommendation", "No requirements were given, so the cases cannot be traced to requirements; add the requirements document to trace them.", [], "rules"));
         return out;

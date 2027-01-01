@@ -135,10 +135,24 @@ describe("the list and the summary", () => {
         expect(s.body.tiles).toEqual({ total: 8, critical: 2, high: 1, medium: 1, low: 2, duplicates: 2, awaitingApproval: 2 });
         expect(s.body.insights).toEqual({ fixNow: 2, duplicates: 2, invalid: 2, deferred: 2, awaiting: 2 });
         // None of the seeded bugs was analysed by the AI, so none is under Triaged bugs.
-        expect(s.body.tabs).toEqual({ all: 9, triaged: 0, needsReview: 2, duplicates: 3, critical: 2, defer: 2 });
+        expect(s.body.tabs).toEqual({ all: 9, triaged: 0, needsReview: 2, duplicates: 2, critical: 2, defer: 2 });
         expect(s.body.can).toEqual({ write: true, approve: false, run: false, export: false });
         expect(s.body.settings.options.approval).toBe(true);
         expect(s.body.run).toBeNull();
+    });
+
+    it("every dashboard count opens a list of exactly that many bugs, and a critical bug a person set to P3 is only under fix now", async () => {
+        platform.db.run("UPDATE triage_bugs SET priority = 'P3' WHERE id = ?", bug[0]!);
+        try {
+            const s = (await as("t-wren", "GET", `${T(pid)}/summary`)).body;
+            const total = async (tab: string) => (await as("t-wren", "GET", `${T(pid)}/bugs?tab=${tab}`)).body.total as number;
+            expect(s.tiles).toMatchObject({ critical: 2, low: 2 });
+            expect(s.insights).toMatchObject({ fixNow: 2, deferred: 2 });
+            for (const [tab, n] of [["critical", s.tiles.critical], ["high", s.tiles.high], ["medium", s.tiles.medium], ["defer", s.tiles.low], ["needsReview", s.tiles.awaitingApproval], ["duplicates", s.tiles.duplicates]] as const)
+                expect(await total(tab), tab).toBe(n);
+        } finally {
+            platform.db.run("UPDATE triage_bugs SET priority = NULL WHERE id = ?", bug[0]!);
+        }
     });
 
     it("lists by tab, filters, searches and pages", async () => {
@@ -149,7 +163,11 @@ describe("the list and the summary", () => {
         };
         expect(await refs("tab=critical")).toEqual({ refs: ["BUG-2", "BUG-1"], total: 2 });
         expect(await refs("tab=needsReview&sort=oldest")).toEqual({ refs: ["BUG-2", "BUG-3"], total: 2 });
-        expect(await refs("tab=duplicates")).toEqual({ refs: ["BUG-7", "BUG-4", "BUG-3"], total: 3 });
+        // Still to decide, as the dashboard counts them; a bug already marked a duplicate is found by its status.
+        expect(await refs("tab=duplicates")).toEqual({ refs: ["BUG-4", "BUG-3"], total: 2 });
+        expect(await refs("status=duplicate")).toEqual({ refs: ["BUG-7"], total: 1 });
+        expect(await refs("tab=high")).toEqual({ refs: ["BUG-3"], total: 1 });
+        expect(await refs("tab=medium")).toEqual({ refs: ["BUG-4"], total: 1 });
         expect(await refs("tab=defer")).toEqual({ refs: ["BUG-9", "BUG-5"], total: 2 });
         expect(await refs("status=not_a_bug,needs_info")).toEqual({ refs: ["BUG-9", "BUG-8"], total: 2 });
         expect(await refs("priority=P1&status=closed")).toEqual({ refs: ["BUG-6"], total: 1 });

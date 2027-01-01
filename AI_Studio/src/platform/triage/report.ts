@@ -1,6 +1,6 @@
 /**
  * The Bug Triage report of a project as an Excel workbook (the sections of Crowd4Test's triage report): intake, time to fix, bugs by
- * status, the dashboard's tiles, open bugs by priority and severity, decisions, retesting, the areas with most bugs, and Jira. Computed
+ * status, the dashboard's counts, open bugs by priority and severity, decisions, retesting, the areas with most bugs, and Jira. Computed
  * on read from the triage tables; no names, emails or bug text, only counts, area names and Jira status names.
  */
 import { buildXlsx, type XlsxCell } from "../../shared/xlsx.js";
@@ -129,7 +129,7 @@ export async function buildTriageReport(sql: Sql, projectId: string, projectName
         "Bugs added in this period, by status",
         BUG_STATUSES.map((s) => [words(s), byStatus.get(s) ?? 0]),
     );
-    // The dashboard's tiles, counted by the same code: a critical bug counts there, not under its priority.
+    // The dashboard's counts, by the same code: a critical bug counts there, not under its priority.
     const tiles = (await new TriageStore(sql).summary(projectId)).tiles;
     section("Now, as on the dashboard", [
         ["Total bugs", tiles.total],

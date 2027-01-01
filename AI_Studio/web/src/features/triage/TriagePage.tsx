@@ -1,29 +1,8 @@
-import {
-    Bug,
-    ChevronLeft,
-    ChevronRight,
-    CircleCheck,
-    CircleDot,
-    ClipboardCheck,
-    Copy,
-    FileSpreadsheet,
-    Flag,
-    PencilLine,
-    RefreshCw,
-    Search,
-    Sparkles,
-    TriangleAlert,
-    Upload,
-    UserCheck,
-    Users,
-    XCircle,
-    Clock,
-    type LucideIcon,
-} from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Bug, ChevronLeft, ChevronRight, Copy, FileSpreadsheet, PencilLine, RefreshCw, Search, Upload, UserCheck } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ProjectDetail } from "../../api";
 import { bringIntoView, ProjectPlace } from "../../components/ProjectHub";
-import { Badge, Button, EmptyState, ErrorState, LinkButton, ListSkeleton, Metric, Skeleton } from "../../components/ui";
+import { Badge, Button, Disclosure, EmptyState, ErrorState, LinkButton, ListSkeleton, MenuItem, Skeleton } from "../../components/ui";
 import { plural } from "../../lib/format";
 import { useFetch, type Fetched } from "../../lib/hooks";
 import { SEVERITY, friendlyError, type Tone } from "../../lib/labels";
@@ -42,17 +21,20 @@ const INVALID = "not_a_bug,needs_info";
 
 const PRIORITY_TONE: Record<Priority, Tone> = { P0: "danger", P1: "warning", P2: "info", P3: "neutral" };
 
-const TABS: Array<{ key: TriageTab; label: string; note?: string }> = [
-    { key: "all", label: "Bugs", note: "Every bug, with its category, severity and priority as filed." },
-    { key: "triaged", label: "Triaged bugs", note: "The bugs the AI has analysed, with their current category, severity and priority." },
-    { key: "needsReview", label: "Needs review" },
-    { key: "duplicates", label: "Duplicates" },
-    { key: "critical", label: "Critical" },
-    { key: "defer", label: "Defer (next release)" },
-];
+/** The lists by name. Bugs and Triaged bugs are always offered; the others open from "What to do next", which also gives their counts. */
+const LISTS: Record<TriageTab, { label: string; note?: string }> = {
+    all: { label: "Bugs", note: "Every bug as it was filed." },
+    triaged: { label: "Triaged bugs", note: "The bugs the AI has analysed, with their current category, severity and priority." },
+    critical: { label: "To fix now", note: "Critical severity or priority P0. A value from the report or from a person counts before the AI's." },
+    needsReview: { label: "Waiting for a decision" },
+    duplicates: { label: "Possible duplicates" },
+    high: { label: "High priority (P1)" },
+    medium: { label: "Medium priority (P2)" },
+    defer: { label: "Can wait (P3)" },
+};
 
-/** The list's tabs: no Duplicates tab when Duplicate detection is off, so no duplicate count shows. */
-export const tabsShown = (s: TriageSummary) => TABS.filter((t) => t.key !== "duplicates" || s.settings.options.duplicates);
+/** The list's tabs: the two main lists, and the open one when it is another. */
+export const tabsShown = (s: TriageSummary, open: TriageTab): TriageTab[] => [...new Set<TriageTab>(["all", ...(s.tabs.triaged > 0 ? (["triaged"] as const) : []), open])];
 
 const initials = (name: string) =>
     name
@@ -62,20 +44,22 @@ const initials = (name: string) =>
         .map((w) => w[0]!.toUpperCase())
         .join("");
 
-/** A Bug Triage project's dashboard: the counts, the list with its filters, what the AI noticed, and the quick actions. */
+/** A Bug Triage project's dashboard: what to do next with its one main action, then the bug list with its filters. */
 export function TriagePage({ id, project }: { id: string; /** The project, when the page that opened this already read it. */ project?: Fetched<ProjectDetail> }) {
     const { query } = useRoute();
-    const tab = (TABS.some((t) => t.key === query.get("tab")) ? query.get("tab") : "all") as TriageTab;
+    const tab = (Object.hasOwn(LISTS, query.get("tab") ?? "") ? query.get("tab") : "all") as TriageTab;
     const page = Math.max(1, Number(query.get("page")) || 1);
     const filters = Object.fromEntries(FILTER_KEYS.map((k) => [k, query.get(k) ?? undefined]));
     const summary = useFetch<TriageSummary>(`${triagePath(id)}/summary`);
     // Bugs and Triaged bugs are the server's "all" tab in its filed or triaged view.
     const view = tab === "all" ? "filed" : tab === "triaged" ? "triaged" : undefined;
     const list = useFetch<{ items: BugRow[]; total: number }>(`${triagePath(id)}/bugs${queryString({ ...filters, tab: view ? "all" : tab, view, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE })}`);
-    const note = TABS.find((t) => t.key === tab)?.note;
     const [dialog, setDialog] = useState<"import" | "add" | null>(null);
     const [reportError, setReportError] = useState<string | null>(null);
     const [search, setSearch] = useState(query.get("q") ?? "");
+    const filtersOn = (["severity", "priority", "category", "status", "assignee"] as const).filter((k) => query.get(k)).length;
+    // Only as the page opens: clearing the last filter must not fold the filters under the person's hand.
+    const [filtersOpen] = useState(filtersOn > 0);
 
     /** The dashboard's address with `changes` applied; any change but the page goes back to page 1. */
     const hrefWith = (changes: Record<string, string | null>) => {
@@ -103,6 +87,7 @@ export function TriagePage({ id, project }: { id: string; /** The project, when 
     const sources = s?.settings.sources ?? [];
     const can = s?.can;
     const writeWhy = can && !can.write ? "You may not add bugs in this project." : undefined;
+    const note = tab === "all" && s && s.tabs.triaged > 0 ? `${LISTS.all.note} What the AI set is under Triaged bugs.` : LISTS[tab].note;
     const lastAnalysis = s?.lastAnalysisAt ? new Date(s.lastAnalysisAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : null;
     const qs = query.toString();
     const tabs = useRef<HTMLElement>(null);
@@ -133,7 +118,7 @@ export function TriagePage({ id, project }: { id: string; /** The project, when 
             place="overview"
             project={project}
             title="Bug Triage Dashboard"
-            subtitle="AI-powered analysis, prioritisation and assignment of reported bugs."
+            subtitle="Bring in bug reports, let the AI analyse them, then decide."
             actions={
                 <div className="tri-head-actions">
                     <span className="t-meta" data-testid="last-analysis">
@@ -149,95 +134,102 @@ export function TriagePage({ id, project }: { id: string; /** The project, when 
                 <ErrorState error={friendlyError(summary.error.message)} onRetry={summary.reload} />
             ) : !s ? (
                 <Skeleton h={120} />
-            ) : (
-                <>
-                    <Tiles s={s} />
-                    <div className="tri-layout">
-                        {/* The summary and actions come before the list. */}
-                        {/* Every link here opens a list, which is below: show it, even when the link is the one already open. */}
-                        <aside className="tri-side stack" aria-label="Insights and actions" onClick={(e) => showListAfter((e.target as Element).closest("a[href]"))}>
-                            <Insights s={s} hrefWith={hrefWith} />
-                            <section className="card card-pad stack-sm" aria-labelledby="tri-actions-title" data-testid="quick-actions">
-                                <h2 className="t-card" id="tri-actions-title">
-                                    Quick actions
-                                </h2>
-                                <RunButton projectId={id} summary={s} onFinished={reload} />
+            ) : s.tabs.all === 0 ? (
+                <div className="card">
+                    <EmptyState
+                        icon={Bug}
+                        title="No bugs yet"
+                        actions={
+                            <>
                                 {importButton}
                                 {addButton}
-                                <LinkButton icon={UserCheck} href={hrefWith({ tab: "needsReview", assignee: null })}>
-                                    {`Triage approvals (${s.tabs.needsReview})`}
-                                </LinkButton>
-                                <LinkButton icon={Users} href={hrefWith({ tab: "all", assignee: "none" })}>
-                                    Assign developers
-                                </LinkButton>
-                                {can?.export && (
-                                    <Button
-                                        icon={FileSpreadsheet}
-                                        onClick={() => {
-                                            setReportError(null);
-                                            triageApi.report(id).catch((e: Error) => setReportError(e.message));
-                                        }}
-                                    >
-                                        Generate triage report
-                                    </Button>
-                                )}
-                                {reportError && (
-                                    <p className="error-text" role="alert">
-                                        {reportError}
-                                    </p>
-                                )}
-                            </section>
-                        </aside>
-                        <div className="tri-main stack">
-                            {s.tabs.all === 0 && !qs ? (
-                                <div className="card">
-                                    <EmptyState
-                                        icon={Bug}
-                                        title="No bugs yet"
-                                        actions={
-                                            <>
-                                                {importButton}
-                                                {addButton}
-                                            </>
-                                        }
-                                    >
-                                        Bring in your bug reports from a file, or add them one by one. Then run AI triage on them.
-                                    </EmptyState>
-                                </div>
-                            ) : (
-                                <section className="card tri-list" id="tri-bugs" tabIndex={-1} aria-label="Bugs">
-                                    <nav className="tri-tabs" aria-label="Bug lists" ref={tabs}>
-                                        {tabsShown(s).map((t) => (
-                                            <a key={t.key} className="tab" href={hrefWith({ tab: t.key })} aria-current={tab === t.key ? "page" : undefined}>
-                                                {t.label}
-                                                <span className="count">{s.tabs[t.key]}</span>
-                                            </a>
-                                        ))}
-                                    </nav>
-                                    <div className="tri-filters" role="search">
-                                        <div className="tri-search">
-                                            <Search size={16} aria-hidden />
-                                            <label htmlFor="tri-q" className="sr-only">
-                                                Search bugs
-                                            </label>
-                                            <input id="tri-q" className="input" type="search" placeholder="Search bugs by ID, title or keyword" value={search} onChange={(e) => setSearch(e.target.value)} />
-                                        </div>
-                                        <FilterSelect name="severity" label="Severity" value={query.get("severity")} options={SEVERITIES.map((v) => [v, SEVERITY_WORDS[v]])} onPick={replace} />
-                                        <FilterSelect name="priority" label="Priority" value={query.get("priority")} options={PRIORITIES.map((v) => [v, v])} onPick={replace} />
-                                        <FilterSelect name="category" label="Category" value={query.get("category")} options={CATEGORIES.map((v) => [v, CATEGORY_WORDS[v]])} onPick={replace} />
-                                        <FilterSelect name="status" label="Status" value={query.get("status")} options={[...BUG_STATUSES.map((v) => [v, STATUS_WORDS[v]] as [string, string]), [INVALID, "Not a bug or needs info"]]} onPick={replace} />
-                                    </div>
-                                    {note && <p className="t-meta tri-note" data-testid="tab-note">{note}</p>}
-                                    {query.get("assignee") === "none" && (
-                                        <p className="t-meta tri-note">
-                                            Showing bugs with nobody assigned. <a href={hrefWith({ assignee: null })}>Show everyone’s</a>
-                                        </p>
-                                    )}
-                                    <BugTable id={id} list={list} page={page} qs={qs} hrefWith={hrefWith} />
-                                </section>
+                            </>
+                        }
+                    >
+                        Bring in your bug reports from a file, or add them one by one. Then run AI triage on them.
+                    </EmptyState>
+                </div>
+            ) : (
+                <>
+                    {/* Every link here opens a list, which is below: show it, even when the link is the one already open. */}
+                    <div
+                        onClick={(e) => {
+                            const link = (e.target as Element).closest("a[href]");
+                            if (link) setSearch(""); // These links drop the search with the filters.
+                            showListAfter(link);
+                        }}
+                    >
+                        <NextSteps s={s} hrefWith={hrefWith}>
+                            <RunButton
+                                projectId={id}
+                                summary={s}
+                                onFinished={reload}
+                                next={
+                                    s.tiles.awaitingApproval > 0 && (
+                                        <LinkButton variant="primary" icon={UserCheck} href={hrefWith({ tab: "needsReview", ...NO_FILTERS })}>
+                                            Review the waiting bugs
+                                        </LinkButton>
+                                    )
+                                }
+                                menu={(close) =>
+                                    can?.export && (
+                                        <MenuItem
+                                            icon={FileSpreadsheet}
+                                            onClick={() => {
+                                                close();
+                                                setReportError(null);
+                                                triageApi.report(id).catch((e: Error) => setReportError(e.message));
+                                            }}
+                                        >
+                                            Generate triage report
+                                        </MenuItem>
+                                    )
+                                }
+                            >
+                                {importButton}
+                                {addButton}
+                            </RunButton>
+                            {reportError && (
+                                <p className="error-text" role="alert">
+                                    {reportError}
+                                </p>
                             )}
-                        </div>
+                        </NextSteps>
                     </div>
+                    <section className="card tri-list" id="tri-bugs" tabIndex={-1} aria-label="Bugs">
+                        <nav className="tri-tabs" aria-label="Bug lists" ref={tabs}>
+                            {tabsShown(s, tab).map((t) => (
+                                <a key={t} className="tab" href={hrefWith({ tab: t })} aria-current={tab === t ? "page" : undefined}>
+                                    {LISTS[t].label}
+                                    {(t === "all" || t === "triaged") && <span className="count">{s.tabs[t]}</span>}
+                                </a>
+                            ))}
+                        </nav>
+                        <div className="tri-filters" role="search">
+                            <div className="tri-search">
+                                <Search size={16} aria-hidden />
+                                <label htmlFor="tri-q" className="sr-only">
+                                    Search bugs
+                                </label>
+                                <input id="tri-q" className="input" type="search" placeholder="Search bugs by ID, title or keyword" value={search} onChange={(e) => setSearch(e.target.value)} />
+                            </div>
+                            <Disclosure label={filtersOn ? `Filters (${filtersOn} on)` : "Filters"} defaultOpen={filtersOpen}>
+                                <div className="tri-filter-row">
+                                    <FilterSelect name="severity" label="Severity" value={query.get("severity")} options={SEVERITIES.map((v) => [v, SEVERITY_WORDS[v]])} onPick={replace} />
+                                    <FilterSelect name="priority" label="Priority" value={query.get("priority")} options={PRIORITIES.map((v) => [v, v])} onPick={replace} />
+                                    <FilterSelect name="category" label="Category" value={query.get("category")} options={CATEGORIES.map((v) => [v, CATEGORY_WORDS[v]])} onPick={replace} />
+                                    <FilterSelect name="status" label="Status" value={query.get("status")} options={[...BUG_STATUSES.map((v) => [v, STATUS_WORDS[v]] as [string, string]), [INVALID, "Not a bug or needs info"]]} onPick={replace} />
+                                    {s.settings.options.assignment && <FilterSelect name="assignee" label="Assigned to" value={query.get("assignee")} options={[["none", "Nobody"]]} onPick={replace} />}
+                                </div>
+                            </Disclosure>
+                        </div>
+                        {note && (
+                            <p className="t-meta tri-note" data-testid="tab-note">
+                                {note}
+                            </p>
+                        )}
+                        <BugTable id={id} list={list} page={page} qs={qs} hrefWith={hrefWith} />
+                    </section>
                 </>
             )}
             {dialog === "import" && <ImportModal projectId={id} onClose={() => setDialog(null)} onImported={reload} />}
@@ -271,55 +263,52 @@ function showList() {
     if (el) bringIntoView(el);
 }
 
-export function Tiles({ s }: { s: TriageSummary }) {
-    const t = s.tiles;
-    const dup = s.settings.options.duplicates;
-    const tiles: Array<{ icon: LucideIcon; tone: string; value: number; label: string }> = [
-        { icon: Bug, tone: "brand", value: t.total, label: "Total bugs" },
-        { icon: TriangleAlert, tone: "danger", value: t.critical, label: "Critical (fix immediately)" },
-        { icon: Flag, tone: "warning", value: t.high, label: "High priority" },
-        { icon: CircleDot, tone: "warning", value: t.medium, label: "Medium priority" },
-        { icon: CircleCheck, tone: "success", value: t.low, label: "Low priority" },
-        ...(dup ? [{ icon: Copy, tone: "neutral", value: t.duplicates, label: "Possible duplicates" }] : []),
-        { icon: UserCheck, tone: "info", value: t.awaitingApproval, label: "Awaiting approval" },
-    ];
-    return (
-        <div className="tri-tiles" data-testid="triage-tiles">
-            {tiles.map((x) => (
-                <div key={x.label} className={`card tri-tile tri-${x.tone}`}>
-                    <x.icon size={20} aria-hidden className="tri-tile-icon" />
-                    <Metric value={x.value} label={x.label} />
-                </div>
-            ))}
-        </div>
-    );
-}
+/** A link that carries a count opens exactly the bugs it counts, so it drops the filters that are on. */
+const NO_FILTERS = { q: null, severity: null, priority: null, category: null, status: null, assignee: null };
 
-export function Insights({ s, hrefWith }: { s: TriageSummary; hrefWith: (c: Record<string, string | null>) => string }) {
-    const i = s.insights;
-    const dup = s.settings.options.duplicates;
-    const lines: Array<{ icon: LucideIcon; tone: string; text: string; href: string }> = [
-        { icon: TriangleAlert, tone: "danger", text: `${plural(i.fixNow, "bug")} should be fixed immediately (critical or P0)`, href: hrefWith({ tab: "critical" }) },
-        ...(dup ? [{ icon: Copy, tone: "neutral", text: `${plural(i.duplicates, "possible duplicate")} found`, href: hrefWith({ tab: "duplicates" }) }] : []),
-        { icon: XCircle, tone: "neutral", text: `${plural(i.invalid, "bug")} not a bug or waiting for more information`, href: hrefWith({ tab: "all", status: INVALID }) },
-        { icon: Clock, tone: "info", text: `${plural(i.deferred, "bug")} can wait for the next release (P3)`, href: hrefWith({ tab: "defer" }) },
-        { icon: ClipboardCheck, tone: "success", text: `${plural(i.awaiting, "bug")} waiting for approval`, href: hrefWith({ tab: "needsReview" }) },
-    ];
+/** What waits for a person, most urgent first, each line opening its list; then the less urgent counts, and the actions (children). */
+export function NextSteps({ s, hrefWith, children }: { s: TriageSummary; hrefWith: (c: Record<string, string | null>) => string; children?: ReactNode }) {
+    const t = s.tiles;
+    const { approval, duplicates } = s.settings.options;
+    const list = (tab: TriageTab, status: string | null = null) => hrefWith({ ...NO_FILTERS, tab, status });
+    const now = [
+        { n: t.critical, text: `${plural(t.critical, "bug")} to fix now`, meta: "critical severity or priority P0", href: list("critical") },
+        { n: t.awaitingApproval, text: `${plural(t.awaitingApproval, "bug")} waiting for ${!approval ? "review" : s.can.approve ? "your approval" : "approval"}`, href: list("needsReview") },
+        { n: duplicates ? t.duplicates : 0, text: `${plural(t.duplicates, "possible duplicate")} to decide`, href: list("duplicates") },
+    ].filter((x) => x.n > 0);
+    const later = [
+        { n: t.high, text: "high priority (P1)", href: list("high") },
+        { n: t.medium, text: "medium priority (P2)", href: list("medium") },
+        { n: t.low, text: "can wait for the next release (P3)", href: list("defer") },
+        { n: s.insights.invalid, text: "not a bug or waiting for information", href: list("all", INVALID) },
+    ].filter((x) => x.n > 0);
     return (
-        <section className="card card-pad stack-sm" aria-labelledby="tri-insights-title" data-testid="triage-insights">
-            <h2 className="t-card row" id="tri-insights-title">
-                <Sparkles size={18} aria-hidden /> AI triage insights
+        <section className="card card-pad stack" aria-labelledby="tri-next-title" data-testid="next-steps">
+            <h2 className="t-section" id="tri-next-title" style={{ margin: 0 }}>
+                {now.length ? "What to do next" : s.newOrChanged ? `${plural(s.newOrChanged, "bug")} ${s.newOrChanged === 1 ? "is" : "are"} not analysed yet` : "No bug is urgent or waiting for a decision"}
             </h2>
-            <ul className="tri-insights">
-                {lines.map((l) => (
-                    <li key={l.text}>
-                        <span className={`tri-insight-icon tri-${l.tone}`}>
-                            <l.icon size={16} aria-hidden />
+            {now.length > 0 && (
+                <ul className="tri-next">
+                    {now.map((x) => (
+                        <li key={x.href}>
+                            <a href={x.href}>{x.text}</a>
+                            {x.meta && <span className="t-meta">{x.meta}</span>}
+                        </li>
+                    ))}
+                </ul>
+            )}
+            {later.length > 0 && (
+                <p className="t-meta tri-later">
+                    Less urgent:{" "}
+                    {later.map((x, i) => (
+                        <span key={x.href}>
+                            {i > 0 && ", "}
+                            <a href={x.href}>{`${x.n} ${x.text}`}</a>
                         </span>
-                        <a href={l.href}>{l.text}</a>
-                    </li>
-                ))}
-            </ul>
+                    ))}
+                </p>
+            )}
+            {children}
         </section>
     );
 }
@@ -342,7 +331,27 @@ function FilterSelect({ name, label, value, options, onPick }: { name: string; l
     );
 }
 
-function BugTable({ id, list, page, qs, hrefWith }: { id: string; list: Fetched<{ items: BugRow[]; total: number }>; page: number; qs: string; hrefWith: (c: Record<string, string | null>) => string }) {
+/** The columns after the title; one that is empty on every row of the page is left out. */
+const COLUMNS: Array<{ head: string; cell: (b: BugRow) => ReactNode }> = [
+    { head: "Category", cell: (b) => b.category && CATEGORY_WORDS[b.category] },
+    { head: "Severity", cell: (b) => b.severity && <Badge tone={SEVERITY[b.severity].tone}>{SEVERITY_WORDS[b.severity]}</Badge> },
+    { head: "Priority", cell: (b) => b.priority && <Badge tone={PRIORITY_TONE[b.priority]}>{b.priority}</Badge> },
+    {
+        head: "Assigned to",
+        cell: (b) =>
+            b.assignee && (
+                <span className="row tri-person">
+                    <span className="tri-avatar" aria-hidden>
+                        {initials(b.assignee.name)}
+                    </span>
+                    {b.assignee.name}
+                </span>
+            ),
+    },
+    { head: "Status", cell: (b) => <Badge tone={STATUS_TONE[b.status]}>{STATUS_WORDS[b.status]}</Badge> },
+];
+
+export function BugTable({ id, list, page, qs, hrefWith }: { id: string; list: Fetched<{ items: BugRow[]; total: number }>; page: number; qs: string; hrefWith: (c: Record<string, string | null>) => string }) {
     if (list.error && !list.data) return <ErrorState error={friendlyError(list.error.message)} onRetry={list.reload} />;
     if (!list.data) return <ListSkeleton rows={5} />;
     const { items, total } = list.data;
@@ -356,6 +365,7 @@ function BugTable({ id, list, page, qs, hrefWith }: { id: string; list: Fetched<
         );
     if (items.length === 0) return <p className="t-meta tri-note">No bugs match these filters.</p>;
     const from = (page - 1) * PAGE_SIZE + 1;
+    const columns = COLUMNS.filter((c) => items.some((b) => c.cell(b)));
     return (
         <>
             <div className="tri-scroll">
@@ -364,12 +374,11 @@ function BugTable({ id, list, page, qs, hrefWith }: { id: string; list: Fetched<
                         <tr>
                             <th scope="col">Bug ID</th>
                             <th scope="col">Title</th>
-                            <th scope="col">Category</th>
-                            <th scope="col">Severity</th>
-                            <th scope="col">Priority</th>
-                            <th scope="col">Assigned to</th>
-                            <th scope="col">Status</th>
-                            <th scope="col">Confidence</th>
+                            {columns.map((c) => (
+                                <th key={c.head} scope="col">
+                                    {c.head}
+                                </th>
+                            ))}
                         </tr>
                     </thead>
                     <tbody>
@@ -384,25 +393,11 @@ function BugTable({ id, list, page, qs, hrefWith }: { id: string; list: Fetched<
                                         </span>
                                     )}
                                 </td>
-                                <td>{b.category ? CATEGORY_WORDS[b.category] : "—"}</td>
-                                <td>{b.severity ? <Badge tone={SEVERITY[b.severity].tone}>{SEVERITY_WORDS[b.severity]}</Badge> : "—"}</td>
-                                <td>{b.priority ? <Badge tone={PRIORITY_TONE[b.priority]}>{b.priority}</Badge> : "—"}</td>
-                                <td>
-                                    {b.assignee ? (
-                                        <span className="row tri-person">
-                                            <span className="tri-avatar" aria-hidden>
-                                                {initials(b.assignee.name)}
-                                            </span>
-                                            {b.assignee.name}
-                                        </span>
-                                    ) : (
-                                        "—"
-                                    )}
-                                </td>
-                                <td>
-                                    <Badge tone={STATUS_TONE[b.status]}>{STATUS_WORDS[b.status]}</Badge>
-                                </td>
-                                <td className="tri-num">{b.aiConfidence === null ? "—" : `${b.aiConfidence}%`}</td>
+                                {columns.map((c) => (
+                                    <td key={c.head} className={c.cell(b) ? undefined : "tri-empty"}>
+                                        {c.cell(b) || "—"}
+                                    </td>
+                                ))}
                             </tr>
                         ))}
                     </tbody>

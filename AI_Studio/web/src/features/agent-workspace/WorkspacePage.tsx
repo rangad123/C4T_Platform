@@ -2,7 +2,7 @@ import { ArrowRight, ExternalLink, FileSpreadsheet, Network, ShieldCheck } from 
 import { projectShape, type ProjectDetail } from "../../api";
 import { ArchivedNote } from "../../components/ProjectHub";
 import { ProjectHead } from "../../components/ProjectKind";
-import { Badge, Callout, ErrorState, LinkButton, ListSkeleton } from "../../components/ui";
+import { Badge, Callout, Disclosure, ErrorState, LinkButton, ListSkeleton } from "../../components/ui";
 import { hostOf } from "../../lib/format";
 import { friendlyError } from "../../lib/labels";
 import { useFetch, useOnFinish } from "../../lib/hooks";
@@ -15,14 +15,13 @@ import { SetupChecklist } from "../workspace/SetupChecklist";
 import type { ProjectKnowledge } from "../explore/knowledge";
 import { KnowledgeReuse } from "./KnowledgeReuse";
 import { RunAgentLink } from "./Preflight";
-import { AGENT_VIEWS } from "./registry";
-import { failedWhy, statusWords, type WorkspaceAgent, type WorkspaceAnswer } from "./workspace";
+import { failedWhy, groupOf, statusWords, type AgentGroup, type WorkspaceAgent, type WorkspaceAnswer } from "./workspace";
 import { ProjectAccessProvider } from "../auth/project-access";
 import "./workspace.css";
 
 /**
- * The landing of a project with the Agent Workspace (SPEC §1, D2): one card per chosen agent (what it does, its status,
- * its outcome in one line, Run and Open) and the handoffs between agents. Nothing moves between agents by itself (D4).
+ * The landing of a project with the Agent Workspace (SPEC §1, D2): each chosen agent once, as one row, in the group
+ * it belongs to: what needs attention, the other results, and what never ran. Nothing moves between agents by itself (D4).
  */
 export function Workspace({ id, p, needsSecrets }: { id: string; p: ProjectDetail; needsSecrets: Array<{ label: string }> }) {
     const ws = useFetch<WorkspaceAnswer>(`/projects/${id}/workspace`, (d) => (d?.agents.some((a) => a.status === "running") ? 3000 : null));
@@ -63,23 +62,21 @@ export function Workspace({ id, p, needsSecrets }: { id: string; p: ProjectDetai
                     <ErrorState error={friendlyError(ws.error.message)} onRetry={() => void ws.reload()} />
                 ) : (
                     <>
-                        <section aria-labelledby="ws-agents-h">
-                            <div className="section-head">
-                                <h2 className="t-section" id="ws-agents-h">
-                                    Agents
-                                </h2>
-                                <span className="t-meta">Each does one job and shows its own outcome</span>
-                            </div>
-                            <div className="ws-grid">
-                                {agents.map((a) => (
-                                    <AgentCard key={a.id} projectId={id} a={a} />
-                                ))}
-                            </div>
-                        </section>
-                        <KnowledgeReuse projectId={id} project={p} k={knowledge} />
-                        <Flow projectId={id} agents={agents} known={known} />
-                        {/* Confirmed bugs, regressions, stability and pull requests over the last weeks (Phase 6); hidden until there is history. */}
-                        <QualityCard projectId={id} />
+                        <div className="stack" data-testid="workspace-agents">
+                            {GROUPS.map((g) => (
+                                <AgentRows key={g.id} projectId={id} title={g.title} rows={agents.filter((a) => groupOf(a) === g.id)} />
+                            ))}
+                        </div>
+                        {known && (
+                            <Disclosure label="Knowledge and reuse">
+                                <KnowledgeReuse projectId={id} project={p} k={knowledge} />
+                            </Disclosure>
+                        )}
+                        <Disclosure label="How work moves between agents">
+                            <Flow projectId={id} agents={agents} known={known} />
+                        </Disclosure>
+                        {/* Confirmed bugs, regressions, stability and pull requests over the last weeks (Phase 6); hidden until there is something to say. */}
+                        <QualityCard projectId={id} passRate={false} />
                     </>
                 )}
             </div>
@@ -87,53 +84,71 @@ export function Workspace({ id, p, needsSecrets }: { id: string; p: ProjectDetai
     );
 }
 
-function AgentCard({ projectId, a }: { projectId: string; a: WorkspaceAgent }) {
+const GROUPS: Array<{ id: AgentGroup; title: string }> = [
+    { id: "attention", title: "Needs attention" },
+    { id: "other", title: "Running or finished" },
+    { id: "not-run", title: "Not run yet" },
+];
+
+function AgentRows({ projectId, title, rows }: { projectId: string; title: string; rows: WorkspaceAgent[] }) {
+    if (!rows.length) return null;
+    return (
+        <section className="stack-sm" aria-label={title}>
+            <h2 className="t-section">
+                {title} ({rows.length})
+            </h2>
+            <div className="card divided">
+                {rows.map((a) => (
+                    <AgentRow key={a.id} projectId={projectId} a={a} />
+                ))}
+            </div>
+        </section>
+    );
+}
+
+/** One agent: its state and one line. An agent with a result opens it (Run is on its page); one that never ran says what it does and runs. */
+function AgentRow({ projectId, a }: { projectId: string; a: WorkspaceAgent }) {
     const s = statusWords(a);
     const why = failedWhy(a);
+    const notRun = groupOf(a) === "not-run";
     return (
-        <article className="card card-pad ws-card" data-agent={a.id} aria-labelledby={`ws-${a.id}-h`}>
-            <div className="ws-card-head">
-                <AgentAvatar id={a.id} size="sm" />
-                <h3 className="t-card" id={`ws-${a.id}-h`}>
-                    <a href={routes.projectAgent(projectId, a.id)}>{a.name}</a>
-                </h3>
-            </div>
-            <Badge tone={s.tone}>{s.label}</Badge>
-            {why && (
-                <p className="t-secondary" data-testid="agent-failed-why">
-                    {why}
-                </p>
-            )}
-            <p className="t-secondary">{a.summary}</p>
-            {(() => {
-                const Card = AGENT_VIEWS[a.id]?.Card;
-                if (Card) return <Card projectId={projectId} agent={a} />;
-                return (
-                    a.headline && (
-                        <p className="ws-headline" data-testid="agent-headline">
-                            {a.headline}
-                        </p>
-                    )
-                );
-            })()}
-            {a.status === "needs-input" && (
-                <ul className="ws-needs" data-testid="agent-needs">
-                    {a.needs.map((n) => (
-                        <li key={n}>{n}</li>
-                    ))}
-                </ul>
-            )}
-            <div className="row ws-actions">
-                {a.status !== "running" && (
-                    // The same Run as the agent page; the Workspace makes no checks, so it is the link unless a RunBlocker is given.
-                    <RunAgentLink projectId={projectId} size="sm" href={routes.newProject({ project: projectId, agent: a.id })} testId={`run-blocked-${a.id}`}>
-                        Run<span className="sr-only"> the {a.name}</span>
-                    </RunAgentLink>
+        <article className="ws-card" data-agent={a.id} aria-labelledby={`ws-${a.id}-h`}>
+            <AgentAvatar id={a.id} size="sm" />
+            <div className="ws-card-main">
+                <div className="ws-card-head">
+                    <h3 className="t-card" id={`ws-${a.id}-h`}>
+                        <a href={routes.projectAgent(projectId, a.id)}>{a.name}</a>
+                    </h3>
+                    {/* "Not run yet" is its group's title already. */}
+                    {a.status !== "not-run" && <Badge tone={s.tone}>{s.label}</Badge>}
+                </div>
+                {a.status === "not-run" && <p className="t-secondary">{a.summary}</p>}
+                {a.headline && (
+                    <p className="ws-headline" data-testid="agent-headline">
+                        {a.headline}
+                    </p>
                 )}
+                {why && (
+                    <p className="t-secondary" data-testid="agent-failed-why">
+                        {why}
+                    </p>
+                )}
+                {a.status === "needs-input" && (
+                    <p className="t-secondary" data-testid="agent-needs">
+                        {a.needs.join(" ")}
+                    </p>
+                )}
+            </div>
+            {notRun ? (
+                // The same Run as the agent page; the Workspace makes no checks, so it is the link unless a RunBlocker is given.
+                <RunAgentLink projectId={projectId} size="sm" href={routes.newProject({ project: projectId, agent: a.id })} testId={`run-blocked-${a.id}`}>
+                    Run<span className="sr-only"> the {a.name}</span>
+                </RunAgentLink>
+            ) : (
                 <LinkButton size="sm" icon={ArrowRight} href={routes.projectAgent(projectId, a.id)}>
                     Open<span className="sr-only"> the {a.name}</span>
                 </LinkButton>
-            </div>
+            )}
         </article>
     );
 }
@@ -142,10 +157,7 @@ function AgentCard({ projectId, a }: { projectId: string; a: WorkspaceAgent }) {
 function Flow({ projectId, agents, known }: { projectId: string; agents: WorkspaceAgent[]; known: boolean }) {
     const has = (id: string) => agents.some((a) => a.id === id);
     return (
-        <section className="card card-pad stack-sm" aria-labelledby="ws-flow-h" data-testid="workspace-flow">
-            <h2 className="t-section" id="ws-flow-h">
-                How work moves between agents
-            </h2>
+        <div className="stack-sm" data-testid="workspace-flow">
             <ol className="ws-flow">
                 <li>
                     <Network size={18} aria-hidden />
@@ -174,6 +186,6 @@ function Flow({ projectId, agents, known }: { projectId: string; agents: Workspa
                 Nothing moves by itself: each agent runs when you start it, on a timetable from <a href={routes.runs(projectId, "schedules")}>Schedules</a>, or when your pipeline reports a new version from{" "}
                 <a href={routes.runs(projectId, "deploys")}>After a deploy</a>, where pull request lines show too.
             </p>
-        </section>
+        </div>
     );
 }

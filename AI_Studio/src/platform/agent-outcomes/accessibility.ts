@@ -13,7 +13,9 @@
  * Stopped runs count with what they checked.
  */
 import { A11Y_ALL_RULES_PREFIX, A11Y_FAILURE_PREFIX, A11Y_IMPACTS, A11Y_NEEDS_REVIEW_PREFIX, a11yThreshold, readA11yLine, type A11yImpact } from "../../engine/a11y/audit.js";
-import { checkedPath, JOURNEY_END_TAG } from "../../engine/a11y/specs.js";
+import { checkedPath, JOURNEY_END_TAG, STAYED_PREFIX } from "../../engine/a11y/specs.js";
+import { toFixLine } from "../../engine/a11y/words.js";
+import { CAPTCHA_FINDING_START } from "../../engine/auth/captcha.js";
 import { CandidateFindingStore } from "../findings/candidate-finding-store.js";
 import type { JobRow, TestRow } from "../repo.js";
 import type { AgentOutcomeCtx, AgentOutcomeModule } from "./types.js";
@@ -69,12 +71,20 @@ export interface PageCheck {
     run: number;
     jobId: string;
 }
-const decided = (t: TestRow) => t.validationStatus === "VALIDATED" || t.validationStatus === "NEEDS_REVIEW";
+/** It has a result. A check a captcha stopped is kept for review too (validation/validator.ts classifyFailedRun), but says nothing of the page. */
+const decided = (t: TestRow) => t.validationStatus === "VALIDATED" || (t.validationStatus === "NEEDS_REVIEW" && !t.validationReason?.startsWith(CAPTCHA_FINDING_START));
 // The page checked: a signed-in check opens the sign-in page first (identity/signed-in.ts signedInPageSteps), and a check through a
 // journey opens the journey's pages first (a11y/specs.ts throughJourney).
 const pathOf = (t: TestRow): string => (t.spec.tags.includes(JOURNEY_END_TAG) ? checkedPath(t.spec.steps) : (t.spec.steps.findLast((s) => s.action === "navigate") as { url?: string } | undefined)?.url || "/");
 
-/** Each page's newest check of `type` in `runs` (newest first): a result beats "not checked", so an older result outlives a newer gap. */
+/** The check made sure the page did not send it elsewhere (a11y/specs.ts stayedStep); one saved before that step may be of the sign-in page. */
+const stayed = (t: TestRow) => pathOf(t) === "/" || t.spec.steps.some((s) => s.action === "assert" && s.description?.startsWith(STAYED_PREFIX));
+
+/**
+ * Each page's newest check of `type` in `runs` (newest first): a result beats "not checked", so an older result outlives a newer gap, except
+ * one that may be of the sign-in page when the newer check says the page was not reached. Two checks of a page in one run (a run signs in
+ * as two accounts): the one that found a problem.
+ */
 export function newestPerPage(ctx: AgentOutcomeCtx, runs: readonly JobRow[], type: string): PageCheck[] {
     const out = new Map<string, PageCheck>();
     for (const job of runs) {
@@ -83,7 +93,11 @@ export function newestPerPage(ctx: AgentOutcomeCtx, runs: readonly JobRow[], typ
             if (test.type !== type) continue;
             const path = pathOf(test);
             const had = out.get(path);
-            if (!had || (!decided(had.test) && decided(test))) out.set(path, { path, test, run, jobId: job.id });
+            const better =
+                !had ||
+                (!decided(had.test) && decided(test) && (stayed(test) || !had.test.validationReason?.startsWith("Not checked:"))) ||
+                (had.jobId === job.id && had.test.validationStatus === "VALIDATED" && test.validationStatus === "NEEDS_REVIEW" && decided(test));
+            if (better) out.set(path, { path, test, run, jobId: job.id });
         }
     }
     return [...out.values()];
@@ -150,7 +164,11 @@ async function build(ctx: AgentOutcomeCtx, runs: readonly JobRow[]): Promise<Acc
         if (test.validationStatus !== "VALIDATED" && test.validationStatus !== "NEEDS_REVIEW") return { ...base, state: "not-checked", note: notCheckedNote(test) };
         // A passed audit lists issues too when it kept every rule (moderate and minor ones pass the "serious" threshold).
         const found = issuesOf(test.validationReason ?? "");
-        if (!found.issues.length && !found.moreRules) return { ...base, review: found.review, state: "clean" };
+        if (!found.issues.length && !found.moreRules) {
+            // Kept for review with no rule named: something else stopped the audit, so the page is not clean.
+            if (test.validationStatus === "NEEDS_REVIEW") return { ...base, state: "not-checked", note: `Could not be checked: ${(test.validationReason ?? "the audit gave no reason").split("\n")[0]!.slice(0, 300)}` };
+            return { ...base, review: found.review, state: "clean" };
+        }
         const why = dismissed.get(test.id);
         return why ? { ...base, ...found, state: "dismissed", note: why } : { ...base, ...found, state: "issues" };
     });
@@ -172,18 +190,15 @@ async function build(ctx: AgentOutcomeCtx, runs: readonly JobRow[]): Promise<Acc
     };
 }
 
-/** "2 pages with issues, 12 clean, 1 not checked": the first number says "page(s)", and each part shows only when it is not zero. */
-export function countsLine(parts: Array<[number, string]>): string | null {
-    const shown = parts.filter(([n]) => n > 0);
-    if (!shown.length) return null;
-    return shown.map(([n, words], i) => (i ? `${n} ${words}` : `${n} page${n === 1 ? "" : "s"} ${words}`)).join(", ");
-}
-
 export const outcome: AgentOutcomeModule<AccessibilityOutcome> = {
     outcome: (ctx) => build(ctx, ctx.runs),
     runOutcome: async (ctx, jobId) => {
         const job = ctx.runs.find((r) => r.id === jobId);
         return job && build(ctx, [job]);
     },
-    headline: (o) => countsLine([[o.counts.issues, "with issues"], [o.counts.clean, "clean"], [o.counts.notChecked, "not checked"], [o.counts.dismissed, "dismissed"], [o.counts.needsCheck, "needing a person's check"]]),
+    headline: (o) => {
+        const pages = (n: number, words: string) => (n ? [`${n} page${n === 1 ? "" : "s"} ${words}`] : []);
+        const checked = o.pages.length - o.counts.notChecked;
+        return [...(checked ? [toFixLine(o)] : []), ...pages(checked, "checked"), ...pages(o.counts.notChecked, "not checked"), ...pages(o.counts.needsCheck, "to look at by hand"), ...pages(o.counts.dismissed, "marked not a bug")].join(", ") || null;
+    },
 };

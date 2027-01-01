@@ -80,7 +80,7 @@ describe("a person who may not start a run (Agent Workspace)", () => {
         expect(asPerson(["ai_studio.tests.generate"], createElement(OwnChecks, { projectId: "p1", agentId: "security", onResult: () => undefined }))).toContain("Checks before the run");
     });
     it("sees Retry of a failed run switched off", () => {
-        const job = { jobId: "j1", status: "FAILED", error: "The browser crashed", progress: {}, createdAt: "2026-12-25T00:00:00Z" };
+        const job = { jobId: "j1", status: "FAILED", error: "The browser crashed", progress: {}, counters: {}, createdAt: "2026-12-25T00:00:00Z" };
         const html = asPerson([], createElement(RunFailed, { projectId: "p1", agentId: "security", job }));
         expect(html).toMatch(/<button[^>]*disabled[^>]*data-testid="retry-run"|<button[^>]*data-testid="retry-run"[^>]*disabled/);
     });

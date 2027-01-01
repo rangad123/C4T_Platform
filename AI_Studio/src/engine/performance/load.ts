@@ -339,7 +339,9 @@ export function generateLoadSpecs(endpoints: ApiEndpointModel[], opts: LoadGenOp
     const max = Math.min(LOAD_MAX_ENDPOINTS, Math.max(0, Math.floor(opts.maxEndpoints ?? LOAD_MAX_ENDPOINTS)));
     const norm = normalizeLoadBudgets(opts.budgets);
     const text = budgetText(opts.budgets);
-    for (const ep of endpoints) {
+    // With no credential, a call that may answer 401 (an observed or documented one) comes last: refused, it would only use up a place.
+    const mayRefuse = (ep: ApiEndpointModel) => !opts.hasCredential && ep.statuses.includes(401);
+    for (const ep of [...endpoints.filter((e) => !mayRefuse(e)), ...endpoints.filter(mayRefuse)]) {
         if (out.length >= max) break;
         // An event stream never finishes answering: every user would wait out its time limit.
         if (ep.method !== "GET" || streamingReason(ep)) continue;

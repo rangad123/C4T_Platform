@@ -154,7 +154,7 @@ export const PLACES: Record<PlaceId, PlaceHelp> = {
     },
     overview: {
         title: "Project Workspace or Dashboard",
-        what: "An AI agent project opens on its Workspace: one card per testing agent with its status and last outcome. A code project opens on its Dashboard: what the last run found, which tests need your attention, and what to do next.",
+        what: "An AI agent project opens on its Workspace: one row per testing agent with its status and last outcome, what needs attention first. A code project opens on its Dashboard: what the last run found, which tests need your attention, and what to do next.",
         ui: ["Workspace", "Dashboard"],
         canDo: [
             { text: "See which tests are failing or need a look.", button: "Open Test scripts", to: here("tests"), ui: ["Test scripts"] },

@@ -169,11 +169,11 @@ describe("Settings, General (FX11, FX13)", () => {
         expect(await page.getByTestId("agent-defaults").getByTestId("explore-level").innerText()).not.toMatch(/screen review/i);
     });
 
-    it("an Accessibility project keeps the checks wording and tests per level", async () => {
+    it("an Accessibility project keeps the checks wording, and its level promises pages, not AI tests", async () => {
         await page.goto(`${BASE}/#/projects/${ids.a11y}/settings`);
         await pwExpect(page.getByTestId("project-agents-about")).toContainText("The agents decide which checks run when the AI explores this project’s application.");
         await page.goto(`${BASE}/#/projects/${ids.a11y}/agents/accessibility?tab=settings`);
-        await pwExpect(page.getByTestId("agent-defaults").getByTestId("explore-level")).toContainText(`about ${N} tests from the AI.`);
+        await pwExpect(page.getByTestId("agent-defaults").getByTestId("explore-level")).toContainText(`Up to ${LEVEL_SETTINGS.thorough.maxPages} pages, ${LEVEL_SETTINGS.thorough.maxDepth} clicks deep; its checks run on the key pages among them.`);
     });
 
     it("logged no script errors", () => {

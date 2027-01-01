@@ -176,9 +176,9 @@ describe("the projects list shows each project's kind", () => {
         await pwExpect(legend.getByRole("heading")).toHaveText(["Project type", "Platforms", "Agents"]);
         await pwExpect(legend).toContainText("Agent");
         await pwExpect(legend).toContainText("Code");
-        for (const w of ["Web", "Android", "iOS", "API", "Accessibility", "Security", "Responsive UI", "UX", "Performance", "Test Case Generation"]) await pwExpect(legend).toContainText(w);
+        for (const w of ["Web", "Android", "iOS", "API", "Accessibility", "Security", "Responsive UI", "UX", "Performance", "Localization", "Test Case Generation"]) await pwExpect(legend).toContainText(w);
         await pwExpect(legend).not.toContainText("Chatbot");
-        await pwExpect(legend.locator(".ta-avatar")).toHaveCount(7);
+        await pwExpect(legend.locator(".ta-avatar")).toHaveCount(8);
         // On a laptop no project's name is cut short, even on the widest row (agents, a ribbon and a status).
         await pwExpect(row("Osprey agents").getByTestId("row-agents-more")).toContainText("+2");
         await pwExpect(row("Osprey agents")).toContainText("2 of 3 tests passing");
@@ -375,7 +375,7 @@ describe("the project header sits above the tabs on every place", () => {
 });
 
 describe("the dashboard follows the project's kind", () => {
-    it("an agent project with its agents chosen opens on the Workspace: one card per agent, each Not run yet with Run, and no button in the header", async () => {
+    it("an agent project with its agents chosen opens on the Workspace: its agents under Not run yet, each with Run, and no button in the header", async () => {
         await visit(routes.project(agent));
         const head = page.getByTestId("project-head");
         await pwExpect(head.locator("h1")).toHaveText("Kestrel agents");
@@ -384,9 +384,9 @@ describe("the dashboard follows the project's kind", () => {
         for (const id of ["api", "accessibility", "security", "ux"]) {
             const card = ws.locator(`.ws-card[data-agent="${id}"]`);
             await pwExpect(card.getByRole("link", { name: "Run" })).toHaveAttribute("href", routes.newProject({ project: agent, agent: id }));
-            await pwExpect(card.getByRole("link", { name: "Open" })).toHaveAttribute("href", routes.projectAgent(agent, id));
+            await pwExpect(card.locator("h3 a")).toHaveAttribute("href", routes.projectAgent(agent, id));
         }
-        await pwExpect(ws.locator('.ws-card[data-agent="ux"] .badge')).toHaveText("Not run yet");
+        await pwExpect(ws.getByTestId("workspace-agents").getByRole("heading", { level: 2 })).toHaveText(["Not run yet (4)"]);
         await pwExpect(head.getByRole("link", { name: /Explore again|Start exploring|Run/ })).toHaveCount(0);
         await pwExpect(page.getByRole("heading", { name: "Not explored yet" })).toHaveCount(0);
         await shot("workspace-agent-1280");

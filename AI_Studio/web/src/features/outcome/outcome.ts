@@ -6,7 +6,7 @@
  */
 import { plural } from "../../lib/format.js";
 import { friendlyJobErrors } from "../../lib/labels.js";
-import { outcomeCounts, type CaseOutcome, type CaseOutcomeCounts, type CaseOutcomeCase, type CaseOutcomePage, type CaseOutcomePriority, type CaseOutcomeRun, type CaseOutcomeTreeNode, type CaseOutcomeType } from "../../../../src/platform/cases/outcome-types.js";
+import { casesLine, outcomeCounts, templateOf, type CaseOutcome, type CaseOutcomeCounts, type CaseOutcomeCase, type CaseOutcomePage, type CaseOutcomePriority, type CaseOutcomeRun, type CaseOutcomeTreeNode, type CaseOutcomeType } from "../../../../src/platform/cases/outcome-types.js";
 
 export type { CaseOutcome, CaseOutcomeCounts, CaseOutcomeCase, CaseOutcomePage, CaseOutcomePriority, CaseOutcomeRun, CaseOutcomeTreeNode, CaseOutcomeType };
 
@@ -59,7 +59,7 @@ function reaches(made: Map<string, TreeNode>, parentOf: (p: string) => string | 
 }
 
 /** The tree node a case hangs on: its requirement area (a run from the requirements alone, SPEC R16), else its start page. */
-const nodeOfCase = (c: CaseOutcomeCase): string => c.area || c.page;
+export const nodeOfCase = (c: CaseOutcomeCase): string => c.area || c.page;
 
 /** The cases that hang on a node; every case for `null` (nothing selected). */
 export const casesForNode = (cases: CaseOutcomeCase[], node: string | null): CaseOutcomeCase[] => (node === null ? cases : cases.filter((c) => nodeOfCase(c) === node));
@@ -112,11 +112,45 @@ export function parentNode(roots: TreeNode[], path: string): TreeNode | null {
 /** "N pages" and/or "A requirement areas", by the one count rule (a requirements-only outcome names no pages). */
 const placesOf = (c: CaseOutcomeCounts["counts"]): string[] => [...(c.pages || !c.areas ? [plural(c.pages, "page")] : []), ...(c.areas ? [plural(c.areas, "requirement area")] : [])];
 
-/** "N pages, M test cases, from K runs", or "M test cases in A requirement areas, from K runs" (commas, not middle dots: the copy rule in styles.css). */
-export function summaryLine(o: Pick<CaseOutcome, "tree" | "cases" | "runs">): string {
-    const c = outcomeCounts(o);
-    const runs = `from ${plural(o.runs.length, "run")}`;
-    return !c.pages && c.areas ? `${plural(c.cases, "test case")} in ${placesOf(c)[0]}, ${runs}` : `${[...placesOf(c), plural(c.cases, "test case")].join(", ")}, ${runs}`;
+/** The result in one sentence, by the one count rule (outcome-types.ts). */
+export const summaryLine = (o: Pick<CaseOutcome, "tree" | "cases">): string => casesLine(outcomeCounts(o));
+
+/** By number, so TC-003-2 is beside TC-003. */
+const byNumber = (a: CaseOutcomeCase, b: CaseOutcomeCase) => a.id.localeCompare(b.id, "en", { numeric: true });
+/** Critical first, then by number: the order the cases of a page are read in. */
+const RANK: Record<CaseOutcomePriority, number> = { critical: 0, high: 1, medium: 2, low: 3 };
+export const worstFirst = (cases: CaseOutcomeCase[]): CaseOutcomeCase[] => [...cases].sort((a, b) => RANK[a.priority] - RANK[b.priority] || byNumber(a, b));
+
+/** Cases that may be the same side by side: each group in the place of its first number. */
+export function alikeTogether(cases: CaseOutcomeCase[]): CaseOutcomeCase[] {
+    const left = new Map([...cases].sort(byNumber).map((c) => [c.id, c]));
+    const take = (c: CaseOutcomeCase): CaseOutcomeCase[] => (left.delete(c.id) ? [c, ...(c.maybeSame ?? []).flatMap((id) => (left.has(id) ? take(left.get(id)!) : []))] : []);
+    return [...left.values()].flatMap(take);
+}
+
+/** The cases a search finds: every word is in the case's number, title, requirement, page or page title. */
+export function searchCases(cases: CaseOutcomeCase[], q: string, pageTitle: (c: CaseOutcomeCase) => string): CaseOutcomeCase[] {
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    return cases.filter((c) => {
+        const text = [c.id, c.title, c.requirement, nodeOfCase(c), pageTitle(c)].join(" ").toLowerCase();
+        return words.every((w) => text.includes(w));
+    });
+}
+
+/** The pages no test case starts on: those that are a covered page with another filter or number, and the others. */
+export function pagesWithoutCases(tree: CaseOutcomeTreeNode[], cases: CaseOutcomeCase[]): { same: CaseOutcomeTreeNode[]; other: CaseOutcomeTreeNode[] } {
+    const counts = nodeCaseCounts(tree, cases);
+    const covered = new Set(tree.filter((n) => counts.get(n.node)).map(templateOf));
+    const empty = tree.filter((n) => !counts.get(n.node));
+    return { same: empty.filter((n) => covered.has(templateOf(n))), other: empty.filter((n) => !covered.has(templateOf(n))) };
+}
+
+/** What the cases are, in a line: how many a tool can do, how many are by hand, and that none was run. */
+export function kindsLine(cases: CaseOutcomeCase[]): string {
+    const manual = cases.filter((c) => c.type === "manual").length;
+    const auto = cases.length - manual;
+    const who = !manual ? (auto === 1 ? "A tool can run it" : "A tool can run all of them") : !auto ? (manual === 1 ? "A person does it by hand" : "A person does them by hand") : `A tool can run ${auto}; a person does ${manual} by hand`;
+    return `${who}. This agent only writes them: nothing was run.`;
 }
 
 /** The Projects row: "M test cases, N pages" (and/or the requirement areas). */
@@ -142,6 +176,7 @@ export function lastRunNote(runs: CaseOutcomeRun[]): string | null {
     return null;
 }
 
-export const TYPE_LABEL: Record<CaseOutcomeType, string> = { automated: "Automated", manual: "Manual" };
+/** The type says who can do the case, not that a script exists: this agent writes none. */
+export const TYPE_TEXT: Record<CaseOutcomeType, string> = { automated: "Can be automated: a tool can do every step and check every result.", manual: "Manual: a person does it by hand." };
 export const PRIORITY_LABEL: Record<CaseOutcomePriority, string> = { critical: "Critical", high: "High", medium: "Medium", low: "Low" };
 export { outcomeCounts, plural };

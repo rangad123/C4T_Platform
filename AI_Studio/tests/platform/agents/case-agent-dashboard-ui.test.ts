@@ -4,8 +4,8 @@
  * chosen, SPEC D3) lands on the Workspace: one card per chosen agent and how work moves between them. The agent's own page
  * (`#/projects/:id/agents/test-generation`, Outcome) shows its outcome and nothing else, as the Dashboard did before the Workspace:
  *
- * - the header (name, kind; the agent's name and Run), and the outcome report: one summary line, one
- *   tree of pages, the test cases, one Download test cases button; no pass or fail, no tests to run or open, no plan to confirm
+ * - the header (name, kind; the agent's name and Run), and the outcome report: one sentence, the test
+ *   cases by page, one tree of pages (folded), one Download test cases button; no pass or fail, no tests to run or open, no plan to confirm
  *   ("Create the tests" is gone: the server refuses it with a 409, FX5), no second list of pages, no requirements coverage;
  * - the tree's header count equals its nodes; it is an ARIA tree that works by keyboard, and passes axe with the colour scheme set to light and
  *   to dark (the app itself is light only since it joined crowd4test.com, styles/tokens.css, so both look the same);
@@ -201,6 +201,8 @@ async function dashboard(id: string) {
     await pwExpect(page.getByTestId("project-head")).toBeVisible();
 }
 const contentText = async () => (await page.locator(".content").textContent()) ?? "";
+/** The page tree is folded until someone wants it. */
+const openTree = () => page.locator("summary", { hasText: /^Page tree/ }).click();
 async function axe(what: string) {
     await page.waitForTimeout(300);
     const r = await new AxeBuilder({ page }).analyze();
@@ -252,7 +254,8 @@ describe("the outcome page of a Test Case Generation project", () => {
         await dashboard(store);
         const outcome = page.getByTestId("case-outcome");
         await pwExpect(outcome).toBeVisible();
-        await pwExpect(page.getByTestId("outcome-summary")).toHaveText("5 pages, 5 test cases, from 2 runs");
+        await pwExpect(page.getByTestId("outcome-summary")).toContainText("This agent only writes them: nothing was run.");
+        await pwExpect(outcome.locator("h3").first()).toHaveText("5 test cases for 5 pages");
         const head = page.getByTestId("project-head");
         await pwExpect(head.locator("h1")).toHaveText("Practice Store");
         const place = page.getByTestId("place-head");
@@ -261,7 +264,7 @@ describe("the outcome page of a Test Case Generation project", () => {
         await pwExpect(place).toContainText("Done");
         expect(await page.getByRole("navigation", { name: "Test Case Generation Agent sections" }).getByRole("link").allTextContents()).toEqual(["Outcome", "Runs", "Settings"]);
         await pwExpect(outcome.getByTestId("outcome-download")).toHaveText("Download test cases");
-        await pwExpect(page.getByTestId("outcome-not-opened")).toContainText("1 address could not be opened");
+        await pwExpect(page.getByTestId("outcome-first")).toContainText("1 address could not be opened");
         // At most three regions: the setup checklist (only while something is missing) and the report.
         const parts = await page.getByTestId("case-agent-dashboard").evaluate((el) => Array.from(el.children).map((c) => c.getAttribute("data-testid") ?? c.className));
         expect(parts.filter((p) => p !== "setup-checklist")).toEqual(["case-outcome"]);
@@ -278,7 +281,9 @@ describe("the outcome page of a Test Case Generation project", () => {
         const o = (await api("GET", `/api/projects/${store}/outcome`)).body;
         expect(o.caseAgent).toBe(true);
         // Open every node and count them, once the tree is drawn: count() does not wait, and 0 closed nodes would end the loop at once.
-        await pwExpect(page.locator('.ot-item[aria-expanded="false"]').first()).toBeVisible();
+        await openTree();
+        await pwExpect(page.getByRole("tree")).toBeVisible();
+        await pwExpect(page.locator('.ot-item[aria-expanded="false"]')).toHaveCount(1);
         for (let i = 0; i < 20; i++) {
             const closed = page.locator('.ot-item[aria-expanded="false"] > .ot-row .ot-chev');
             if ((await closed.count()) === 0) break;
@@ -287,12 +292,13 @@ describe("the outcome page of a Test Case Generation project", () => {
         await pwExpect(page.getByRole("treeitem")).toHaveCount(5);
         expect(o.tree.length).toBe(5);
         expect(o.pages.length).toBe(5);
-        expect((await page.getByTestId("outcome-summary").textContent())!.startsWith(`${o.tree.length} pages,`)).toBe(true);
-        expect(await page.locator(".oc-list > .oc-case").count()).toBe(o.cases.length);
+        expect(await page.getByTestId("case-outcome").locator("h3").first().textContent()).toBe(`${o.cases.length} test cases for ${o.tree.length} pages`);
+        expect(await page.getByTestId("case-row").count()).toBe(o.cases.length);
     });
 
     it("has an ARIA tree that works by keyboard (P3.4): one tab stop, arrows open, close and move, Enter lists the page's test cases", async () => {
         await dashboard(store);
+        await openTree();
         const tree = page.getByRole("tree", { name: "Pages of the application" });
         await pwExpect(tree).toBeVisible();
         await pwExpect(tree.locator('[role="treeitem"][tabindex="0"]')).toHaveCount(1);
@@ -315,8 +321,8 @@ describe("the outcome page of a Test Case Generation project", () => {
         // Enter selects: the cases that start on Products, and the count on the node is what is listed.
         await page.keyboard.press("Enter");
         expect(await products.getAttribute("aria-selected")).toBe("true");
-        await pwExpect(page.getByTestId("outcome-cases").locator("h3")).toHaveText("Test cases on Products2");
-        await pwExpect(page.locator(".oc-list > .oc-case")).toHaveCount(2);
+        await pwExpect(page.getByTestId("outcome-cases").locator("h4")).toHaveText("Test cases on Products (2)");
+        await pwExpect(page.getByTestId("case-row")).toHaveCount(2);
         await pwExpect(products.locator(":scope > .ot-row .ot-count")).toHaveText("2");
         await page.keyboard.press("ArrowLeft");
         expect(await products.getAttribute("aria-expanded")).toBe("false");
@@ -332,6 +338,7 @@ describe("the outcome page of a Test Case Generation project", () => {
             await pwExpect(page.getByTestId("case-outcome")).toBeVisible();
             await axe(`dashboard ${scheme}`);
             if (scheme === "dark") {
+                await openTree();
                 await page.getByRole("tree").locator('[role="treeitem"][data-path="/products"] > .ot-row .ot-chev').click();
                 await page.getByRole("tree").locator('[role="treeitem"][data-path="/products"] > .ot-row .ot-title').click();
                 await axe("tree dark, a page selected");
@@ -426,7 +433,8 @@ describe("the outcome page of a Test Case Generation project", () => {
 
     it("a stopped run keeps what it found, with no 'Exploring was stopped… nothing was created' and no See each test", async () => {
         await dashboard(quarry);
-        await pwExpect(page.getByTestId("outcome-summary")).toHaveText("2 pages, 1 test case, from 1 run");
+        await pwExpect(page.getByTestId("outcome-summary")).toContainText("nothing was run");
+        await pwExpect(page.getByTestId("case-outcome").locator("h3").first()).toHaveText("1 test case for 2 pages");
         await pwExpect(page.getByTestId("outcome-run-note")).toContainText("The last run was stopped. It kept the");
         await pwExpect(page.getByTestId("exploring-stopped")).toHaveCount(0);
         const text = await contentText();
@@ -438,6 +446,7 @@ describe("the outcome page of a Test Case Generation project", () => {
         try {
             await dashboard(store);
             await pwExpect(page.getByTestId("outcome-download")).toBeVisible();
+            await openTree();
             await pwExpect(page.getByRole("tree")).toBeVisible();
             await page.waitForTimeout(300);
             await noOverflow();
@@ -528,26 +537,34 @@ describe("the Projects row of a Test Case Generation project", () => {
 describe("the Agent Workspace (W1)", () => {
     const card = (agent: string) => page.locator(`.ws-card[data-agent="${agent}"]`);
 
-    it("lands on one card per chosen agent: its job, status, outcome line, Run and Open; and how work moves between agents", async () => {
+    it("lands on each chosen agent once: what needs attention, the results with Open, the ones never run with Run; and how work moves between agents, folded", async () => {
         await visit(routes.project(team));
         await pwExpect(page.getByTestId("workspace")).toBeVisible();
-        expect(await page.locator(".ws-card h3").allTextContents()).toEqual(["API Testing Agent", "Accessibility Testing Agent", "Security Testing Agent", "Performance Testing Agent", "Test Case Generation Agent"]);
+        const inGroup = (title: string) => page.getByRole("region", { name: title }).locator("h3").allTextContents();
+        await pwExpect(page.locator(".ws-card")).toHaveCount(5);
+        expect(await inGroup("Needs attention")).toEqual([]);
+        expect(await inGroup("Running or finished")).toEqual(["Accessibility Testing Agent", "Security Testing Agent", "Test Case Generation Agent"]);
+        // The API agent never ran and misses an input: it says which one, and its Run opens the form that asks for it.
+        expect((await inGroup("Not run yet")).sort()).toEqual(["API Testing Agent", "Performance Testing Agent"]);
         await pwExpect(card("test-generation").locator(".badge")).toContainText("Done");
-        await pwExpect(card("test-generation").getByTestId("agent-headline")).toHaveText("3 pages, 2 test cases");
+        await pwExpect(card("test-generation").getByTestId("agent-headline")).toHaveText("2 test cases for 3 pages");
         await pwExpect(card("accessibility").locator(".badge")).toContainText("Done");
         await pwExpect(card("security").locator(".badge")).toHaveText("Stopped, what it found is kept");
-        await pwExpect(card("performance").locator(".badge")).toHaveText("Not run yet");
         await pwExpect(card("api").locator(".badge")).toHaveText("Needs input");
         await pwExpect(card("api").getByTestId("agent-needs")).toContainText("OpenAPI document");
+        await pwExpect(card("api").getByRole("link", { name: "Run the API Testing Agent" })).toHaveAttribute("href", routes.newProject({ project: team, agent: "api" }));
         await pwExpect(card("performance").getByRole("link", { name: "Run the Performance Testing Agent" })).toHaveAttribute("href", routes.newProject({ project: team, agent: "performance" }));
-        await pwExpect(card("performance").getByRole("link", { name: "Open the Performance Testing Agent" })).toHaveAttribute("href", routes.projectAgent(team, "performance"));
-        // The cards use the agent page's Run (RunAgentLink); the Workspace makes no checks, so none of them is a disabled Run.
+        await pwExpect(card("performance").locator("h3 a")).toHaveAttribute("href", routes.projectAgent(team, "performance"));
+        await pwExpect(card("security").getByRole("link", { name: "Open the Security Testing Agent" })).toHaveAttribute("href", routes.projectAgent(team, "security"));
+        // The rows use the agent page's Run (RunAgentLink); the Workspace makes no checks, so none of them is a disabled Run.
         await pwExpect(page.locator('.ws-card [data-testid^="run-blocked"]')).toHaveCount(0);
         // A screen reader hears which agent each Run and Open is for (fresh review 2, step 4): no two links share a name.
-        const names = await page.locator(".ws-card .ws-actions a").evaluateAll((as) => as.map((a) => (a.textContent ?? "").replace(/\s+/g, " ").trim()));
-        expect(names.length).toBeGreaterThan(5);
+        const names = await page.locator(".ws-card a.btn").evaluateAll((as) => as.map((a) => (a.textContent ?? "").replace(/\s+/g, " ").trim()));
+        expect(names).toHaveLength(5);
         expect(new Set(names).size).toBe(names.length);
         const flow = page.getByTestId("workspace-flow");
+        await pwExpect(flow).toBeHidden();
+        await page.locator("summary", { hasText: "How work moves between agents" }).click();
         await pwExpect(flow).toContainText("Every agent’s run adds to the site memory that later runs reuse. The tree you see is built by the Test Case Generation agent."); // W3 review M5
         await pwExpect(flow).toContainText("Test cases to a code project");
         await pwExpect(flow).toContainText("Security findings to the Security Assessment");

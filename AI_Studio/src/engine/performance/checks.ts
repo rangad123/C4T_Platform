@@ -239,7 +239,7 @@ export const PERFORMANCE_ADVICE = {
     fcp: "Nothing shown at first: reduce render-blocking scripts and styles, and defer what is not needed first.",
     lcp: "Slow main content: compress and size images, load the main image or text early, and reduce render-blocking scripts and styles.",
     tbt: "Busy with scripts: split long scripts, defer third-party code, and do less work at start-up.",
-    cls: "Layout shifts: give images and embeds fixed sizes and avoid inserting content above what is already shown.",
+    cls: "Layout shifts: reserve space for images, banners and embeds (give them a fixed size), and avoid inserting content above what is already shown.",
     weight: "Heavy page: compress, lazy-load and remove unused code and images.",
     requests: "Many requests: bundle small files, lazy-load what is below the fold, and drop unused third-party tags.",
 } as const satisfies Partial<Record<PerfMetric, string>>;

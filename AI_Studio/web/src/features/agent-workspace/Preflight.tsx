@@ -1,14 +1,16 @@
 import { ChevronRight, Play, RefreshCw, type LucideIcon } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { api, type PreflightItem, type PreflightResult } from "../../api";
-import { Badge, Button, Callout, Disclosure, LinkButton, ListSkeleton } from "../../components/ui";
+import { Badge, Button, Callout, Disclosure, LinkButton } from "../../components/ui";
 import { friendlyError, type Tone } from "../../lib/labels";
+import { okResult } from "../../../../src/engine/preflight/types.js";
 import { useHere } from "../auth/project-access";
 import { NOT_STARTED_HELP } from "./workspace";
 
 /**
- * The checks before a run (preflight; CONTRACT.md §6): one row per requirement and its result, with what is wrong and what to do under a
- * row that is not ready. The agent page shows a dry run of them above Run (GET …/workspace/:agentId/preflight); a run's page shows the
+ * The checks before a run (preflight; CONTRACT.md §6): one line when a run can start, the items that block it when it cannot, and every
+ * other check folded, one row per requirement with its result, what is wrong and what to do. The agent page shows a dry run of them
+ * above Run (GET …/workspace/:agentId/preflight); a run's page shows the
  * ones its start made (job.progress.preflight).
  */
 const RESULT: Record<PreflightItem["result"], { label: string; tone: (i: PreflightItem) => Tone }> = {
@@ -25,8 +27,14 @@ const RESULT: Record<PreflightItem["result"], { label: string; tone: (i: Preflig
 
 const levelWords = (i: PreflightItem) => (i.level === "optional" ? "Optional" : i.level === "conditional" && i.condition && i.result !== "not-needed" ? `Required because ${i.condition}` : null);
 
-/** The table itself. */
-export function PreflightTable({ result }: { result: PreflightResult }) {
+/** The items that stop a run: the required ones that are not ready, or, when none failed, the ones left unchecked (types.ts firstBlocker). */
+function blocking(items: readonly PreflightItem[]): PreflightItem[] {
+    const must = items.filter((i) => i.level !== "optional" && !okResult(i.result));
+    const failed = must.filter((i) => i.result !== "skipped");
+    return failed.length ? failed : must;
+}
+
+function PreflightTable({ items }: { items: readonly PreflightItem[] }) {
     return (
         <table className="pf-table" data-testid="preflight-table">
             <thead>
@@ -36,7 +44,7 @@ export function PreflightTable({ result }: { result: PreflightResult }) {
                 </tr>
             </thead>
             <tbody>
-                {result.items.map((i) => {
+                {items.map((i) => {
                     const r = RESULT[i.result];
                     const bad = i.result !== "ready" && i.result !== "not-needed";
                     const level = levelWords(i);
@@ -73,20 +81,23 @@ export function PreflightTable({ result }: { result: PreflightResult }) {
     );
 }
 
-/** One sentence over the table: whether the run can start, and who must act when it cannot. */
-export function PreflightVerdict({ result, before }: { result: PreflightResult; before: boolean }) {
-    if (result.readiness === "ready") return <p className="t-secondary" data-testid="preflight-verdict">{before ? "Everything this agent needs is ready." : "Everything this run needed was ready."}</p>;
-    if (result.readiness === "degraded")
+/** Whether the run can start, and what is missing and what to do when something is. */
+function PreflightVerdict({ result, before }: { result: PreflightResult; before: boolean }) {
+    if (result.readiness === "degraded") {
+        const fixes = [...new Set(result.items.flatMap((i) => (i.result === "degraded" && i.remediation ? [i.remediation] : [])))];
         return (
             <Callout tone="warning" title={before ? "It can run, with less coverage" : "It ran, with less coverage"}>
-                <span data-testid="preflight-verdict">Not covered: {result.reducedCoverage.join("; ")}. The report says so.</span>
+                <span data-testid="preflight-verdict">
+                    Not covered: {result.reducedCoverage.join("; ")}. {before && fixes.length > 0 && <>To cover {result.reducedCoverage.length > 1 ? "them" : "it"}: {fixes.join(" ")}</>}
+                </span>
             </Callout>
         );
+    }
     return (
         // Before a run (the check made when the page opens) this is a status, not an error that just happened: a warning, never role="alert",
         // which would interrupt a screen reader on every visit. A run that did not start keeps the danger tone when the computer is at fault.
         <Callout tone={before || result.blockedBy === "user" ? "warning" : "danger"} title={before ? "This agent cannot run yet" : "This run did not start"}>
-            <span data-testid="preflight-verdict">{before ? (result.blockedBy === "user" ? "Fix what is marked below, then check again." : "The computer that runs this agent is missing something; what to do is below.") : NOT_STARTED_HELP}</span>
+            <span data-testid="preflight-verdict">{before ? (result.blockedBy === "user" ? "Fix what is listed below, then check again." : "The computer that runs this agent is missing something; what to do is below.") : NOT_STARTED_HELP}</span>
         </Callout>
     );
 }
@@ -113,11 +124,30 @@ export function PreflightCheck({ projectId, agentId, onResult }: { projectId: st
     }, [projectId, agentId, onResult]);
     useEffect(() => void check(), [check]);
     useEffect(() => () => onResult?.(null), [onResult]);
+    const ready = !error && result?.readiness === "ready";
+    // On a runner platform the runner checks its browser and the addresses for real when the run starts.
+    const onRunner = result && !result.items.some((i) => i.site === "executor") && <p className="t-meta">Your runner checks its browser and the application’s address again when the run starts.</p>;
     return (
-        <section className="card card-pad stack-sm" aria-label="Checks before the run" data-testid="preflight-check">
-            <div className="row">
-                <h3 className="t-card">Checks before the run</h3>
-                <span className="spacer" />
+        // Ready: one line, with what was checked folded under it. The button keeps its place in the tree, and so the focus, in every state.
+        <section className={ready ? undefined : "card card-pad stack-sm"} aria-label="Checks before the run" data-testid="preflight-check">
+            <div className="row" style={{ flexWrap: "nowrap", alignItems: "flex-start" }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                    {ready ? (
+                        <div data-testid="preflight-verdict">
+                            <Disclosure label="Everything this agent needs is ready.">
+                                <PreflightTable items={result.items} />
+                                {onRunner}
+                            </Disclosure>
+                        </div>
+                    ) : (
+                        <h3 className="t-card">Checks before the run</h3>
+                    )}
+                    {!error && !result && (
+                        <p className="t-secondary" role="status">
+                            Checking…
+                        </p>
+                    )}
+                </div>
                 <Button size="sm" icon={RefreshCw} loading={busy} onClick={() => void check()} data-testid="preflight-retry">
                     Check again
                 </Button>
@@ -126,28 +156,37 @@ export function PreflightCheck({ projectId, agentId, onResult }: { projectId: st
                 <Callout tone="danger" title={friendlyError(error).title}>
                     {friendlyError(error).body}
                 </Callout>
-            ) : !result ? (
-                <ListSkeleton rows={3} />
             ) : (
-                <>
-                    <PreflightVerdict result={result} before />
-                    {/* Folded when everything is ready, as on a run's page: what the agent found is below it. */}
-                    {result.readiness === "ready" ? (
-                        <Disclosure label="What was checked">
-                            <PreflightTable result={result} />
-                        </Disclosure>
-                    ) : (
-                        <PreflightTable result={result} />
-                    )}
-                    {/* On a runner platform the runner checks its browser and the addresses for real when the run starts. */}
-                    {!result.items.some((i) => i.site === "executor") && <p className="t-meta">Your runner checks its browser and the application’s address again when the run starts.</p>}
-                </>
+                result &&
+                !ready && (
+                    <PreflightBody result={result} before>
+                        {onRunner}
+                    </PreflightBody>
+                )
             )}
         </section>
     );
 }
 
-/** On a run's page: the checks its start made; open when something was not ready, folded away when everything was. */
+/** A result that is not ready: what is missing, then the rest folded. */
+function PreflightBody({ result, before, children }: { result: PreflightResult; before: boolean; children?: ReactNode }) {
+    const stops = result.readiness === "blocked" ? blocking(result.items) : [];
+    const rest = result.items.filter((i) => !stops.includes(i));
+    return (
+        <>
+            <PreflightVerdict result={result} before={before} />
+            {stops.length > 0 && <PreflightTable items={stops} />}
+            {rest.length > 0 && (
+                <Disclosure label={`${stops.length ? "The other checks" : "What was checked"} (${rest.length})`}>
+                    <PreflightTable items={rest} />
+                    {children}
+                </Disclosure>
+            )}
+        </>
+    );
+}
+
+/** On a run's page: the checks its start made; what was not ready, or one folded line when everything was. */
 export function RunPreflight({ result }: { result: PreflightResult | undefined }) {
     if (!result) return null;
     if (result.readiness === "ready")
@@ -158,15 +197,14 @@ export function RunPreflight({ result }: { result: PreflightResult | undefined }
                     Checks before the run: all ready
                 </summary>
                 <div className="card-pad">
-                    <PreflightTable result={result} />
+                    <PreflightTable items={result.items} />
                 </div>
             </details>
         );
     return (
         <section className="card card-pad stack-sm" aria-label="Checks before the run" data-testid="run-preflight">
             <h3 className="t-card">Checks before the run</h3>
-            <PreflightVerdict result={result} before={false} />
-            <PreflightTable result={result} />
+            <PreflightBody result={result} before={false} />
         </section>
     );
 }

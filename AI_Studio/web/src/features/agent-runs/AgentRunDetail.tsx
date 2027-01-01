@@ -5,7 +5,7 @@ import { useExecutionMode, workingOn } from "../runs/runs-here";
 import { Badge, Button, Callout, ErrorState, LinkButton, ListSkeleton } from "../../components/ui";
 import { plural, relativeTime } from "../../lib/format";
 import { useFetch } from "../../lib/hooks";
-import { friendlyError, describeApiError } from "../../lib/labels";
+import { friendlyError, describeApiError, plainExpired } from "../../lib/labels";
 import { routes } from "../../lib/router";
 import { APPROVAL_WORDS, CATEGORY_WORDS, isActive, runBadge, type AgentApproval, type AgentRunDetail as Detail, type AgentRunStep } from "./agent-runs";
 
@@ -197,7 +197,7 @@ function Result({ run, tokens, canWrite, busy, onDraft }: { run: Detail; tokens:
                     <p className="agent-label">
                         <Badge tone="neutral">AI suggestion</Badge> The agent's reasoning. Nobody has confirmed it.
                     </p>
-                    <p className="agent-pre">{run.reasoning}</p>
+                    <p className="agent-pre">{plainExpired(run.reasoning)}</p>
                 </div>
             )}
             {tokens !== undefined && <p className="t-secondary">AI usage: {tokens.toLocaleString()} tokens.</p>}
@@ -220,7 +220,7 @@ function StepRow({ step: s }: { step: AgentRunStep }) {
                     {STEP_WORD[s.status]}
                     {s.url ? `, on ${s.url}` : ""}
                 </span>
-                {s.detail && <span className="meta agent-pre">{s.detail}</span>}
+                {s.detail && <span className="meta agent-pre">{plainExpired(s.detail)}</span>}
             </span>
             {s.screenshotId && (
                 <a href={artifactUrl(s.screenshotId)} target="_blank" rel="noreferrer" aria-label={`Open the picture of step ${s.seq}`}>

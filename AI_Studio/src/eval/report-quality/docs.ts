@@ -37,7 +37,7 @@ function walk(v: unknown, at: string, key: string, parent: string, out: Walked):
         if (ARTIFACT_KEYS.has(key) || parent === "shots") {
             if (v) out.refs.push({ kind: "artifact", value: v, at });
         } else if (key === "jobId") out.refs.push({ kind: "job", value: v, at });
-        else if (key === "testId") out.refs.push({ kind: "test", value: v, at });
+        else if (key === "testId" || key === "testIds") out.refs.push({ kind: "test", value: v, at });
         else if (key === "findingId") out.refs.push({ kind: "finding", value: v, at });
         else if (parent === "requested" || key === "endpoint") out.refs.push({ kind: "request", value: v, at });
         else if (!notProse(v)) out.text.push({ at, text: v });

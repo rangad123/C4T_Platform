@@ -657,7 +657,7 @@ describe("stopping at each stage says what is kept (the platform's answers for o
             await visit("");
             const rows = page.locator("a.list-row");
             await pwExpect(rows.filter({ hasText: "Atlas" }).getByText("Plan ready")).toBeVisible();
-            await pwExpect(rows.filter({ hasText: "Borealis" }).getByText("Test suite ready")).toBeVisible();
+            await pwExpect(rows.filter({ hasText: "Borealis" }).getByText("All tests pass")).toBeVisible();
         } finally {
             await page.unroute(PROJECT_LIST);
             await page.unroute("**/api/dashboard**");

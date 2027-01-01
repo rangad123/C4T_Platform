@@ -47,7 +47,7 @@ export interface CaseOutcomeData {
 }
 
 export interface CaseOutcomeCase {
-    /** TC-001… by first appearance across runs, stable. */
+    /** TC-001… by first appearance across runs, stable; TC-001-2 when it was written later and is much like TC-001. */
     id: string;
     title: string;
     type: CaseOutcomeType;
@@ -62,6 +62,8 @@ export interface CaseOutcomeCase {
     testData?: CaseOutcomeData[];
     /** What the check after generation found missing (case-outcome.ts caseFlags): no steps, no requirement, unmarked missing data. */
     flags?: string[];
+    /** The TC ids of cases that may be this one in other words (case-similarity.ts mayBeSame): a hint, both are kept and counted. */
+    maybeSame?: string[];
     /** A case written from the requirements alone (SPEC R16): the requirement-area tree node it hangs on (its page stays empty). */
     area?: string;
     /** The case's own start page, when it is not a page of the tree (`page` is then the nearest page). */
@@ -86,7 +88,9 @@ export interface CaseOutcome {
     cases: CaseOutcomeCase[];
     /** Addresses that failed to load (shown once, not as pages). */
     notOpened: number;
-    /** The understanding's "what is missing" lines, if any. */
+    /** The same addresses by path, so a person can check them. */
+    notOpenedPaths?: string[];
+    /** The understanding's "what is missing" lines, if any: notes for an engineer too (`adviceOf` picks out what a person can act on). */
     missing: string[];
     /** The project's active requirements no test case links to (sheet item 33). */
     uncovered?: Array<{ ref: string; title: string }>;
@@ -97,3 +101,39 @@ export interface CaseOutcome {
  * areas (nodes with no page) group test cases but are counted apart, never as pages.
  */
 export const outcomeCounts = (o: Pick<CaseOutcome, "tree" | "cases">): CaseOutcomeCounts["counts"] => ({ cases: o.cases.length, pages: o.tree.filter((n) => n.page).length, areas: o.tree.filter((n) => !n.page).length });
+
+const counted = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
+
+/** The result in one line, on the agent's page, the run's page and the Workspace card: "79 test cases for 40 pages". */
+export function casesLine({ cases, pages, areas }: CaseOutcomeCounts["counts"]): string {
+    const places = [pages || !areas ? counted(pages, "page") : "", areas ? counted(areas, "requirement area") : ""].filter(Boolean);
+    return `${counted(cases, "test case")} for ${places.join(" and ")}`;
+}
+
+/** The mark of a case that may be another one in other words; "" without one. Past `max`, the others are counted. */
+export function maybeSameLine({ maybeSame = [] }: Pick<CaseOutcomeCase, "maybeSame">, max = Infinity): string {
+    const named = maybeSame.length > max ? [...maybeSame.slice(0, max), `${maybeSame.length - max} more`] : maybeSame;
+    return named.length ? `May be the same as ${named.length > 1 ? `${named.slice(0, -1).join(", ")} and ${named.at(-1)}` : named[0]}` : "";
+}
+
+/**
+ * Pages of one template count as one for coverage (owner 2026-11-29): a path that differs only by a number (/products/1, /orders/1004,
+ * /spa/#/notes/2) or by its query (/products?page=2) is covered when any page of it has a test case.
+ */
+export const templateOf = (n: Pick<CaseOutcomeTreeNode, "node" | "page">): string => (n.page ? n.page.split("?")[0]!.replace(/\/\d+(?=\/|$)/g, "/:id") : n.node);
+
+/**
+ * What the understanding's notes (engine/intel/missing-context.ts) mean for this agent's reader: two things they can add, a source or a
+ * runner that did not work, and the rest, which only says how the pages were read. A project that has requirements is never told to add them.
+ */
+export function adviceOf(o: Pick<CaseOutcome, "missing" | "cases" | "uncovered">): { requirements: boolean; api: boolean; broken: string[]; technical: string[] } {
+    const noRequirements = (m: string) => m.startsWith("No requirements document:");
+    const noApi = (m: string) => m.startsWith("No API description:");
+    const broken = (m: string) => / could not be used: /.test(m) || m.startsWith("The pages came from an older runner");
+    return {
+        requirements: o.missing.some(noRequirements) && !o.uncovered?.length && !o.cases.some((c) => c.requirement.trim()),
+        api: o.missing.some(noApi),
+        broken: o.missing.filter(broken),
+        technical: o.missing.filter((m) => !broken(m) && !noApi(m) && !noRequirements(m)),
+    };
+}

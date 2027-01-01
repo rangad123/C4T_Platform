@@ -29,7 +29,9 @@ export function apiDetailHtml(o: ApiOutcome, r?: Pick<AgentReport, "findings">):
     };
     const findingOf = (t: ApiTestRow) => {
         const verified = o.findings.find((f) => f.testId === t.testId);
-        return no((f) => f.testId === t.testId) ?? (verified ? no((f) => f.findingId === verified.id || f.id === verified.id) : undefined);
+        // The failures of one cause are one key finding (sections/api.ts), named by the first of its tests.
+        const same = o.problems?.find((p) => p.testIds.includes(t.testId))?.testIds ?? [];
+        return no((f) => f.testId === t.testId) ?? no((f) => !!f.testId && same.includes(f.testId)) ?? (verified ? no((f) => f.findingId === verified.id || f.id === verified.id) : undefined);
     };
     const linked = new Set<number>();
     const rows = o.tests

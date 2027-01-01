@@ -21,7 +21,7 @@ import { buildFindingReport } from "../../../src/platform/issues/content.js";
 type Attempt = NonNullable<FindingViewInput["attempts"]>[number];
 
 describe("r8-1: a confirmed security finding next to the pass count", () => {
-    const check = (testId: string, result: string) => ({ testId, result, area: "access" }) as never;
+    const check = (testId: string, result: string) => ({ testId, result, area: "access", problems: [] }) as never;
     const finding = (testId: string) => ({ id: `f-${testId}`, testId }) as never;
     const base = { runs: 1, counts: { critical: 0, high: 0, medium: 0, low: 0, notVerified: 0 } };
 
@@ -32,7 +32,7 @@ describe("r8-1: a confirmed security finding next to the pass count", () => {
     it("says nothing more when there is no confirmed finding, or when its check fails now (counted by severity already)", () => {
         expect(securityOutcome.headline({ ...base, checks: [check("t1", "passed")], findings: [] } as never)).toBe("1 of 1 check passed");
         const failing = { ...base, counts: { ...base.counts, high: 1 }, checks: [check("t1", "problem"), check("t2", "passed")], findings: [finding("t1")] };
-        expect(securityOutcome.headline(failing as never)).toBe("1 high, 1 of 2 checks passed");
+        expect(securityOutcome.headline(failing as never)).toBe("Problems: 1 high. 1 of 2 checks passed");
     });
 });
 
