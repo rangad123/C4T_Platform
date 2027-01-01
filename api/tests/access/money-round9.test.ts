@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   PaymentAccountCountry,
   PaymentMethod,
@@ -153,18 +153,32 @@ describe('a Sub-Admin held to their assigned projects', () => {
 
 describe('a plan is current through its last day, in Indian dates', () => {
   it('a plan that starts and ends today is today’s plan', async () => {
-    const created = await admin.post('/v1/org-finance/plans', { name: 'One day' })
-    expect(created.status).toBe(201)
-    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
-    const assigned = await admin.post(`/v1/org-finance/organisations/${world.orgB.id}/plans`, {
-      planId: created.body.data.id,
-      startDate: today,
-      endDate: today,
-    })
-    expect(assigned.status).toBe(201)
+    // Pinned to 01:30 in India, still the day before in UTC (the server's
+    // zone), the last time that was: on the real clock this only bit from
+    // 00:00 to 05:30 in India. In the past, so the fresh sign-in stays valid.
+    const now = new Date()
+    const pinned = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 20))
+    if (pinned > now) pinned.setUTCDate(pinned.getUTCDate() - 1)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(pinned)
+    try {
+      const signedIn = await Client.signIn(world.admin.email)
+      const created = await signedIn.post('/v1/org-finance/plans', { name: 'One day' })
+      expect(created.status).toBe(201)
+      const inIndia = new Date(pinned.getTime() + 330 * 60_000)
+      const today = inIndia.toISOString().slice(0, 10)
+      const assigned = await signedIn.post(`/v1/org-finance/organisations/${world.orgB.id}/plans`, {
+        planId: created.body.data.id,
+        startDate: today,
+        endDate: today,
+      })
+      expect(assigned.status).toBe(201)
 
-    const wallet = await admin.get(`/v1/org-finance/organisations/${world.orgB.id}`)
-    expect(wallet.body.data.currentPlan?.plan.name).toBe('One day')
+      const wallet = await signedIn.get(`/v1/org-finance/organisations/${world.orgB.id}`)
+      expect(wallet.body.data.currentPlan?.plan.name).toBe('One day')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
@@ -196,7 +210,7 @@ describe('funds locked for a build that was later removed', () => {
       ).status,
     ).toBe(201)
     const removed = await admin.delete(`/v1/projects/${world.projectB.id}/builds/${buildId}`)
-    expect(removed.status).toBeLessThan(300)
+    expect(removed.status).toBe(204)
   })
 
   it('stay listed on the wallet, marked removed, and can be released to the balance', async () => {

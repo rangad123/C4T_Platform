@@ -1,8 +1,7 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HrLeaveRequestStatus, HrRole } from '@prisma/client'
 import { prisma } from '../../src/lib/prisma.js'
 import { resetDatabase } from '../helpers/fixtures.js'
-import { todayInIndia } from '../../src/lib/hrms/hr-calendar.js'
 import {
   cancelLeaveRequest,
   cancelLeaveRequestAsHr,
@@ -32,9 +31,16 @@ async function employee(role: HrRole = HrRole.EMPLOYEE) {
   })
 }
 
+/**
+ * The clock is pinned to 01:30 on 1 April 2027 in India, still 31 March in
+ * UTC (the server's zone), so "today" is India's day only if the code reads it so.
+ */
+const NOW = new Date('2027-03-31T20:00:00.000Z')
+const TODAY_IN_INDIA = '2027-04-01'
+
 /** `offset` days from today in India, as a stored leave date. */
 function dayFromToday(offset: number): Date {
-  const d = todayInIndia()
+  const d = new Date(`${TODAY_IN_INDIA}T00:00:00.000Z`)
   d.setUTCDate(d.getUTCDate() + offset)
   return d
 }
@@ -69,6 +75,12 @@ const statusOf = async (id: string) =>
 
 beforeEach(async () => {
   await resetDatabase()
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW)
+})
+
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 describe('an employee cancelling their own leave', () => {

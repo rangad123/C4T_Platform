@@ -77,14 +77,23 @@ async function assertOrganisationInScope(
   if (found === 0) throw new NotFoundError('Organisation')
 }
 
-/** The same for a build: it must be on a project they manage. */
-async function assertBuildInScope(user: Express.AuthenticatedUser, buildId: string): Promise<void> {
+/**
+ * The same for a build: it must be on a project they manage. `archived` also
+ * finds an archived build or project, for releasing the funds still locked on
+ * it (the wallet lists those builds); the manager check alone keeps it in scope.
+ */
+async function assertBuildInScope(
+  user: Express.AuthenticatedUser,
+  buildId: string,
+  { archived = false } = {},
+): Promise<void> {
   if (!isScopedSubAdmin(user)) return
+  const live = archived ? {} : { deletedAt: null }
   const found = await prisma.build.count({
     where: {
       id: buildId,
-      deletedAt: null,
-      project: { deletedAt: null, managers: { some: { managerId: user.id } } },
+      ...live,
+      project: { ...live, managers: { some: { managerId: user.id } } },
     },
   })
   if (found === 0) throw new NotFoundError('Build')
@@ -185,7 +194,7 @@ orgFinanceRouter.post(
   validate({ params: buildParam }),
   async (req, res) => {
     const buildId = param(req, 'buildId')
-    await assertBuildInScope(req.user!, buildId)
+    await assertBuildInScope(req.user!, buildId, { archived: true })
     const result = await finance.releaseForBuild(req.user!.id, buildId)
     if (!result.replayed) {
       await recordAudit({

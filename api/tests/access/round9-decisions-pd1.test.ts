@@ -142,7 +142,7 @@ describe('the project tester cap counts live builds only (r8-12)', () => {
     const invite = await admin.post(`/v1/projects/${world.projectA.id}/assignments`, {
       testerIds: [world.testerOther.id],
     })
-    expect(invite.status).toBeLessThan(300)
+    expect(invite.status).toBe(201)
   })
 })
 
@@ -216,7 +216,7 @@ describe('verifying a tester whose email is not confirmed (r9-17)', () => {
     const invite = await admin.post(`/v1/projects/${world.projectA.id}/assignments`, {
       testerIds: [user.id],
     })
-    expect(invite.status).toBeLessThan(300)
+    expect(invite.status).toBe(201)
   })
 })
 
@@ -298,7 +298,10 @@ describe('no new time on projects that are not running (r9-20)', () => {
       data: { status: ProjectStatus.PAUSED },
     })
     const fix = await tester.post('/v1/timesheets', { ...body(), minutes: 90 })
-    expect(fix.status).toBeLessThan(300)
+    expect(fix.status).toBe(201)
+    // The same day, corrected in place.
+    const rows = await prisma.timesheetEntry.findMany({ select: { minutes: true } })
+    expect(rows).toEqual([{ minutes: 90 }])
   })
 })
 

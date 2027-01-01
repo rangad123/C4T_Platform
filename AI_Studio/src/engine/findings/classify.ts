@@ -88,7 +88,8 @@ export const problemLines = (error: string | undefined): string[] => [
     ...new Set(
         (error ?? "").split("\n").flatMap((l) => {
             const m = /^- (?:\[[a-z]+\] |([\w-]+) \[[a-z]+\]: )(.+?)(?: \((?:\d+ nodes?: .*|\d+ times)\))?$/.exec(l.trim());
-            return m ? [norm(`${m[1] ? `${m[1]}: ` : ""}${m[2]}`).replace(/\b(http )?(\d+)/g, (_x, http: string | undefined, d: string) => (http ? `http ${d}` : "#"))] : [];
+            // Ids first (a fresh browser per attempt gets a new cart or request id), as pathPattern does for endpoints.
+            return m ? [norm(`${m[1] ? `${m[1]}: ` : ""}${m[2]}`).replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{14,}\b|\b(?=[0-9a-f]*\d)[0-9a-f]{12,}\b/g, "#").replace(/\b(http )?(\d+)/g, (_x, http: string | undefined, d: string) => (http ? `http ${d}` : "#"))] : [];
         }),
     ),
 ];

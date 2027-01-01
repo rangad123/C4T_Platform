@@ -5,6 +5,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { currentFinancialYear, holidayYearOptions, nowInIndia } from '@/lib/hrms/financial-year'
 
+// The server runs in UTC. On a laptop in India the local day is already
+// India's, so a regression to the local day would pass unpinned.
+process.env.TZ = 'UTC'
+
 // 01:30 on 1 April 2027 in India; still 31 March in UTC.
 const earlyFirstOfApril = new Date('2027-03-31T20:00:00.000Z')
 

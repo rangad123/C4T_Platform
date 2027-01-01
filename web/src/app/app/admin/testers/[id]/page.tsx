@@ -592,7 +592,7 @@ export default async function TesterDetailPage({
   const closedHref = section === SECTIONS[0].value ? detailPath : `${detailPath}?section=${section}`
   const verificationModalOpen = edit === 'verification'
   // The statuses this viewer may move the tester to; see testerStatusChoices.
-  const statusChoices = testerStatusChoices(tester.status, {
+  const statusChoices = testerStatusChoices(tester.status, tester.user.status, {
     canVerify: hasPermission(viewer, 'tester.verify'),
     canSuspend: hasPermission(viewer, 'tester.suspend'),
   })

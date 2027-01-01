@@ -209,33 +209,36 @@ export async function createLeaveRequest(employeeId: string, input: CreateLeaveR
   // A day can only be taken off once. Two requests over the same day (a
   // double-click, or casual leave and then sick leave for the same week) were
   // both approvable, and each then counted against the balance and, for
-  // unpaid leave, against pay.
-  const overlapping = await prisma.hrLeaveRequest.findFirst({
-    where: {
-      employeeId,
-      status: { in: [HrLeaveRequestStatus.PENDING, HrLeaveRequestStatus.APPROVED] },
-      startDate: { lte: input.endDate },
-      endDate: { gte: input.startDate },
-    },
-    select: { id: true },
-  })
-  if (overlapping) {
-    throw new BadRequestError(
-      'You already have a pending or approved leave request for some of these dates. Cancel it first, or choose other dates.',
-    )
-  }
-
-  const row = await prisma.hrLeaveRequest.create({
-    data: {
-      employeeId,
-      leaveTypeId: input.leaveTypeId,
-      startDate: input.startDate,
-      endDate: input.endDate,
-      days,
-      reason: input.reason ?? null,
-      status: HrLeaveRequestStatus.PENDING,
-    },
-    select: requestSelect,
+  // unpaid leave, against pay. The check and the insert are one step under a
+  // per-employee lock, or two submits at once both see no overlap.
+  const row = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`hr-leave:${employeeId}`}))`
+    const overlapping = await tx.hrLeaveRequest.findFirst({
+      where: {
+        employeeId,
+        status: { in: [HrLeaveRequestStatus.PENDING, HrLeaveRequestStatus.APPROVED] },
+        startDate: { lte: input.endDate },
+        endDate: { gte: input.startDate },
+      },
+      select: { id: true },
+    })
+    if (overlapping) {
+      throw new BadRequestError(
+        'You already have a pending or approved leave request for some of these dates. Cancel it first, or choose other dates.',
+      )
+    }
+    return tx.hrLeaveRequest.create({
+      data: {
+        employeeId,
+        leaveTypeId: input.leaveTypeId,
+        startDate: input.startDate,
+        endDate: input.endDate,
+        days,
+        reason: input.reason ?? null,
+        status: HrLeaveRequestStatus.PENDING,
+      },
+      select: requestSelect,
+    })
   })
   return toPublicRequest(row)
 }

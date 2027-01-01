@@ -167,6 +167,24 @@ describe('leave requests', () => {
     ).resolves.toMatchObject({ days: 2 })
   })
 
+  it('keeps one request when the same one is sent twice at once', async () => {
+    const person = await employee()
+    const casual = await leaveType('Casual leave')
+    for (const month of ['03', '04', '05']) {
+      const input = {
+        leaveTypeId: casual.id,
+        startDate: day(`2026-${month}-09`),
+        endDate: day(`2026-${month}-13`),
+      }
+      const results = await Promise.allSettled([
+        createLeaveRequest(person.id, input),
+        createLeaveRequest(person.id, input),
+      ])
+      expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected'])
+    }
+    expect(await prisma.hrLeaveRequest.count({ where: { employeeId: person.id } })).toBe(3)
+  })
+
   it('counts the holidays of every year a long request runs through', async () => {
     const person = await employee()
     const type = await leaveType('Maternity leave')

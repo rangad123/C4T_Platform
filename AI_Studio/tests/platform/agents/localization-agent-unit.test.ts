@@ -251,6 +251,11 @@ describe("round 8 (lane l10n)", () => {
         expect(gated).toEqual(["/"]);
     });
 
+    it("a sign-in-only hash view leaves out only itself, not / and the other hash views (review of PR #65)", () => {
+        const paths = localizationPaths(modelFor("http://shop.example.test", [{ path: "/", type: "home" }, { path: "/#/basket", type: "cart" }, { path: "/#/admin", type: "listing" }, { path: "/about", type: "content" }]), { ...opts, signedIn: false, gated: new Set(["/#/admin"]) });
+        expect([...paths].sort()).toEqual(["/", "/#/basket", "/about"]);
+    });
+
     const finding = (over: Record<string, unknown> = {}) => ({
         id: "f1", fingerprint: "a".repeat(32), application: "x", category: "layout", subcategory: "overflow", method: "deterministic", detector: "checks/overflow@1", locale: "de", page: "https://x.test/de/",
         element: "p", severity: "minor", confidence: 0.8, description: "d", expected: "e", actual: "a", evidence: [], artifacts: [], reproduction: [], sourceRefs: [], firstDetected: "t", lastDetected: "t", status: "detected", verifications: [], triage: { review: false }, ...over,
