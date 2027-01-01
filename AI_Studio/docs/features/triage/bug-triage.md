@@ -94,9 +94,12 @@ not analysed yet says "Not checked yet. AI triage looks for duplicates when it a
 1. **Facts** (`extract.ts`): from each bug's text the engine reads an error signature, web addresses, endpoints, stack frames,
    components and a fingerprint of the steps. A minified bundle's stack frame (no function name, or one of one or two letters) is not
    kept, and the address of a script or style file is not a page. Only the app's own frames count: a frame of an installed package
-   (`node_modules`, `site-packages`), of Node itself or of the JDK is in every error that passes through it. A Python traceback is read
-   from its last frame, where it failed. An exception that only reports an HTTP status (axios' "Request failed with status code 500")
-   counts as that bare status. `NORMALISER_VERSION` (now 4) changes when these rules change.
+   (`node_modules`, `site-packages`), of Node itself, of the JDK or of a Java framework (Spring, Tomcat, Hibernate, Jetty, Netty) is in
+   every error that passes through it. A Python traceback is read from its last frame, where it failed. An exception that only reports
+   an HTTP status (axios' "Request failed with status code 500") counts as that bare status. A Java exception that a framework wraps
+   (Spring's "NestedServletException") is named by its last "Caused by". The same TypeError worded by Firefox, Safari or an older
+   Chrome is written as current Chrome words it. What the expected result says (an "Expected" part, "should return 400") is not the
+   bug's error. `NORMALISER_VERSION` (now 5) changes when these rules change.
 2. **Rule matches** (`score.ts`), against every other bug of the project that is not a duplicate; the top five are kept:
    * **Exact:** the same error signature naming a cause, with the same endpoint, the same top of the stack, or the same page and steps.
    * **Likely:** a bug already marked as the other's duplicate; the same top of the stack; the same steps on the same page or endpoint;
@@ -109,7 +112,8 @@ not analysed yet says "Not checked yet. AI triage looks for duplicates when it a
    * The AI can raise a pair: never to exact (an AI "exact" becomes likely, at most 89%); a related pair at most 60%.
    * It lowers a pair in one case. A rule-made likely duplicate that rests only on the same page, steps or component becomes related
      (at most 60%) when the AI calls the pair related or independent.
-   * It drops a related pair it calls independent, unless a person marked one bug a duplicate of the other.
+   * It drops a related pair it calls independent, unless a person marked one bug a duplicate of the other. The pair is dropped
+     whichever of the two bugs proposed it.
    * Every verdict must say why and quote the candidate it is about, and a duplicate verdict must quote the bug too. Anything else
      is dropped.
    * When the comparison cannot be used, the rule matches stand.
@@ -150,11 +154,11 @@ How a file is read:
 
 * **The header** is the first of the top 10 rows that names at least two known columns, so a title line or a blank line above it is
   fine. Each field takes the first column that names it, for example Title or Summary, Steps to reproduce or Repro steps, Bug ID or
-  Issue key.
+  Issue key. A Jira export's "Custom field (Severity)" counts as Severity, and so on for every field.
 * **Category** comes from a Category or Bug type column. A Type or Issue Type column is not read as the category: a tracker's work-item
   type (Bug, Story) says nothing about the kind of defect.
-* **Area** comes from Component, Components, Area, Module or Feature.
-* **Environment:** Environment, Browser, OS, Device and Platform columns all describe it. Beyond the column mapped to the environment,
+* **Area** comes from Component, Components, Area, Area Path, Module or Feature.
+* **Environment:** Environment, Browser, OS, Device, Platform and System Info columns all describe it. Beyond the column mapped to the environment,
   every other column named like one is joined in, each value labelled with its column's name, for example
   `Browser: Chrome; OS: Windows 11`.
 * **Encoding:** UTF-8, else Windows-1252 (what Excel's "CSV (Comma delimited)" writes on Windows), so curly quotes, dashes and accents
@@ -209,8 +213,8 @@ each person gets at most 10 unread notices per project, except critical and assi
 
 | Task | Version |
 |---|---|
-| Analysis | `triage-analyse/4` |
-| Duplicate comparison | `triage-compare/4` |
+| Analysis | `triage-analyse/5` |
+| Duplicate comparison | `triage-compare/5` |
 | Clearer wording (Azure DevOps only) | `triage-rewrite/1` |
 
 `prompts.ts` holds every version. Crowd4Test runs `triage-compare/3`, which asks for the same two-sided quotes in the longer answer
