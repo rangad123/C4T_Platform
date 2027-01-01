@@ -12,6 +12,7 @@ import { statedExpectation } from "../../../src/platform/agent-outcomes/security
 import type { UxOutcome } from "../../../src/platform/agent-outcomes/ux.js";
 import type { CaseOutcome } from "../../../src/platform/cases/outcome-types.js";
 import type { Claim, EvidenceRef, ReportSection } from "../../../src/platform/reports/agent-report.js";
+import { rulesSummary } from "../../../src/platform/reports/compose.js";
 import type { EvidenceIndex } from "../../../src/platform/reports/evidence.js";
 import { REPORT_SECTIONS } from "../../../src/platform/reports/sections/index.js";
 import { splitProblem } from "../../../src/platform/reports/sections/security.js";
@@ -97,6 +98,24 @@ describe("Test Case Generation", () => {
         expect(r.b.metrics(o)).toMatchObject({ cases: 3, nodesWithoutCases: 1, boundaryCases: 1, invalidCases: 1, linkedCases: 2, uncoveredRequirements: 1, incompleteCases: 1 });
         expect(r.findings).toEqual([]);
     });
+    it("says which test cases may be the same, and counts them all; nothing when none are", () => {
+        const said = (x: CaseOutcome) => build("test-generation", x).section("tcg-scenarios")!.claims.map((c) => c.text);
+        const alike = said({ ...o, cases: o.cases.map((c, i) => (i < 2 ? { ...c, maybeSame: [o.cases[1 - i]!.id] } : c)) });
+        expect(alike[0]).toMatch(/^3 test cases:/);
+        expect(alike[1]).toMatch(/^2 of them may be the same as another one in other words: TC-001 and TC-002\. All are kept and counted/);
+        expect(said(o)).toHaveLength(1);
+    });
+    it("asks only for what a person can add; how the AI read the pages is not a recommendation", () => {
+        const dropped = "111 items were dropped: 69 quotes are not in the text at the lines cited, 39 quotes are too short.";
+        const api = "No API description: 1 observed endpoint has no response schema. Add the OpenAPI document to fill them in.";
+        const noReqs = "No requirements document: rules are inferred only, and none is expected behaviour until a person confirms it.";
+        const broken = "The requirements document spec.pdf could not be used: it is empty.";
+        const said = (x: CaseOutcome) => build("test-generation", x).limitations.map((c) => c.text);
+        const bare: CaseOutcome = { ...o, cases: o.cases.map((c) => ({ ...c, requirement: "" })), uncovered: [], missing: [api, noReqs, dropped, broken] };
+        expect(said(bare)).toEqual([broken, expect.stringMatching(/^Add the API description/), expect.stringMatching(/add the requirements document/)]);
+        // The project has requirements: it is not told to add them.
+        expect(said({ ...o, missing: [noReqs] })).toEqual([]);
+    });
     it("a run that wrote nothing says why, and is incomplete", () => {
         const empty: CaseOutcome = { ...o, runs: [{ jobId: RUN, startedAt: "2026-11-28T10:00:00Z", status: "failed", reason: "Nothing to test was found at this address", addedPages: 4, addedCases: 0 }], cases: [], uncovered: [] };
         const r = build("test-generation", empty);
@@ -161,11 +180,11 @@ describe("API", () => {
         expect(own).toContain("Why API-011 failed: The application answered 401 (not signed in) although the test signed in first with the project's account");
         // No sentence of a finding is another finding's word for word.
         expect(new Set(own).size).toBe(own.length);
-        expect(r.findings.map((f) => f.confidenceBasis)).toEqual(["API-011 failed; not verified by replay", "API-012 failed; not verified by replay", "API-021 failed; not verified by replay", "API-022 failed; not verified by replay"]);
+        expect(r.findings.map((f) => f.confidenceBasis)).toEqual(["API-021 failed; not verified by replay; API-022 failed; not verified by replay", "API-011 failed; not verified by replay; API-012 failed; not verified by replay"]);
         // The advice is kept, once.
         const advice = "Check that this sign-in works and that the API accepts its session";
         expect(r.text.split(advice).length - 1).toBe(1);
-        expect(r.limitations.find((c) => c.text.includes(advice))?.text).toMatch(/^API-011 and API-012 got 401 \(not signed in\) although each signed in first/);
+        expect(r.limitations.find((c) => c.text.includes(advice))?.text).toMatch(/^API-011 and API-012 got 401 \(not signed in\) although each was sent with the project's sign-in/);
     });
     it("never cites another run's evidence: a claim with none left is not stated", () => {
         const r = build("api", { ...o, tests: o.tests.map((t) => ({ ...t, jobId: OTHER })), findings: [] });
@@ -192,6 +211,11 @@ describe("Accessibility", () => {
     it("one finding per rule with its pages, elements, impact and fix; what was not audited is a limitation", () => {
         const r = build("accessibility", o);
         expect(r.findings.map((f) => [f.id, f.severity, f.verified])).toEqual([["rule:image-alt", "critical", false], ["rule:color-contrast", "high", false]]);
+        // The words of the agent's own page (engine/a11y/words.ts); the rule's id stays in the table and the steps.
+        expect(r.findings[0]!.title).toBe("An image has no description");
+        expect(r.findings[0]!.impact!.text).toMatch(/^People using a screen reader do not know what the image shows\./);
+        expect(r.findings[0]!.recommendation!.text).toMatch(/^Add an alt text that says what the image shows/);
+        expect(r.findings[0]!.steps.join(" ")).toContain("image-alt");
         expect(r.findings[0]!.affected).toEqual(["/", "/shop"]);
         expect(r.findings[0]!.claims.map((c) => c.text)).toEqual(["/: 3 elements, first img.hero.", "/shop: 1 element, first img.p1."]);
         expect(r.findings[0]!.impact!.text).toContain("4 elements on 2 pages break this rule");
@@ -227,9 +251,9 @@ describe("Security", () => {
     const o: SecurityOutcome = {
         runs: 1,
         checks: [
-            { testId: "s1", testKey: "API-001", title: "Browser security headers are set (/)", area: "headers", layer: "web", result: "problem", reason: "", finding: null, severity: "medium", problems: [{ severity: "medium", text: "Content-Security-Policy is missing, so the browser has no allow-list for scripts. Add a Content-Security-Policy header (start with default-src 'self')." }], requested: ["GET /"], jobId: RUN, dismissed: null },
-            { testId: "s2", testKey: "WEB-001", title: "“alice” cannot read a record of “bob”", area: "access", layer: "api", result: "passed", reason: null, finding: { id: "f2", state: "confirmed", label: "Confirmed", verified: true, firstJobId: RUN, lastJobId: RUN }, severity: null, problems: [], requested: ["GET /api/orders/ord-1001"], jobId: RUN, dismissed: null },
-            { testId: "s3", testKey: "API-002", title: "GET /api/profile returns no password", area: "behaviour", layer: "api", result: "problem", reason: "The answer holds a password field.", finding: null, severity: "low", problems: [], requested: ["GET /api/profile"], jobId: RUN, dismissed: null },
+            { testId: "s1", testKey: "API-001", title: "Browser security headers are set (/)", area: "headers", layer: "web", result: "problem", reason: "", finding: null, severity: "medium", problems: [{ severity: "medium", title: "The browser is not told which scripts may run", where: ["/"], text: "Content-Security-Policy is missing, so the browser has no allow-list for scripts. Add a Content-Security-Policy header (start with default-src 'self')." }], requested: ["GET /"], problemTitle: null, where: [], notAgain: null, jobId: RUN, dismissed: null },
+            { testId: "s2", testKey: "WEB-001", title: "“alice” cannot read a record of “bob”", area: "access", layer: "api", result: "passed", reason: null, finding: { id: "f2", state: "confirmed", label: "Confirmed", verified: true, firstJobId: RUN, lastJobId: RUN }, severity: null, problems: [], requested: ["GET /api/orders/ord-1001"], problemTitle: null, where: [], notAgain: null, jobId: RUN, dismissed: null },
+            { testId: "s3", testKey: "API-002", title: "GET /api/profile returns no password", area: "behaviour", layer: "api", result: "problem", reason: "The answer holds a password field.", finding: null, severity: "low", problems: [], requested: ["GET /api/profile"], problemTitle: "GET /api/profile returns a password", where: ["GET /api/profile"], notAgain: null, jobId: RUN, dismissed: null },
         ],
         findings: [{ id: "f2", testId: "s2", testKey: "WEB-001", title: "“alice” cannot read a record of “bob”", area: "access", state: "confirmed", label: "Confirmed", severity: "critical", expected: "GET /api/orders/ord-1001 is refused for the “alice” account", observed: "alice got HTTP 200", steps: ["Sign in as alice"], reproduced: { same: 3, of: 3 }, firstSeenAt: "2026-11-28T10:00:00Z", firstJobId: RUN, lastJobId: RUN }],
         counts: { critical: 1, high: 0, medium: 1, low: 0, notVerified: 1 },
@@ -239,8 +263,23 @@ describe("Security", () => {
         expect(r.findings.map((f) => [f.id, f.verified])).toEqual([["f2", true], ["check:s1", false], ["check:s3", false]]);
         expect(r.findings[1]!.recommendation!.text).toBe("Add a Content-Security-Policy header (start with default-src 'self').");
         expect(r.findings[0]!.recommendation!.text).toContain("Enforce the access rule on the server for GET /api/orders/ord-1001");
-        expect(r.section("security-risks")!.table!.rows.map((x) => x.cells.where)).toEqual(["GET /", "GET /api/profile"]);
+        expect(r.section("security-risks")!.table!.rows.map((x) => x.cells.where)).toEqual(["/", "GET /api/profile"]);
+        // A finding is named by what is wrong, never by the check's passing sentence.
+        expect(r.findings.slice(1).map((f) => f.title)).toEqual(["The browser is not told which scripts may run", "GET /api/profile returns a password"]);
         expect(r.text).toContain("1 problem is not verified yet");
+    });
+    it("the report's count leaves out what still waits for a repeat, as the page does", () => {
+        const r = build("security", o);
+        const said = (findings: typeof r.findings) => rulesSummary({ agentId: "security", findings, sections: [], scope: { runs: [] }, summary: { verdict: "problems-found" } } as never, null, [RUN], { items: [] } as never).headline;
+        expect(said(r.findings)).toMatch(/^2 problems need attention.*\. 1 more still to be confirmed\.$/);
+        expect(said(r.findings.filter((f) => f.id === "check:s3"))).toBe("1 possible problem still to be confirmed.");
+    });
+    it("a page's access problem names the page, in the table and in what to do", () => {
+        const base = o.checks.find((c) => c.testId === "s2")!;
+        const page: SecurityOutcome = { ...o, checks: [{ ...base, title: "A visitor cannot open /admin", result: "problem", reason: "The visitor saw the page.", requested: [], where: ["/admin"] }] };
+        const r = build("security", page);
+        expect(r.section("security-risks")!.table!.rows.map((x) => x.cells.where)).toEqual(["/admin"]);
+        expect(r.findings[0]!.recommendation!.text).toContain("Enforce the access rule on the server for /admin");
     });
     it("a verified finding is a problem even when its check passes now", () => {
         const passing: SecurityOutcome = { ...o, checks: o.checks.filter((c) => c.testId === "s2"), counts: { critical: 1, high: 0, medium: 0, low: 0, notVerified: 0 } };
@@ -269,12 +308,19 @@ describe("Responsive UI", () => {
         expect(r.b.verdict(o)).toBe("incomplete");
         expect(r.section("responsive-sizes")!.table!.rows[0]!.cells).toMatchObject({ size: "Phone (375×812)", pictured: 1 });
     });
+    it("a page that looks different and waits for a person is never a clean result", () => {
+        const changed = { ...cell("same", "d1"), status: "changed" as const, finding: { id: "f", label: "Not verified yet", verified: false } };
+        const o: ResponsiveOutcome = { runs: 1, viewports: [viewports[1]!], pages: [{ path: "/", cells: { desktop: changed } }], issues: [], findings: [], notStarted: [] };
+        expect(build("responsive-ui", o).b.verdict(o)).toBe("incomplete");
+        const dismissed = { ...o, pages: [{ path: "/", cells: { desktop: { ...changed, finding: { ...changed.finding, dismissed: true } } } }] };
+        expect(build("responsive-ui", dismissed).b.verdict(dismissed)).toBe("no-problems-found");
+    });
     it("a page that fails at one size only is a finding with its picture", () => {
         const o: ResponsiveOutcome = {
             runs: 1,
             viewports,
             pages: [{ path: "/cart", cells: { desktop: cell("same", "d1"), "phone-375": cell("failed", "p2", "Element is outside of the viewport") } }],
-            issues: [{ path: "/cart", viewport: "phone-375", kind: "fails", testKey: "WEB-001", reason: "Element is outside of the viewport", shots: ["p2", "other-run-shot"], finding: null }],
+            issues: [{ path: "/cart", viewport: "phone-375", kind: "fails", testKey: "WEB-001", testId: null, title: null, reason: "Element is outside of the viewport", shots: ["p2", "other-run-shot"], finding: null }],
             findings: [],
             notStarted: [],
         };
@@ -283,6 +329,26 @@ describe("Responsive UI", () => {
         expect(r.findings[0]!.affected).toEqual(["/cart"]);
         expect(r.findings[0]!.evidence).toEqual(["art:p2"]);
         expect(r.b.verdict(o)).toBe("problems-found");
+    });
+    it("lists a problem once, whatever number of elements or sizes it shows at, and loses none of them", () => {
+        const found = (id: string, path: string, selector: string, shot: string, severity: "medium" | "high") =>
+            ({ id, jobId: RUN, title: "Text is cut off", path, viewport: { id: "phone-375", width: 375, height: 812 }, alsoAt: [], alsoOn: [], kind: "clipped-text", observed: `${selector} is cut off`, expected: "all text visible", actual: "cut off", steps: [], severity, impact: "People cannot read it.", confidence: "high", remediation: "Let it wrap.", selector, shots: [{ artifactId: shot, viewport: "phone-375", step: null }], missingShots: 0, dismissed: null }) as ResponsiveOutcome["findings"][number];
+        const stops = (viewport: string, shot: string) => ({ path: "/cart", viewport, kind: "fails" as const, testKey: "WEB-001", testId: "t1", title: "Add to cart", reason: `hidden at ${viewport}`, shots: [shot], finding: null });
+        const o: ResponsiveOutcome = {
+            runs: 1,
+            viewports: [...viewports, { id: "tablet-768", label: "Tablet", width: 768, height: 1024 }],
+            pages: [{ path: "/cart", cells: { desktop: cell("same", "d1"), "phone-375": cell("failed", "p2"), "tablet-768": cell("failed", "p3") } }],
+            issues: [stops("phone-375", "p2"), stops("tablet-768", "p3")],
+            findings: [found("a", "/cart", ".name", "p2", "medium"), found("b", "/about", ".title", "p3", "high")],
+            notStarted: [],
+        };
+        const r = build("responsive-ui", o);
+        expect(r.findings.map((f) => f.title)).toEqual(["Text is cut off", "“Add to cart” works on desktop but not on phone and tablet"]);
+        const [cut, stopped] = r.findings;
+        expect(cut!.severity).toBe("high");
+        expect(cut!.affected).toEqual(expect.arrayContaining(["/cart", "/about", ".name", ".title"]));
+        expect(cut!.claims.map((c) => c.text)).toEqual(["/cart (.name): .name is cut off.", "/about (.title): .title is cut off."]);
+        expect(stopped!.claims.map((c) => c.text)).toEqual(["hidden at phone-375", "hidden at tablet-768"]);
     });
 });
 
@@ -295,14 +361,19 @@ describe("UX", () => {
         counts: { problems: 2, healthy: 1, notChecked: 0, dismissed: 0 },
         visualReview: false,
     };
-    it("groups problems by kind across pages, with the visitor's impact, and says what it did not look at", () => {
+    it("lists one finding per problem with its pages and the visitor's impact, and says what it did not look at", () => {
         const r = build("ux", o);
-        expect(r.findings.map((f) => [f.id, f.affected])).toEqual([["ux:noConsoleErrors", ["/"]], ["ux:noBrokenLinks", ["/", "/about"]]]);
-        expect(r.findings[1]!.impact!.text).toContain("land on an error page");
+        expect(r.findings.map((f) => [f.title, f.affected]).slice(1)).toEqual([["A link leads to a page that does not exist: /old", ["/"]], ["A link leads to a page that does not exist: /team", ["/about"]]]);
+        expect(r.findings[0]).toMatchObject({ severity: "high", affected: ["/"] });
+        expect(r.findings[1]!.impact!.text).toContain("get an error page");
         expect(r.text).toContain("Broken links on / and /about: 2 in all");
         expect(r.text).toContain("AI screen review was off");
         expect(r.text).toContain("do not follow a journey");
         expect(r.b.metrics(o)).toMatchObject({ brokenLinks: 2, scriptErrors: 1 });
+        // The same link on both pages is one thing to fix, as the agent's page says.
+        const twice = build("ux", { ...o, pages: [page("/", "u1", [links("/old")]), page("/about", "u2", [links("/old")])] });
+        expect(twice.text).toContain("Broken links on / and /about: 2 in all, 1 different");
+        expect(twice.findings.map((f) => [f.affected, f.evidence.length])).toEqual([[["/", "/about"], 2]]);
     });
 });
 
@@ -314,18 +385,20 @@ describe("Performance", () => {
         expect(r.text).toContain("The slowest page is /search: main content shown (LCP) after 3200 ms against a budget of 2500 ms");
         expect(r.text).toContain("most of the wait (2100 ms of 3200 ms) is before the server's first byte");
         expect(r.claims.find((c) => c.text.includes("first byte"))!.kind).toBe("hypothesis");
-        expect(r.findings.map((f) => f.id)).toEqual(["perf:p1"]);
-        expect(r.findings[0]!.claims.map((c) => c.text)).toEqual(["main content shown (LCP): 3200 ms, budget 2500 ms.", "server's first byte (TTFB): 2100 ms, budget 800 ms."]);
+        // One finding per kind of problem, as the agent's page counts them, each naming the test it covers.
+        expect(r.findings.map((f) => [f.id, f.testIds, f.affected])).toEqual([["perf:ttfb", ["p1"], ["/search"]], ["perf:lcp", ["p1"], ["/search"]]]);
+        expect(r.findings.flatMap((f) => f.claims.map((c) => c.text))).toEqual(["/search: server's first byte (TTFB) 2100 ms, budget 800 ms.", "/search: main content shown (LCP) 3200 ms, budget 2500 ms."]);
         expect(r.text).toContain("No load check ran");
         // AI-5: what a lab measurement cannot say is stated, not left to the reader.
         expect(r.limitations.map((c) => c.text)).toContainEqual(expect.stringMatching(/not from real visitors: .*Responsiveness to taps and typing \(INP\) needs real visitors, so Total Blocking Time \(TBT\) stands in for it/));
         expect(r.b.verdict(o)).toBe("problems-found");
-        expect(r.findings[0]!.impact!.text).toMatch(/^Visitors wait longer than the budget on \/search/);
+        expect(r.findings[1]!.impact!.text).toMatch(/^Visitors wait in front of an unfinished page/);
     });
     it("a layout shift over its budget is said as content that moves, not as a wait (MM-LIVE B15)", () => {
         const cls = { ...page("/", "p3", 900, 40, "over"), metrics: [{ metric: "cls", value: 0.123, unit: "", budget: 0.1 }] };
         const r = build("performance", { ...o, pages: [cls] } as PerformanceOutcome);
-        expect(r.findings[0]!.impact!.text).toMatch(/^The content moves while it loads, more than the budget allows, on \/: layout shift \(CLS\)/);
+        expect(r.findings[0]!.title).toBe("Content jumps while the page loads");
+        expect(r.findings[0]!.impact!.text).toMatch(/^Text and buttons move while the page fills in/);
         expect(r.findings[0]!.impact!.text).not.toContain("wait");
     });
 });

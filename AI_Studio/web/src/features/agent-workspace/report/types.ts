@@ -100,6 +100,9 @@ export interface ReportFinding {
     /** EvidenceRef ids. */
     evidence: string[];
     testId?: string;
+    /** Every test this finding covers, when it is one problem several tests saw (the same slow part on two pages): none is added back as a
+     *  finding of its own. Cite the evidence of each. */
+    testIds?: string[];
     findingId?: string;
     /** The 13-field report for this finding when it has one (issues/content.ts), reused as is. */
     fields?: Record<string, string[]>;
@@ -122,8 +125,6 @@ export interface ReportSection {
     table?: ReportTable;
     /** ReportFinding ids shown in this section, in order. */
     findings?: string[];
-    /** Collapsed by default in the web (long appendices). */
-    collapsed?: boolean;
 }
 
 export type Verdict = "problems-found" | "no-problems-found" | "incomplete" | "not-run";
@@ -148,7 +149,7 @@ export interface AgentReport {
         /** One sentence a non-technical reader acts on. */
         headline: string;
         verdict: Verdict;
-        /** 2–5 claims: the executive summary. */
+        /** At most one line the problem list cannot say itself (how many are not confirmed yet; a clean run's counts). */
         claims: Claim[];
         /** Always "rules" today. */
         author: Author;

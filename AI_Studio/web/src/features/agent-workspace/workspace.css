@@ -1,13 +1,13 @@
 /* The Agent Workspace (Workspace.tsx, AgentPage.tsx). Design tokens only: no raw colour values in this file. */
 
-.ws-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 16px; }
-.ws-card { display: grid; align-content: start; gap: 10px; min-width: 0; }
-.ws-card-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ws-card { display: flex; align-items: center; gap: 12px 16px; padding: 14px 20px; min-width: 0; }
+.ws-card-main { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.ws-card-main > p { margin: 0; overflow-wrap: anywhere; }
+.ws-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
 .ws-card-head h3 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.ws-card > .badge { justify-self: start; }
+@media (max-width: 560px) { .ws-card { flex-wrap: wrap; align-items: flex-start; } .ws-card-main { flex-basis: calc(100% - 48px); } .ws-card > .btn { margin-left: 48px; } }
 .ws-headline { margin: 0; color: var(--text-primary); font-weight: var(--fw-medium); font-variant-numeric: tabular-nums; }
 .ws-needs { margin: 0; padding-left: 20px; display: grid; gap: 4px; color: var(--text-secondary); font-size: var(--type-body-sm-size); line-height: var(--type-body-sm-line); }
-.ws-actions { gap: 8px; flex-wrap: wrap; margin-top: 4px; }
 
 .ws-flow { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
 .ws-flow li { display: flex; align-items: flex-start; gap: 10px; color: var(--text-secondary); font-size: var(--type-body-sm-size); line-height: var(--type-body-sm-line); }

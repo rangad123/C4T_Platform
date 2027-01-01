@@ -156,11 +156,32 @@ describe("the UX Testing Agent's outcome", () => {
         expect(page(body, "/products").visual).toBeNull();
     });
 
+    it("lists each problem once in plain words, and says what the check counted but did not name", async () => {
+        const { body } = await call(`/api/projects/${pid}/workspace/ux/outcome`);
+        expect(body.issues.map((i: any) => [i.title, i.severity])).toEqual([
+            ["The server fails on something the page asks for: /api/stock", "high"],
+            ["A link leads to a page that does not exist: /old-offers", "medium"],
+            ["A script reports an error: Could not load the basket", "medium"],
+            ["A script stops with an error: cart is not defined", "medium"],
+            ["The page asks for something that does not exist: /img/x.png", "medium"],
+        ]);
+        expect(body.unlisted).toEqual({ count: 1, pages: ["/products"] });
+    });
+
+    it("a check a captcha stopped is not a page with problems", async () => {
+        const of = await project("Captcha Store", ["ux"]);
+        const job = await run(of, "ux", "COMPLETED", undefined, { level: "everything" });
+        check(of, job, "health", "/login", "NEEDS_REVIEW", "The page /login shows a captcha.");
+        const { body } = await call(`/api/projects/${of}/workspace/ux/outcome`);
+        expect(body).toMatchObject({ counts: { problems: 0, notChecked: 1 }, issues: [], canOpenMore: false });
+        expect(page(body, "/login")).toMatchObject({ state: "not-checked", note: "Could not be checked: The page /login shows a captcha." });
+    });
+
     it("holds only this agent's items: no other agent's run, no accessibility audit, no test scripts", async () => {
         const { body } = await call(`/api/projects/${pid}/workspace/ux/outcome`);
         expect(body.pages.map((x: any) => x.path)).not.toContain("/admin");
         expect(JSON.stringify(body)).not.toMatch(/image-alt|WCAG|WEB-\d|How to fix/);
-        expect(Object.keys(body).sort()).toEqual(["counts", "pages", "runs", "visualReview"]);
+        expect(Object.keys(body).sort()).toEqual(["canOpenMore", "counts", "issues", "pages", "runs", "unlisted", "visualReview"]);
     });
 
     it("shows what one run found (?run=), a stopped run's partial part included", async () => {
@@ -173,11 +194,11 @@ describe("the UX Testing Agent's outcome", () => {
 
     it("says one line for the Workspace card, and nothing before a page is checked", async () => {
         const { body } = await call(`/api/projects/${pid}/workspace/ux/outcome`);
-        expect(ux!.headline(body)).toBe("2 pages with problems, 2 healthy, 1 not checked");
+        expect(ux!.headline(body)).toBe("5 things to fix on 2 pages, 1 page not checked");
         const ws = await call(`/api/projects/${pid}/workspace`);
-        expect(ws.body.agents.find((a: any) => a.id === "ux").headline).toBe("2 pages with problems, 2 healthy, 1 not checked");
+        expect(ws.body.agents.find((a: any) => a.id === "ux").headline).toBe("5 things to fix on 2 pages, 1 page not checked");
         const none = await call(`/api/projects/${empty}/workspace/ux/outcome`);
-        expect(none.body).toEqual({ runs: 0, pages: [], counts: { problems: 0, healthy: 0, notChecked: 0, dismissed: 0 }, visualReview: false });
+        expect(none.body).toEqual({ runs: 0, pages: [], counts: { problems: 0, healthy: 0, notChecked: 0, dismissed: 0 }, visualReview: false, issues: [], unlisted: { count: 0, pages: [] }, canOpenMore: true });
         expect(ux!.headline(none.body)).toBeNull();
     });
 });
@@ -207,7 +228,7 @@ describe("a person's not a bug, and the screen review's unsure notes", () => {
         expect(page(body, "/old")).toMatchObject({ state: "dismissed", note: "A person marked this not a bug: The stock service is switched off on this test site.", checks: [{ check: "noFailedRequests" }] });
         expect(page(body, "/old").visual).toMatchObject({ state: "dismissed", note: "A person marked this not a bug: The footer is meant to overlap there.", notes: [{ severity: "medium" }] });
         expect(body.counts).toEqual({ problems: 1, healthy: 0, notChecked: 0, dismissed: 1 });
-        expect(ux!.headline(body)).toBe("1 page with problems, 1 dismissed");
+        expect(ux!.headline(body)).toBe("3 things to fix on 1 page, 1 page marked not a bug");
     });
 
     it("keeps the screen review's unsure note on a page that looks right", async () => {

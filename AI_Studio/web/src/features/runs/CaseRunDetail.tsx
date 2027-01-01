@@ -94,7 +94,7 @@ export function CaseRunDetail({ id, jobId, number }: { id: string; jobId: string
                     )}
                     {!active && last && (
                         <p className="t-secondary" data-testid="case-run-last-word">
-                            {last}
+                            {last.replace(/ \(\d+ new\)/, "")}
                         </p>
                     )}
                 </section>
@@ -147,7 +147,7 @@ export function CaseRunDetail({ id, jobId, number }: { id: string; jobId: string
                     // The run's status is shown above; the report is told it finished so it adds no note about "the last run".
                     <CaseOutcome
                         outcome={{ ...o, runs: o.runs.map((r) => ({ ...r, status: "completed" as const })) }}
-                        title="What this run found"
+                        projectId={id}
                         // This run's test cases, as the latest run's are downloaded on the agent's Outcome (sheet #29); once it has ended.
                         downloadHref={!active && o.cases.length > 0 && can("ai_studio.reports.export") ? `/api${runWorkbookPath(id, jobId)}` : null}
                         onDownload={() => {

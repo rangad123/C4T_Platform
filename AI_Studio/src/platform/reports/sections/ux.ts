@@ -5,7 +5,8 @@
  */
 import type { HealthCheck } from "../../../engine/health/checks.js";
 import type { UxCheck, UxOutcome, UxPage } from "../../agent-outcomes/ux.js";
-import { claim, type Claim, type ReportFinding, type ReportSection } from "../agent-report.js";
+import { issuesOf, type UxIssue } from "../../agent-outcomes/ux-issues.js";
+import { claim, hash, type Claim, type ReportFinding, type ReportSection } from "../agent-report.js";
 import { SEVERITIES } from "../../../engine/validation/severity.js";
 import type { EvidenceIndex } from "../evidence.js";
 import type { AgentSectionBuilder } from "./index.js";
@@ -18,6 +19,8 @@ export const KIND: Record<HealthCheck, { title: string; impact: string }> = {
     noMixedContent: { title: "Insecure content on a secure page", impact: "Browsers block or warn about these resources, so visitors may see a broken page or a security warning." },
     pageBasics: { title: "Missing page basics", impact: "Without a title, language or phone viewport the page is harder to find, to read aloud with a screen reader and to use on a phone." },
 };
+/** A UX problem's id in the report, the same for the composer's floor (fallback.ts), so the two never list it twice. */
+export const uxFindingId = (i: Pick<UxIssue, "id">) => `ux:${hash(i.id)}`;
 /** How many problems a check saw: its listed lines, plus the N of its closing "...and N more" line (the message lists five at most). */
 const seen = (c: UxCheck) => Math.max(1, c.problems.reduce((n, p) => n + (p.severity === null ? Number(/^\.\.\.and (\d+) more$/.exec(p.text)?.[1] ?? 1) : 1), 0));
 const worst = (cs: UxCheck[]) => SEVERITIES.find((s) => cs.some((c) => c.problems.some((p) => p.severity === s))) ?? null;
@@ -34,6 +37,13 @@ function byKind(o: UxOutcome): Array<{ check: HealthCheck; hits: Array<{ p: UxPa
     return [...out].map(([check, hits]) => ({ check, hits }));
 }
 
+/** "16 in all", and how many of them are different when one is on several pages, as the agent's page counts them (when every one was named). */
+function inAll(o: UxOutcome, check: HealthCheck, hits: Array<{ c: UxCheck }>): string {
+    const n = hits.reduce((sum, h) => sum + seen(h.c), 0);
+    const different = issuesOf(o.pages).filter((i) => i.check === check).length;
+    return `${n} in all${different && different < n && hits.every((h) => h.c.problems.every((p) => p.severity !== null)) ? `, ${different} different` : ""}`;
+}
+
 function problems(o: UxOutcome, ev: EvidenceIndex): ReportSection {
     const kinds = byKind(o);
     const checked = o.pages.filter((p) => p.state !== "not-checked");
@@ -43,7 +53,7 @@ function problems(o: UxOutcome, ev: EvidenceIndex): ReportSection {
         title: "Usability problems by kind",
         claims: [
             ...cited("fact", `${counted(checked.length, "page")} checked: ${o.counts.problems} with problems, ${o.counts.healthy} healthy${o.counts.dismissed ? `, ${o.counts.dismissed} dismissed by a person` : ""}.`, ids(checked.map((p) => pageRef(ev, p)))),
-            ...kinds.flatMap(({ check, hits }) => cited("observation", `${KIND[check].title} on ${listed(hits.map((h) => h.p.path))}: ${hits.reduce((n, h) => n + seen(h.c), 0)} in all.`, ids(hits.flatMap((h) => checkRefs(ev, h.p, h.c))))),
+            ...kinds.flatMap(({ check, hits }) => cited("observation", `${KIND[check].title} on ${listed(hits.map((h) => h.p.path))}: ${inAll(o, check, hits)}.`, ids(hits.flatMap((h) => checkRefs(ev, h.p, h.c))))),
         ],
         table: {
             columns: [{ key: "kind", label: "Problem" }, { key: "pages", label: "Pages", align: "right" }, { key: "count", label: "Seen", align: "right" }, { key: "worst", label: "Worst severity" }, { key: "example", label: "Example" }],
@@ -71,26 +81,30 @@ function visual(o: UxOutcome, ev: EvidenceIndex): ReportSection | null {
     };
 }
 
-function kindFinding(check: HealthCheck, hits: Array<{ p: UxPage; c: UxCheck }>, ev: EvidenceIndex): ReportFinding {
-    const refs = ids(hits.flatMap((h) => checkRefs(ev, h.p, h.c)));
-    const sev = worst(hits.map((h) => h.c));
+/** One problem with every page it is on, as the agent's page counts them ("A link leads to a page that does not exist: /old", 2 pages). */
+function issueFinding(i: UxIssue, o: UxOutcome, ev: EvidenceIndex): ReportFinding {
+    const seenOn = i.pages.map(({ path, jobId }) => {
+        const p = o.pages.find((x) => x.path === path && x.jobId === jobId)!;
+        const lines = p.checks.flatMap((c) => (c.problems.length ? c.problems.map((x, n) => ({ text: x.text, ref: problemRef(ev, p, c, n) })) : [{ text: c.summary, ref: problemRef(ev, p, c, 0) }])).filter((l) => i.seen.includes(l.text));
+        return { path, text: lines.map((l) => l.text).join("; "), refs: ids(lines.map((l) => l.ref)) };
+    });
+    const refs = [...new Set(seenOn.flatMap((x) => x.refs))];
     return {
-        id: `ux:${check}`,
-        title: `${KIND[check].title} on ${counted(hits.length, "page")}`,
-        severity: sev,
-        severityBasis: sev ? "the worst severity the page health check tags" : null,
-        impact: cited("observation", KIND[check].impact, refs)[0] ?? null,
+        id: uxFindingId(i),
+        title: i.title,
+        severity: i.severity,
+        severityBasis: i.severity ? "the worst severity the page health check tags" : null,
+        impact: i.what ? (cited("observation", i.what, refs)[0] ?? null) : null,
         confidence: null,
         confidenceBasis: "A rule-based page health check of what the browser saw; not AI judgement, not verified by replay",
         verified: false,
         stateLabel: null,
-        affected: hits.map((h) => h.p.path),
-        claims: hits.flatMap((h) => cited("fact", `${h.p.path}: ${h.c.problems.length ? h.c.problems.slice(0, 5).map((x) => x.text).join("; ") : h.c.summary}`, ids(checkRefs(ev, h.p, h.c)))),
-        recommendation: claim("recommendation", hits[0]!.c.advice, refs, "rules", "the check's own advice"),
+        affected: i.pages.map((p) => p.path),
+        claims: seenOn.flatMap((x) => cited("fact", `${x.path}: ${x.text}`, x.refs)),
+        recommendation: claim("recommendation", i.fix, refs, "rules", "the check's own advice"),
         reproduction: null,
-        steps: [`Open ${hits[0]!.p.path} in a browser with the developer tools open.`, check === "noBrokenLinks" ? "Follow each listed link." : "Watch the console and network panels while the page loads."],
+        steps: [`Open ${i.pages[0]!.path} in a browser with the developer tools open.`, i.check === "noBrokenLinks" ? "Follow the link." : "Watch the console and network panels while the page loads."],
         evidence: refs,
-        testId: hits[0]!.p.testId,
     };
 }
 
@@ -101,6 +115,7 @@ function visualFinding(p: UxPage, ev: EvidenceIndex): ReportFinding {
     return {
         id: `ux-visual:${p.path}`,
         title: `${p.path}: the AI screen review asks a person to look`,
+        toConsider: true,
         severity: SEVERITIES.find((s) => notes.some((n) => n.severity === s)) ?? null,
         severityBasis: null,
         impact: null,
@@ -122,7 +137,7 @@ export const uxSections: AgentSectionBuilder<UxOutcome> = {
         `Open each page as a visitor would and check for broken links, script errors, failed requests, insecure content and missing page basics${o.visualReview ? ", and have an AI review each screen for visible problems" : ""}.`,
     sections: (o, ev) => [problems(o, ev), visual(o, ev)].filter((s): s is ReportSection => s !== null),
     findings: (o, ev) => [
-        ...byKind(o).map(({ check, hits }) => kindFinding(check, hits, ev)).sort((a, b) => (a.severity ? SEVERITIES.indexOf(a.severity) : 9) - (b.severity ? SEVERITIES.indexOf(b.severity) : 9)),
+        ...issuesOf(o.pages).map((i) => issueFinding(i, o, ev)),
         ...o.pages.filter((p) => p.visual?.state === "please-look" && p.visual.notes.length).map((p) => visualFinding(p, ev)),
     ],
     limitations: (o, ev) => {
@@ -153,5 +168,5 @@ export const uxSections: AgentSectionBuilder<UxOutcome> = {
             visualNotes: o.pages.reduce((s, p) => s + (p.visual?.state === "please-look" ? p.visual.notes.length : 0), 0),
         };
     },
-    verdict: (o) => (!o.runs ? "not-run" : o.counts.problems || o.pages.some((p) => p.visual?.state === "please-look") ? "problems-found" : !o.pages.length || o.counts.notChecked ? "incomplete" : "no-problems-found"),
+    verdict: (o) => (!o.runs ? "not-run" : o.counts.problems ? "problems-found" : !o.pages.length || o.counts.notChecked ? "incomplete" : "no-problems-found"),
 };

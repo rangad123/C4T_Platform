@@ -1,7 +1,7 @@
 /**
  * The UX Testing Agent's page in a real browser (Agent Workspace W2b, .scratch/agent-workspace/SPEC.md §3):
- * - Outcome: each page's health (broken links, script errors, failed requests…, each problem with its severity and how to fix it) and
- *   the AI screen review's visual notes with the screenshot. No accessibility audit, no other agent's run, no test scripts.
+ * - Outcome: one row per problem (broken links, script errors, failed requests…) with what it means and what to do, the AI screen
+ *   review's suggestions with the screenshot after them, and the pages folded. No accessibility audit, no other agent's run, no test scripts.
  * - Runs: the agent's runs only (the default list); a run opens that run's part only, a stopped run's too.
  * - Setup: the agent's inputs only, with where each is kept.
  * - A project not run yet offers Run; the Workspace card carries the headline; axe passes in light and dark; nothing scrolls sideways at 375 px.
@@ -135,21 +135,30 @@ async function narrow(agent: string, name: string) {
 const tab = (agent: string, name: string) => page.getByRole("navigation", { name: `${agent} sections` }).getByRole("link", { name });
 
 describe("the UX Testing Agent's page", () => {
-    it("Outcome: each page's health and the visual notes; nothing of another agent", async () => {
+    it("Outcome: one row per problem in plain words, the AI's suggestion after them, the pages folded; nothing of another agent", async () => {
         await visit(routes.projectAgent(pid, "ux"));
         const out = page.getByTestId("ux-outcome");
-        await pwExpect(out.locator(".metric")).toHaveText(["2Pages with problems", "1Healthy pages", "0Not checked", "1Visual notes to look at"]);
-        const pages = page.getByTestId("ux-page");
-        await pwExpect(pages).toHaveCount(3);
-        const home = pages.nth(0);
-        await pwExpect(home).toContainText("Broken links: 1 link on this page is broken (checked 12)");
-        await pwExpect(home).toContainText("/old-offers returned HTTP 404");
-        await pwExpect(home).toContainText("Script errors: 2 JavaScript errors were reported on this page");
-        await pwExpect(home.getByTestId("ux-visual")).toContainText("Please look");
-        await pwExpect(home.getByTestId("ux-visual")).toContainText("The footer covers the Add to cart button");
-        await pwExpect(home.getByRole("link", { name: "Open the screenshot" })).toHaveAttribute("href", /^\/api\/artifacts\/[\w-]+$/);
-        await pwExpect(pages.filter({ hasText: "/products" })).toContainText("Failed requests: 1 request to this site failed");
-        await pwExpect(pages.filter({ hasText: "/products" }).getByTestId("ux-visual")).toHaveCount(0);
+        await pwExpect(out.getByRole("heading", { name: "4 things to fix" })).toBeVisible();
+        await pwExpect(page.getByTestId("ux-summary")).toHaveText("3 pages checked, 2 with a problem.");
+        await pwExpect(out.locator(".metric")).toHaveCount(0);
+        const rows = page.getByTestId("ux-problem");
+        await pwExpect(rows).toHaveCount(4);
+        await pwExpect(rows.nth(0)).toContainText("The server fails on something the page asks for: /api/stock");
+        const link = rows.filter({ hasText: "A link leads to a page that does not exist: /old-offers" });
+        await pwExpect(link.getByText("What to do:")).toBeHidden();
+        await link.locator("summary").first().click();
+        await pwExpect(link.getByText("What to do:")).toBeVisible();
+        await link.getByText("Technical details").click();
+        await pwExpect(link.getByText("/old-offers returned HTTP 404")).toBeVisible();
+        await pwExpect(link.getByRole("link", { name: "Run 1" })).toHaveAttribute("href", routes.projectAgentRun(pid, "ux", ids.u1!));
+        const suggestion = page.getByTestId("ux-suggestion");
+        await pwExpect(suggestion).toHaveCount(1);
+        await pwExpect(suggestion).toContainText("The footer covers the Add to cart button");
+        await suggestion.locator("summary").first().click();
+        await pwExpect(suggestion.getByRole("link", { name: "Open the screenshot" })).toHaveAttribute("href", /^\/api\/artifacts\/[\w-]+$/);
+        await pwExpect(page.getByTestId("ux-page").first()).toBeHidden();
+        await page.getByTestId("ux-pages").getByText("Pages checked (3)").click();
+        await pwExpect(page.getByTestId("ux-page")).toHaveCount(3);
         const text = (await out.textContent()) ?? "";
         expect(text).not.toMatch(/\/admin|image-alt|WCAG 2\.1|WEB-\d|Passing|Failing/);
         await axe("ux outcome");
@@ -162,8 +171,8 @@ describe("the UX Testing Agent's page", () => {
         await pwExpect(page.getByTestId("agent-runs").locator("li")).toHaveCount(2);
         await page.getByRole("link", { name: "Run 2" }).click();
         await page.waitForURL(`**${routes.projectAgentRun(pid, "ux", ids.u2)}`);
-        await pwExpect(page.getByTestId("ux-page")).toHaveCount(1);
-        await pwExpect(page.getByTestId("ux-scope")).toContainText("AI screen review was not part of these runs");
+        await pwExpect(page.getByTestId("ux-problem")).toHaveCount(1);
+        await pwExpect(page.getByTestId("ux-scope")).toContainText("AI screen review was not part of this");
         await axe("ux run");
         await shot("ux", "run.png");
     });
@@ -193,7 +202,7 @@ describe("before a run", () => {
         await pwExpect(page.getByTestId("ux-outcome").getByRole("link", { name: "Run the agent" })).toHaveAttribute("href", routes.newProject({ project: fresh, agent: "ux" }));
         await shot("ux", "not-run.png");
         await visit(routes.project(pid));
-        await pwExpect(page.locator('.ws-card[data-agent="ux"]').getByTestId("agent-headline")).toHaveText("2 pages with problems, 1 healthy");
+        await pwExpect(page.locator('.ws-card[data-agent="ux"]').getByTestId("agent-headline")).toHaveText("4 things to fix on 2 pages");
         await shot("ux", "workspace.png");
         expect(consoleErrors).toEqual([]);
     });

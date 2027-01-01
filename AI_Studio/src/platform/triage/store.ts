@@ -233,7 +233,7 @@ export interface BugDetail extends BugRow {
     settings: TriageSettings;
 }
 
-export const TABS = ["all", "needsReview", "duplicates", "critical", "defer"] as const;
+export const TABS = ["all", "needsReview", "duplicates", "critical", "high", "medium", "defer"] as const;
 export type Tab = (typeof TABS)[number];
 export const SORTS = ["newest", "oldest", "updated", "priority", "severity"] as const;
 export type Sort = (typeof SORTS)[number];
@@ -278,12 +278,16 @@ export const WARNED_PAIR_SQL = "state = 'proposed' AND kind IN ('exact', 'likely
 const DUP_MATCH = `EXISTS (SELECT 1 FROM triage_matches m WHERE ${WARNED_PAIR_SQL} AND (m.bug_id = b.id OR m.candidate_id = b.id))`;
 /** types.ts isCritical, in SQL. */
 const CRITICAL_SQL = `(${OPEN_SQL} AND (b.severity = 'critical' OR b.priority = 'P0'))`;
+/** An open bug of this priority that is not critical: a critical bug is fixed now whatever its priority, so it is in one list only. */
+const LATER_SQL = (p: Priority) => `(${OPEN_SQL} AND COALESCE(b.severity, '') <> 'critical' AND b.priority = '${p}')`;
 const TAB_SQL: Record<Tab, string> = {
     all: "1 = 1",
     needsReview: "b.status IN ('ai_analysed', 'in_review')",
-    duplicates: `(${DUP_MATCH} OR b.status = 'duplicate')`,
+    duplicates: `(${OPEN_SQL} AND ${DUP_MATCH})`,
     critical: CRITICAL_SQL,
-    defer: `(${OPEN_SQL} AND b.priority = 'P3')`,
+    high: LATER_SQL("P1"),
+    medium: LATER_SQL("P2"),
+    defer: LATER_SQL("P3"),
 };
 const rank = (col: string, values: readonly string[]) => `CASE ${col} ${values.map((v, i) => `WHEN '${v}' THEN ${i}`).join(" ")} ELSE ${values.length} END`;
 /** `col`: the column a value field reads in the view (filed_severity in the filed view). */
@@ -482,13 +486,13 @@ export class TriageStore {
             else if (open && b.priority === "P3") tiles.low++;
             if (b.status === "ai_analysed" || b.status === "in_review") tiles.awaitingApproval++;
             if (b.status === "not_a_bug" || b.status === "needs_info") invalid++;
-            if (flagged.has(b.id) || b.status === "duplicate") tabs.duplicates++;
-            if (open && b.priority === "P3") tabs.defer++;
             if (b.analysed_hash != null) tabs.triaged++;
             if (open && (b.analysed_hash == null || b.analysed_hash !== b.content_hash)) newOrChanged++;
         }
         tabs.needsReview = tiles.awaitingApproval;
         tabs.critical = tiles.critical;
+        tabs.duplicates = tiles.duplicates;
+        tabs.defer = tiles.low;
         const insights = { fixNow: tiles.critical, duplicates: tiles.duplicates, invalid, deferred: tabs.defer, awaiting: tiles.awaitingApproval };
         const last = await this.sql.get<{ at: string | null }>("SELECT MAX(finished_at) AS at FROM triage_runs WHERE project_id = ? AND status = 'done'", projectId);
         return { tiles, insights, tabs, newOrChanged, openBugs, lastAnalysisAt: last?.at ?? null, run: await this.latestRun(projectId) };

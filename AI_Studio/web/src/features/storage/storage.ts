@@ -127,7 +127,7 @@ export function previewNotes(p: Preview): string[] {
     const agentRuns = p.agentRuns ?? 0;
     if (records > 0) {
         const agents = agentRuns > 0 ? ` (${plural(agentRuns, "AI agent run")} among them)` : "";
-        out.push(`The failure details of ${plural(records, "other record")}${agents} are replaced with “Details expired.”: job messages, test reasons and AI agent runs. The records stay.`);
+        out.push(`The failure details of ${plural(records, "other record")}${agents} are removed: job messages, test reasons and AI agent runs. The records stay and say that the reason is no longer kept.`);
     }
     const files = p.grace ?? 0;
     const held = p.graceRecords ?? 0;

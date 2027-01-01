@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Job } from "../api";
 import { JobUsageRows, useJobUsage } from "../features/usage/JobUsage";
 import { Button, Skeleton } from "./ui";
+import { plainExpired } from "../lib/labels";
 import { LiveLine } from "../features/live/LiveStatus";
 import { mergeEvents, useJobEvents, useJobStream } from "../lib/stream";
 import { PHASE_STEP_WORD, taskPhaseOf } from "../features/runs/live-run";
@@ -121,7 +122,7 @@ function Body({ job }: { job: Job }) {
                         return (
                             <div key={e.id} className={`${e.level}${fresh ? " fresh" : ""}`}>
                                 <time>{new Date(e.createdAt).toLocaleTimeString()}</time>
-                                {e.message}
+                                {plainExpired(e.message)}
                             </div>
                         );
                     })}

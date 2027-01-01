@@ -1,9 +1,11 @@
 /**
  * Performance report sections: each page's measured timings against its budgets, the slowest page and where its time goes, the timed API
  * calls and the basic load check, and the limits of what was measured (the median of 3 fresh loads from where the runner ran; the load
- * check is at most 10 users on safe GET calls, not a capacity test). Findings: each page, call or load check over a budget.
+ * check is at most 10 users on safe GET calls, not a capacity test). Findings: one per kind of problem,
+ * with the pages or calls it is on.
  */
 import type { EndpointResult, PageTiming, PerformanceOutcome } from "../../agent-outcomes/performance.js";
+import { pageName, problemsOf, type SpeedProblem } from "../../agent-outcomes/performance-problems.js";
 import type { Sample } from "../../quality/perf-store.js";
 import { claim, type Claim, type ReportFinding, type ReportSection } from "../agent-report.js";
 import type { EvidenceIndex } from "../evidence.js";
@@ -14,7 +16,7 @@ const NAME: Record<string, string> = { lcp: "main content shown (LCP)", fcp: "fi
 const fmt = (s: Sample) => (s.unit === "ms" ? `${Math.round(s.value)} ms` : s.unit === "bytes" ? `${(s.value / 1024).toFixed(s.value < 10240 ? 1 : 0)} KB` : s.unit === "score" ? String(Math.round(s.value * 1000) / 1000) : `${s.value}${s.unit === "count" ? "" : ` ${s.unit}`}`);
 const fmtBudget = (s: Sample) => (s.budget === undefined ? "" : fmt({ ...s, value: s.budget }));
 const metric = (p: { metrics: Sample[] }, m: string) => p.metrics.find((x) => x.metric === m);
-const where = (p: PageTiming) => `${p.path}${p.signedIn ? " (signed in)" : ""}`;
+const where = pageName;
 const metricRef = (ev: EvidenceIndex, x: { testId: string; jobId: string }, s: Sample, label: string) => ev.metric({ testId: x.testId, jobId: x.jobId, name: s.metric, value: `${label}: ${NAME[s.metric] ?? s.metric} ${fmt(s)}${s.budget !== undefined ? ` (budget ${fmtBudget(s)})` : ""}` });
 const refsOf = (ev: EvidenceIndex, x: { testId: string; jobId: string; metrics: Sample[] }, label: string) => ids(x.metrics.map((s) => metricRef(ev, x, s, label)));
 const over = (x: { metrics: Sample[] }) => x.metrics.filter((s) => s.budget !== undefined && s.value > s.budget);
@@ -86,37 +88,41 @@ function endpoints(id: string, title: string, rows: EndpointResult[], ev: Eviden
     };
 }
 
-function overFinding(x: { testId: string; jobId: string; metrics: Sample[]; note: string | null }, label: string, kind: "page" | "call" | "load", ev: EvidenceIndex): ReportFinding {
-    const refs = refsOf(ev, x, label);
-    const lines = over(x);
+/** One problem with every page or call it is on, as the agent's page counts them ("Content jumps while the page loads", 2 pages). */
+function problemFinding(p: SpeedProblem, o: PerformanceOutcome, ev: EvidenceIndex): ReportFinding {
+    const onPage = !["call", "call-error", "load"].includes(p.kind);
+    const rows = [...o.pages, ...o.calls, ...o.load];
+    const seen = p.places.map((at) => {
+        const row = rows.find((r) => r.testId === at.testId && r.jobId === at.jobId)!;
+        return { at, refs: at.sample ? ids(metricRef(ev, at, at.sample, at.name)) : refsOf(ev, row, at.name) };
+    });
+    const refs = [...new Set(seen.flatMap((x) => x.refs))];
     return {
-        id: `perf:${x.testId}`,
-        title: kind === "page" ? `${label} is over its speed budget` : kind === "load" ? `${label} slows down or fails under the load check` : `${label} answers slower than its budget`,
-        severity: null,
-        severityBasis: null,
-        impact: cited("observation", kind === "page" ? `${lines.length && lines.every((s) => s.metric === "cls") ? "The content moves while it loads, more than the budget allows," : "Visitors wait longer than the budget"} on ${label}${lines.length ? `: ${lines.map((s) => `${NAME[s.metric] ?? s.metric} ${fmt(s)} against ${fmtBudget(s)}`).join("; ")}` : ""}.` : `${label}: ${firstLine(x.note, 300)}`, refs)[0] ?? null,
+        id: `perf:${p.kind}`,
+        title: p.title,
+        severity: p.severity,
+        severityBasis: "how far the worst one is over its target",
+        impact: cited("observation", p.what, refs)[0] ?? null,
         confidence: null,
-        confidenceBasis: kind === "page" ? "Median of 3 fresh loads in one run; timings depend on the test environment" : "One measured run; timings depend on the test environment",
+        confidenceBasis: onPage ? "Median of 3 fresh loads in one run; timings depend on the test environment" : "One measured run; timings depend on the test environment",
         verified: false,
         stateLabel: null,
-        affected: [kind === "page" ? label.replace(/ \(signed in\)$/, "") : label],
-        claims: lines.length ? lines.flatMap((s) => cited("fact", `${NAME[s.metric] ?? s.metric}: ${fmt(s)}, budget ${fmtBudget(s)}.`, ids(metricRef(ev, x, s, label)))) : x.note ? cited("observation", firstLine(x.note, 400), refs) : [],
-        recommendation: claim("recommendation", `Run the agent again on a steady environment to confirm, then look at ${lines.some((s) => s.metric === "ttfb") || kind !== "page" ? "the server's handling of this request" : "what the page loads (its weight, requests and scripts)"}.`, refs),
+        affected: [...new Set(p.places.map((at) => (onPage ? at.name.replace(/ \(signed in(?: as .+)?\)$/, "") : at.name)))],
+        claims: seen.flatMap(({ at, refs: r }) =>
+            at.sample ? cited("fact", `${at.name}: ${NAME[at.sample.metric] ?? at.sample.metric} ${fmt(at.sample)}, budget ${fmtBudget(at.sample)}.`, r) : at.note ? cited("observation", `${at.name}: ${firstLine(at.note, 300)}`, r) : [],
+        ),
+        recommendation: claim("recommendation", p.fix, refs),
         reproduction: null,
-        steps: kind === "page" ? [`Open ${label} in a fresh browser (no cache) and record the timings.`] : [`Call ${label} and time the answer.`],
+        steps: p.places.slice(0, 3).map((at) => (onPage ? `Open ${at.name} in a fresh browser (no cache) and record the timings.` : `Call ${at.name} and time the answer.`)),
         evidence: refs,
-        testId: x.testId,
+        testIds: [...new Set(p.places.map((at) => at.testId))],
     };
 }
 
 export const performanceSections: AgentSectionBuilder<PerformanceOutcome> = {
     objective: (o) => `Time each key page in a browser against speed budgets${o.calls.length ? ", time a few safe API calls" : ""}${o.load.length ? " and run a basic load check of up to 10 users on safe GET calls" : ""}.`,
     sections: (o, ev) => [pages(o, ev), endpoints("perf-calls", "API call timings", o.calls, ev, false), endpoints("perf-load", "Basic load check", o.load, ev, true)].filter((s): s is ReportSection => s !== null),
-    findings: (o, ev) => [
-        ...o.pages.filter((p) => p.verdict === "over").map((p) => overFinding(p, where(p), "page", ev)),
-        ...o.calls.filter((c) => c.verdict === "over").map((c) => overFinding(c, c.endpoint, "call", ev)),
-        ...o.load.filter((c) => c.verdict === "over").map((c) => overFinding(c, c.endpoint, "load", ev)),
-    ],
+    findings: (o, ev) => problemsOf(o).map((p) => problemFinding(p, o, ev)),
     limitations: (o, ev) => {
         const out: Claim[] = [];
         for (const p of o.pages.filter((x) => x.verdict === "not-measured")) out.push(...cited("fact", `${where(p)} was not measured: ${firstLine(p.note, 160) || "no measurement recorded"}.`, ids(ev.test({ testId: p.testId, jobId: p.jobId, label: p.title }))));

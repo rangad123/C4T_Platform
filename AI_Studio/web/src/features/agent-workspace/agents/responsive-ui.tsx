@@ -1,133 +1,122 @@
-import { ArrowLeft, MonitorSmartphone, Sparkles } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { ArrowLeft, MonitorSmartphone, Sparkles, ThumbsUp } from "lucide-react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { api, artifactUrl, type Job } from "../../../api";
 import { Modal } from "../../../components/Modal";
 import { RunProgress } from "../RunStatus";
 import { BadgeKey } from "../../../components/Tooltip";
-import { Badge, Button, Callout, EmptyState, ErrorState, ListSkeleton } from "../../../components/ui";
+import { Badge, Button, Callout, Disclosure, EmptyState, ErrorState, ListSkeleton } from "../../../components/ui";
 import { useHere } from "../../auth/project-access";
 import type { Tone } from "../../../lib/labels";
 import { describeApiError, isActive } from "../../../lib/labels";
 import { useFetch, useOnFinish } from "../../../lib/hooks";
 import { routes } from "../../../lib/router";
 import type { AgentInputs } from "../../requirements/AgentInputs";
+import {
+    changedPages,
+    checkedLine,
+    devicesOf,
+    inWords,
+    problemsOf,
+    judgedSizes,
+    titleOf,
+    uncheckedOf,
+    type CellStatus,
+    type GridCell,
+    type LayoutIssue,
+    type LayoutProblem,
+    type NotStarted,
+    type ResponsiveFindingRow,
+    type ResponsiveOutcome,
+    type Sev,
+    type Unchecked,
+    type UncheckedCause,
+} from "../../../../../src/platform/agent-outcomes/responsive-ui-words.js";
 import type { AgentView } from "../registry";
 import { RunAgentLink } from "../Preflight";
+import { plural, ResultCard, ResultGroup, ResultList, type ResultRow } from "../Results";
 
 const ID = "responsive-ui";
 
-/** GET /api/projects/:id/workspace/responsive-ui/outcome (src/platform/agent-outcomes/responsive-ui.ts). */
-type CellStatus = "same" | "changed" | "pictured" | "passed" | "failed" | "checked" | "problems" | "could-not-run" | "not-checked" | "not-run";
-interface Viewport {
-    id: string;
-    label: string;
-    width: number;
-    height: number;
-    isMobile?: boolean;
-    hasTouch?: boolean;
-    deviceScaleFactor?: number;
-}
-type Sev = "critical" | "high" | "medium" | "low";
-interface LayoutFinding {
-    id: string;
-    jobId: string;
-    title: string;
-    path: string;
-    viewport: { id: string; width: number; height: number };
-    alsoAt: Array<{ id: string; width: number; height: number }>;
-    /** Other pages where the same element shows the same problem. */
-    alsoOn?: Array<{ path: string; viewports: string[] }>;
-    kind: string;
-    observed: string;
-    expected: string;
-    actual: string;
-    steps: string[];
-    severity: Sev;
-    impact: string;
-    confidence: "high" | "medium" | "low";
-    remediation: string;
-    selector: string | null;
-    shots: Array<{ artifactId: string; viewport: string; step: number | null }>;
-    missingShots: number;
-    /** A person marked it not a bug (this or an earlier run): the note; null otherwise. */
-    dismissed?: string | null;
-}
-interface NotStarted {
-    jobId: string;
-    reason: string;
-    remediation: string | null;
-    blockedBy: "user" | "platform";
-}
-interface Cell {
-    status: CellStatus;
-    testKey: string;
-    reason: string | null;
-    shot: string | null;
-    diff: string | null;
-    finding: { id: string; label: string; verified: boolean } | null;
-}
-interface Issue {
-    path: string;
-    viewport: string;
-    kind: "changed" | "fails";
-    testKey: string;
-    reason: string | null;
-    shots: string[];
-    finding: { id: string; label: string } | null;
-}
-interface Outcome {
-    runs: number;
-    viewports: Viewport[];
-    pages: Array<{ path: string; signedIn?: boolean; cells: Record<string, Cell> }>;
-    issues: Issue[];
-    findings?: LayoutFinding[];
-    notStarted?: NotStarted[];
-}
-
 const STATUS: Record<CellStatus, { label: string; tone: Tone; help: string }> = {
     same: { label: "Same", tone: "success", help: "The page looks the same as its approved picture." },
-    changed: { label: "Changed", tone: "warning", help: "The page looks different from its approved picture: the new picture and the difference are kept." },
+    changed: { label: "Changed", tone: "warning", help: "The page looks different from its approved picture: it is listed above." },
     pictured: { label: "Pictured", tone: "success", help: "The page opened at this size and its picture is kept. Only desktop has an approved picture to compare with." },
     passed: { label: "Works", tone: "success", help: "The test at this page passed on this screen size." },
-    failed: { label: "Fails", tone: "danger", help: "The test at this page passes on desktop but failed on this screen size." },
+    failed: { label: "Fails here", tone: "danger", help: "The test at this page passes on desktop and stops on this screen size: it is listed above." },
     checked: { label: "No problems", tone: "success", help: "The layout checks ran at this size and found nothing wrong." },
-    problems: { label: "Problems", tone: "danger", help: "The layout checks found a problem at this size: it is listed under Layout problems." },
-    "could-not-run": { label: "Could not run", tone: "neutral", help: "The check could not run here (for example, that browser is not installed); it says nothing about the page." },
-    "not-checked": { label: "Not checked", tone: "neutral", help: "This page was not repeated on this screen size; the reason is under the grid." },
-    "not-run": { label: "Not run", tone: "neutral", help: "Its check was made but has not run yet (the run was stopped first)." },
+    problems: { label: "Problems", tone: "danger", help: "The layout checks found a problem at this size: it is listed above." },
+    "could-not-run": { label: "Could not run", tone: "neutral", help: "The check could not run here; it says nothing about the page." },
+    "not-checked": { label: "Not repeated", tone: "neutral", help: "The test of this page was not repeated on this screen size; the reason is under the grid." },
+    "not-run": { label: "Not run", tone: "neutral", help: "The run ended before this page was checked." },
+};
+/** Why a page was not checked: its word in the grid, the row's title, and what to do. */
+const CAUSE: Record<UncheckedCause, { label: string; title: (pages: string, n: number) => string; short: string; fix: string }> = {
+    "sign-in": {
+        label: "Not signed in",
+        title: (p, n) => `${p} ${n === 1 ? "needs" : "need"} a sign-in that was missing or did not work`,
+        short: "the sign-in was missing or did not work",
+        fix: "Check the test account in Settings → Sign-in, or add one, then run the agent again.",
+    },
+    elsewhere: {
+        label: "Opened another page",
+        title: (p) => `${p} opened another page instead`,
+        short: "the pages opened another page instead",
+        fix: "Look where the address leads. It may need a sign-in (Settings → Sign-in), or something done first, such as putting an item in the cart.",
+    },
+    unstable: {
+        label: "Keeps changing",
+        title: (p, n) => `${p} ${n === 1 ? "looks" : "look"} different each time, so there is no picture to compare with`,
+        short: "the pages look different each time they open",
+        fix: "Live content, such as a clock, an advert or a moving banner, does this. Look at the page yourself on each screen size.",
+    },
+    browser: {
+        label: "Could not run",
+        title: (p) => `The browser did not run for ${p}`,
+        short: "the browser could not run on the computer that runs this agent",
+        fix: "Run the agent again: it checks the browser before it starts and says what to do when it is not ready.",
+    },
+    page: {
+        label: "Did not open",
+        title: (p) => `${p} did not open`,
+        short: "the pages did not open",
+        fix: "Open the page yourself. If it opens, run the agent again.",
+    },
+    test: {
+        label: "Test stopped",
+        title: (p) => `The test of ${p} stopped before the end`,
+        short: "the tests stopped before the end",
+        fix: "Open the test to see the step where it stopped: either the page does not work there, or the test needs a change.",
+    },
+    stopped: {
+        label: "Not run",
+        title: (p, n) => `The run ended before ${p} ${n === 1 ? "was" : "were"} checked`,
+        short: "the run ended first",
+        fix: "Run the agent again and let it finish.",
+    },
 };
 const size = (v: { width: number; height: number }) => `${v.width} × ${v.height}`;
-/** A cell's result that says something about the page at that size (as the server's RAN). */
-const RAN = new Set<CellStatus>(["same", "changed", "pictured", "passed", "failed", "checked", "problems"]);
 const SEV_TONE: Record<Sev, Tone> = { critical: "danger", high: "danger", medium: "warning", low: "neutral" };
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const word = (c: GridCell) => (c.cause && !c.measured ? { label: CAUSE[c.cause].label, tone: "neutral" as Tone, help: `Not checked: ${CAUSE[c.cause].short}.` } : c.cause ? STATUS.checked : STATUS[c.status]);
 
-/** Runs a check before the run stopped: a setting or the computer, never the application. */
-function NotStartedNotice({ items }: { items: NotStarted[] }) {
-    if (!items.length) return null;
+/** Over all runs, when the newest did not start: the page says that and why above, so here only what to do and what the results are from. */
+function BeforeNextRun({ item, results }: { item: NotStarted | undefined; results: boolean }) {
+    if (!item || !(results || item.remediation)) return null;
     return (
-        <div className="stack-sm" data-testid="responsive-not-started">
-            {items.map((n) => (
-                <Callout key={n.jobId} tone={n.blockedBy === "user" ? "warning" : "danger"} title="This run did not start">
-                    <p style={{ margin: 0 }}>
-                        {n.blockedBy === "user" ? "A setting or input is missing" : "The computer that runs this agent is not ready"}: {n.reason}
-                    </p>
-                    {n.remediation && (
-                        <p style={{ margin: "6px 0 0" }}>
-                            <strong>To fix it:</strong> {n.remediation}
-                        </p>
-                    )}
-                    <p className="t-meta" style={{ margin: "6px 0 0" }}>
-                        Nothing was tested and no AI was used. This is not a problem in your application.
-                    </p>
-                </Callout>
-            ))}
+        <div data-testid="responsive-not-started">
+            <Callout tone="warning" title={results ? "These results are from an earlier run" : "Before you run it again"}>
+                {item.remediation && (
+                    <>
+                        <strong>What to do before the next run:</strong> {item.remediation}
+                    </>
+                )}
+            </Callout>
         </div>
     );
 }
 
 /** "Not a bug" with a reason: kept for this page, problem and element, so later runs show it dismissed too (findings/layout-dismiss-routes.ts). */
-function NotABug({ f, projectId, onDone }: { f: LayoutFinding; projectId: string; onDone: () => void }) {
+function NotABug({ f, projectId, onDone }: { f: ResponsiveFindingRow; projectId: string; onDone: () => void }) {
     const [asking, setAsking] = useState(false);
     const [reason, setReason] = useState("");
     const [busy, setBusy] = useState(false);
@@ -178,80 +167,35 @@ function NotABug({ f, projectId, onDone }: { f: LayoutFinding; projectId: string
     );
 }
 
-/** One layout problem: page, exact size, what was seen against what was expected, how to see it again, its pictures and the fix. */
-function FindingItem({ f, label, dismiss }: { f: LayoutFinding; label: (id: string) => string; dismiss?: { projectId: string; onDone: () => void } }) {
-    const at = (v: { id: string; width: number; height: number }) => `${label(v.id)} ${size(v)}`;
+/** The new picture becomes the approved one, and the test runs again against it (POST /api/tests/:id/baseline). */
+function ApprovePicture({ testId, onDone }: { testId: string; onDone: () => void }) {
+    const [state, setState] = useState<"" | "busy" | "done">("");
+    const [error, setError] = useState("");
+    async function approve() {
+        setState("busy");
+        setError("");
+        try {
+            await api(`/tests/${testId}/baseline`, { method: "POST" });
+            setState("done");
+            onDone();
+        } catch (err) {
+            setState("");
+            setError(describeApiError(err));
+        }
+    }
+    if (state === "done") return <p role="status" style={{ margin: 0 }}>Approved. The page is being checked against the new picture.</p>;
     return (
-        <li className="stack-sm" style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: 12 }} data-testid="responsive-finding">
-            <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
-                <strong style={{ overflowWrap: "anywhere" }}>{f.title}</strong>
-                {f.dismissed ? <Badge tone="neutral">Not a bug</Badge> : <Badge tone={SEV_TONE[f.severity]}>{cap(f.severity)}</Badge>}
-                <span className="t-meta">{cap(f.confidence)} confidence</span>
+        <>
+            <div>
+                <Button size="sm" icon={ThumbsUp} loading={state === "busy"} onClick={() => void approve()}>
+                    Approve the new picture
+                </Button>
             </div>
-            {f.dismissed && <span className="t-meta" data-testid="finding-dismissed">{f.dismissed}</span>}
-            <dl className="ws-inputs">
-                <dt>Page</dt>
-                <dd className="mono" style={{ overflowWrap: "anywhere" }}>
-                    {f.path}
-                </dd>
-                {(f.alsoOn?.length ?? 0) > 0 && (
-                    <>
-                        <dt>Also on</dt>
-                        <dd className="mono" style={{ overflowWrap: "anywhere" }} data-testid="finding-also-on">
-                            {f.alsoOn!.map((o) => o.path).join(", ")}
-                        </dd>
-                    </>
-                )}
-                <dt>Screen size</dt>
-                <dd data-testid="finding-size">
-                    {[f.viewport, ...f.alsoAt].map(at).join(", ")}
-                </dd>
-                {f.selector && (
-                    <>
-                        <dt>Element</dt>
-                        <dd className="mono" style={{ overflowWrap: "anywhere" }}>
-                            {f.selector}
-                        </dd>
-                    </>
-                )}
-                <dt>Observed</dt>
-                <dd>{f.observed}</dd>
-                <dt>Expected</dt>
-                <dd>{f.expected}</dd>
-                <dt>Actual</dt>
-                <dd>{f.actual}</dd>
-                <dt>Impact</dt>
-                <dd>{f.impact}</dd>
-                <dt>To fix it</dt>
-                <dd>{f.remediation}</dd>
-            </dl>
-            {f.steps.length > 0 && (
-                <ol className="t-secondary" style={{ margin: 0, paddingLeft: 20 }} aria-label="Steps to see it again">
-                    {f.steps.map((s, n) => (
-                        <li key={n}>{s}</li>
-                    ))}
-                </ol>
-            )}
-            {f.shots.length > 0 && (
-                <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
-                    {f.shots.map((s) => {
-                        const when = s.step ? `after step ${s.step}` : "after the last step";
-                        return (
-                            <figure key={s.artifactId} style={{ margin: 0 }}>
-                                <Shot id={s.artifactId} alt={`${f.path} at ${label(s.viewport)}, ${when}`} />
-                                <figcaption className="t-meta">
-                                    {label(s.viewport)}, {when}
-                                </figcaption>
-                            </figure>
-                        );
-                    })}
-                </div>
-            )}
-            {f.missingShots > 0 && <span className="t-meta">{f.missingShots === 1 ? "1 picture was" : `${f.missingShots} pictures were`} not kept.</span>}
-            {dismiss && !f.dismissed && <NotABug f={f} projectId={dismiss.projectId} onDone={dismiss.onDone} />}
-        </li>
+            {error && <Callout tone="danger">{error}</Callout>}
+        </>
     );
 }
+
 const thumb = { display: "block", width: 160, maxWidth: "100%", height: 100, objectFit: "cover", objectPosition: "top", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-sm)" } as const;
 
 function Shot({ id, alt }: { id: string; alt: string }) {
@@ -261,174 +205,368 @@ function Shot({ id, alt }: { id: string; alt: string }) {
         </a>
     );
 }
+/** Pictures side by side, each with what it shows under it. */
+function Shots({ items }: { items: Array<{ id: string; caption: string; alt: string }> }) {
+    if (!items.length) return null;
+    return (
+        <div className="row" style={{ flexWrap: "wrap", gap: 12, alignItems: "flex-start" }}>
+            {items.map((s) => (
+                <figure key={s.id} style={{ margin: 0, maxWidth: 160 }}>
+                    <Shot id={s.id} alt={s.alt} />
+                    <figcaption className="t-meta">{s.caption}</figcaption>
+                </figure>
+            ))}
+        </div>
+    );
+}
 
-/** The page × screen size grid and its layout issues, over all its runs or for one (`run`). */
+const mono = { overflowWrap: "anywhere" } as const;
+const TestLink = ({ id, name }: { id: string | null | undefined; name: string }) => (id ? <a href={routes.test(id)} style={{ textDecoration: "underline" }}>Open the test {name}</a> : <>{name}</>);
+
+/** Where one finding was measured and what an engineer needs to see it again. */
+function FindingDetails({ f, label, shots }: { f: ResponsiveFindingRow; label: (id: string) => string; shots: ResponsiveFindingRow["shots"] }) {
+    return (
+        <div className="stack-sm" data-testid="finding-details">
+            <dl className="ws-inputs">
+                <dt>Page</dt>
+                <dd className="mono" style={mono}>{f.path}</dd>
+                {f.alsoOn.length > 0 && (
+                    <>
+                        <dt>Also on</dt>
+                        <dd className="mono" style={mono} data-testid="finding-also-on">{f.alsoOn.map((x) => x.path).join(", ")}</dd>
+                    </>
+                )}
+                <dt>Screen size</dt>
+                <dd data-testid="finding-size">{[f.viewport, ...f.alsoAt].map((v) => `${label(v.id)} ${size(v)}`).join(", ")}</dd>
+                {f.selector && (
+                    <>
+                        <dt>Element</dt>
+                        <dd className="mono" style={mono}>{f.selector}</dd>
+                    </>
+                )}
+                <dt>Found</dt>
+                <dd>{f.observed}</dd>
+                {!f.observed.includes(f.actual) && (
+                    <>
+                        <dt>Effect</dt>
+                        <dd>{f.actual}</dd>
+                    </>
+                )}
+                <dt>Expected</dt>
+                <dd>{f.expected}</dd>
+                <dt>Confidence</dt>
+                <dd>{cap(f.confidence)}</dd>
+            </dl>
+            {f.steps.length > 0 && (
+                <ol className="t-secondary" style={{ margin: 0, paddingLeft: 20, ...mono }} aria-label="Steps to see it again">
+                    {f.steps.map((s, n) => (
+                        <li key={n}>{s}</li>
+                    ))}
+                </ol>
+            )}
+            <Shots items={shots.map((s) => shotOf(f, s, label))} />
+            {f.missingShots > 0 && <span className="t-meta">{f.missingShots === 1 ? "1 picture was" : `${f.missingShots} pictures were`} not kept.</span>}
+        </div>
+    );
+}
+const shotOf = (f: ResponsiveFindingRow, s: ResponsiveFindingRow["shots"][number], label: (id: string) => string) => {
+    const caption = `${label(s.viewport)}, ${s.step ? `after step ${s.step}` : "after the last step"}`;
+    return { id: s.artifactId, caption, alt: `${f.path} at ${caption}` };
+};
+
+const PAGES_SHOWN = 3;
+/** The page itself, a few pages by name, or how many there are. */
+const pagesLine = (pages: string[]) => (pages.length <= PAGES_SHOWN ? inWords(pages) : plural(pages.length, "page"));
+
+/** One layout problem: closed, what and where; open, what it means, what to do, the picture beside desktop's; under that, each place. */
+function problemRow(p: LayoutProblem, o: ResponsiveOutcome, label: (id: string) => string, dismiss?: { projectId: string; onDone: () => void }): ResultRow {
+    const devices = inWords(devicesOf(p.sizes));
+    const where = `${cap(devices)} · ${pagesLine(p.pages)}${p.findings.length > 1 ? ` · ${p.findings.length} places` : ""}`;
+    const desktop = (path: string) => {
+        const shot = o.pages.find((x) => x.path === path)?.cells.desktop?.shot;
+        return shot && !p.sizes.some((s) => s.id === "desktop") ? [{ id: shot, caption: "Desktop, to compare", alt: `${path} on desktop` }] : [];
+    };
+    const f = p.findings[0];
+    if (!f) {
+        const i = p.issues[0]!;
+        return {
+            id: p.id,
+            title: p.title,
+            where: `${cap(devices)} · ${i.path}`,
+            what: `People on a ${devices.replace(" and ", " or a ")} may not be able to do this: the same test gets to its end on desktop and stops here.`,
+            fix: "Open the page at this size and look for what hides, covers or moves the part the test uses.",
+            extra: <Shots items={[...p.issues.flatMap((x) => x.shots.map((id) => ({ id, caption: `${label(x.viewport)}, where it stopped`, alt: `${x.path} on ${label(x.viewport)} where it stopped` }))), ...desktop(i.path)]} />,
+            details: (
+                <ul style={{ margin: 0, paddingLeft: 20 }}>
+                    {p.issues.map((x: LayoutIssue) => (
+                        <li key={x.viewport} style={{ whiteSpace: "pre-line", ...mono }}>
+                            {label(x.viewport)}: {x.reason ?? "no reason kept"}. <TestLink id={x.testId} name={x.testKey} />
+                        </li>
+                    ))}
+                </ul>
+            ),
+        };
+    }
+    const first = f.shots.slice(0, 1);
+    return {
+        id: p.id,
+        title: p.title,
+        where,
+        badge: f.dismissed ? undefined : { tone: SEV_TONE[p.severity ?? "medium"], label: cap(p.severity ?? "medium") },
+        what: f.dismissed ?? f.impact,
+        fix: f.dismissed ? undefined : f.remediation,
+        extra: (
+            <>
+                <Shots items={[...first.map((s) => shotOf(f, s, label)), ...(first.length ? desktop(f.path) : [])]} />
+                {dismiss && p.findings.length === 1 && <NotABug f={f} {...dismiss} />}
+            </>
+        ),
+        details: p.findings.map((x) => (
+            <div key={x.id} className="stack-sm">
+                <FindingDetails f={x} label={label} shots={x === f ? x.shots.slice(1) : x.shots} />
+                {dismiss && p.findings.length > 1 && <NotABug f={x} {...dismiss} />}
+            </div>
+        )),
+    };
+}
+
+/** One page that no longer looks like its approved picture. */
+function changedRow({ path, viewport, cell }: ReturnType<typeof changedPages>[number], label: (id: string) => string, approve?: () => void): ResultRow {
+    const pictures: Array<[string | null | undefined, string]> = [
+        [cell.approved, "Approved"],
+        [cell.shot, "New"],
+        [cell.diff, "What changed, in red"],
+    ];
+    return {
+        id: `${path}|${viewport}`,
+        title: path,
+        where: `${label(viewport)}${cell.finding && !cell.finding.verified && !cell.finding.dismissed ? " · Not confirmed yet" : ""}`,
+        what: cell.finding?.dismissed ? "A person marked this change as not a bug." : "The page does not look like the picture that was approved for it.",
+        fix: "If the change is intended, approve the new picture. If it is not, fix the page.",
+        extra: (
+            <>
+                <Shots items={pictures.flatMap(([id, caption]) => (id ? [{ id, caption, alt: `${caption}: ${path}` }] : []))} />
+                {approve && cell.approvable && cell.testId && <ApprovePicture testId={cell.testId} onDone={approve} />}
+            </>
+        ),
+        details: (
+            <>
+                {cell.reason && <p style={{ margin: 0, whiteSpace: "pre-line", ...mono }}>{cell.reason}</p>}
+                {cell.finding && <p style={{ margin: 0 }}>Finding: {cell.finding.label}</p>}
+                <p style={{ margin: 0 }}>
+                    <TestLink id={cell.testId} name={cell.testKey} />
+                </p>
+            </>
+        ),
+    };
+}
+
+const pagesOf = (u: Unchecked) => [...new Set(u.at.map((x) => x.path))];
+/** What each run said, once per page, size and reason. */
+function Reasons({ u }: { u: Unchecked }) {
+    return (
+        <ul className="t-secondary" style={{ margin: 0, paddingLeft: 20 }}>
+            {u.at.map(({ path, viewport, cell }) => (
+                <li key={`${path}|${viewport.id}`} style={mono}>
+                    {path} at {viewport.label} {size(viewport)}: {cell.reason ?? "no reason kept"} {cell.testId && <TestLink id={cell.testId} name={cell.testKey} />}
+                </li>
+            ))}
+        </ul>
+    );
+}
+/** Pages that were not checked for one reason. */
+function uncheckedRow(u: Unchecked): ResultRow {
+    const pages = pagesOf(u);
+    const measured = u.at.filter((x) => x.cell.measured).length;
+    return {
+        id: u.cause,
+        title: cap(CAUSE[u.cause].title(pages.length === 1 ? pages[0]! : plural(pages.length, "page"), pages.length)),
+        where: `${cap(inWords(devicesOf(u.at.map((x) => x.viewport))))}${pages.length > 1 ? ` · ${pagesLine(pages)}` : ""}`,
+        what: `This is not a layout problem. ${measured === u.at.length ? "The layout was still measured there; only this check is missing." : measured ? "The layout was still measured on some of these; nothing is known about the others." : "Nothing is known about the layout there."}`,
+        fix: CAUSE[u.cause].fix,
+        extra: <Shots items={u.at.flatMap(({ path, viewport, cell }) => (cell.shot ? [{ id: cell.shot, caption: `${path}, ${viewport.label}`, alt: `${path} at ${viewport.label} where it stopped` }] : [])).slice(0, 2)} />,
+        details: <Reasons u={u} />,
+    };
+}
+
+/** A chosen size where nothing ran: the run did not do what it was for, so this is said before the result. */
+function UntestedSizes({ u }: { u: ReturnType<typeof uncheckedOf>["sizes"][number] }) {
+    const names = inWords(u.viewports.map((v) => `${v.label} ${size(v)}`));
+    return (
+        <Callout tone="warning" title={`Not tested: ${names}`}>
+            <p style={{ margin: 0 }}>
+                {cap(CAUSE[u.cause].short)}, so nothing is known about the layout there. <strong>What to do:</strong> {CAUSE[u.cause].fix}
+            </p>
+            <Disclosure label="What the run said">
+                <ul style={{ margin: 0, paddingLeft: 20 }}>
+                    {[...new Set(u.at.map((x) => x.cell.reason ?? "No reason was kept."))].map((r) => (
+                        <li key={r} style={mono}>{r}</li>
+                    ))}
+                </ul>
+            </Disclosure>
+        </Callout>
+    );
+}
+
+/** What it found, over all its runs or for one (`run`). */
 function OutcomeBody({ projectId, run }: { projectId: string; run?: string }) {
     const runs = useFetch<Job[]>(`/projects/${projectId}/workspace/${ID}/runs`, (d) => (isActive(d?.[0]?.status) ? 2000 : null));
     const job = run ? runs.data?.find((j) => j.jobId === run) : runs.data?.[0];
     const active = isActive(job?.status);
-    const outcome = useFetch<Outcome>(`/projects/${projectId}/workspace/${ID}/outcome${run ? `?run=${encodeURIComponent(run)}` : ""}`, () => (active ? 3000 : null));
+    const outcome = useFetch<ResponsiveOutcome>(`/projects/${projectId}/workspace/${ID}/outcome${run ? `?run=${encodeURIComponent(run)}` : ""}`, () => (active ? 3000 : null));
     const write = !useHere(projectId).why("ai_studio.tests.write");
-    useOnFinish(active, () => void outcome.reload());
+    const reload = () => void outcome.reload();
+    useOnFinish(active, reload);
     if (!outcome.data && !outcome.error) return <ListSkeleton rows={4} />;
-    if (!outcome.data) return <ErrorState error={{ title: "What the Responsive UI agent found could not be loaded", body: outcome.error?.message ?? "" }} onRetry={() => void outcome.reload()} />;
+    if (!outcome.data) return <ErrorState error={{ title: "What the Responsive UI agent found could not be loaded", body: outcome.error?.message ?? "" }} onRetry={reload} />;
     const o = outcome.data;
     const progress = job ? <RunProgress job={job} onChanged={() => void runs.reload()} /> : null;
-    const notStarted = o.notStarted ?? [];
-    const findings = o.findings ?? [];
+    // Over all runs, only the newest one's: an earlier run that did not start says nothing once another ran.
+    const notStarted = o.notStarted.filter((n) => n.jobId === (run ?? job?.jobId));
+    // On one run's page the shared page says it (RunResults).
+    const notice = run ? null : <BeforeNextRun item={notStarted[0]} results={o.pages.length > 0} />;
     if (!o.pages.length)
         return (
             <div className="stack" data-testid="responsive-outcome">
                 {progress}
-                <NotStartedNotice items={notStarted} />
+                {notice}
                 {!(run && notStarted.length) && (
-                <div className="card">
-                    <EmptyState
-                        icon={MonitorSmartphone}
-                        title={o.runs ? "No pages pictured yet" : "Not run yet"}
-                        actions={
-                            !run && !active ? (
-                                <RunAgentLink projectId={projectId} href={routes.newProject({ project: projectId, agent: ID })} icon={Sparkles} testId="outcome-run-blocked">
-                                    Take the pictures
-                                </RunAgentLink>
-                            ) : undefined
-                        }
-                    >
-                        It opens each key page at each screen size, checks the layout there and keeps a picture, so a layout that breaks shows up.
-                    </EmptyState>
-                </div>
+                    <div className="card">
+                        <EmptyState
+                            icon={MonitorSmartphone}
+                            title={o.runs ? "No pages checked yet" : "Not run yet"}
+                            actions={
+                                !run && !active ? (
+                                    <RunAgentLink projectId={projectId} href={routes.newProject({ project: projectId, agent: ID })} icon={Sparkles} testId="outcome-run-blocked">
+                                        Take the pictures
+                                    </RunAgentLink>
+                                ) : undefined
+                            }
+                        >
+                            It opens each key page at each screen size, checks the layout there and keeps a picture, so a layout that breaks shows up.
+                        </EmptyState>
+                    </div>
                 )}
             </div>
         );
-    const label = (id: string) => o.viewports.find((v) => v.id === id)?.label ?? id;
-    const present = new Set(o.pages.flatMap((p) => Object.values(p.cells).map((c) => c.status)));
-    // Why cells were not checked or could not run, once each: the same reason repeats down a column.
-    const notes = [...new Set(o.pages.flatMap((p) => Object.entries(p.cells).filter(([, c]) => (c.status === "not-checked" || c.status === "could-not-run") && c.reason).map(([v, c]) => `${label(v)}: ${c.reason}`)))];
-    const ranSizes = o.viewports.filter((v) => o.pages.some((p) => p.cells[v.id] && RAN.has(p.cells[v.id]!.status)));
-    const ranPages = o.pages.filter((p) => Object.values(p.cells).some((c) => RAN.has(c.status)));
+    const label = (id: string) => o.viewports.find((v) => v.id === id)?.label ?? "Between two sizes";
+    const unchecked = uncheckedOf(o);
+    const sizes = judgedSizes(o);
+    const dismissed = [...problemsOf(o, true).map((p) => problemRow(p, o, label)), ...changedPages(o, true).map((c) => changedRow(c, label))];
     return (
         <div className="stack" data-testid="responsive-outcome">
-            {progress}
-            {!run && <NotStartedNotice items={notStarted.slice(0, 1)} />}
-            {run && <NotStartedNotice items={notStarted} />}
-            <p className="t-secondary" style={{ margin: 0 }} data-testid="responsive-tested">
-                Tested: {ranPages.length === 1 ? "1 page" : `${ranPages.length} pages`} on {ranSizes.length === 1 ? "1 screen size" : `${ranSizes.length} screen sizes`}
-                {ranSizes.length ? ` (${ranSizes.map((v) => `${v.label} ${size(v)}`).join(", ")})` : ""}.
-                {o.pages.length > ranPages.length ? ` ${o.pages.length - ranPages.length} more ${o.pages.length - ranPages.length === 1 ? "page was" : "pages were"} found but not tested.` : ""}
-                {ranPages.length === 1 || ranSizes.length === 1 ? " This is not full responsive coverage." : ""}
-            </p>
-            {findings.length > 0 && (
-                <section className="card card-pad stack-sm" aria-labelledby="rui-findings" data-testid="responsive-findings">
-                    <h3 className="t-card" id="rui-findings">
-                        Layout problems ({findings.filter((f) => !f.dismissed).length})
-                    </h3>
-                    <ul className="stack-sm" style={{ listStyle: "none", margin: 0, padding: 0 }}>
-                        {findings.map((f) => (
-                            <FindingItem key={f.id} f={f} label={label} {...(write ? { dismiss: { projectId, onDone: () => void outcome.reload() } } : {})} />
-                        ))}
-                    </ul>
-                </section>
+            {active && progress}
+            {notice}
+            {!active && unchecked.sizes.length > 0 && (
+                <div className="stack-sm" data-testid="responsive-untested">
+                    {unchecked.sizes.map((u) => (
+                        <UntestedSizes key={u.cause} u={u} />
+                    ))}
+                </div>
             )}
-            <section className="card card-pad stack-sm" aria-labelledby="rui-issues" data-testid="responsive-issues">
-                <h3 className="t-card" id="rui-issues">
-                    Layout issues ({o.issues.length})
-                </h3>
-                {o.issues.length === 0 ? (
-                    <p className="t-meta" style={{ margin: 0 }}>
-                        None. A change from the approved picture becomes an issue once it is verified: replayed and seen again.
-                    </p>
-                ) : (
-                    <ul className="stack-sm" style={{ listStyle: "none", margin: 0, padding: 0 }}>
-                        {o.issues.map((i) => (
-                            <li key={`${i.path}|${i.viewport}`} className="stack-sm" style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: 12 }} data-testid="responsive-issue">
-                                <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
-                                    <strong style={{ overflowWrap: "anywhere" }}>
-                                        {i.path} on {label(i.viewport)}
-                                    </strong>
-                                    <Badge tone={i.kind === "fails" ? "danger" : "warning"}>{i.kind === "fails" ? "Fails on this screen size" : "Looks different"}</Badge>
-                                    {i.finding && <Badge tone="danger">{i.finding.label}</Badge>}
-                                </div>
-                                {i.reason && (
-                                    <span className="t-secondary" style={{ whiteSpace: "pre-line", overflowWrap: "anywhere" }}>
-                                        {i.reason}
-                                    </span>
-                                )}
-                                {i.shots.length > 0 && (
-                                    <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
-                                        {i.shots.map((s, n) => (
-                                            <Shot key={s} id={s} alt={i.kind === "changed" ? (n === 0 ? `the new picture of ${i.path}` : `the difference on ${i.path}, in red`) : `${i.path} on ${label(i.viewport)} when it failed`} />
-                                        ))}
-                                    </div>
-                                )}
-                                <span className="t-meta">{i.kind === "fails" ? "It passes on desktop. The failed run on this screen size is kept with its evidence." : "Desktop, compared with the approved picture."} · {i.testKey}</span>
-                            </li>
-                        ))}
-                    </ul>
+            <ResultCard
+                id="rui-result"
+                testId="responsive-result"
+                title={titleOf(o)}
+                summaryTestId="responsive-tested"
+                summary={`Checked ${checkedLine(o)}${!sizes.length ? "" : sizes.length <= 3 ? `: ${inWords(sizes.map((v) => `${v.label} ${size(v)}`))}` : `, from ${sizes[0]!.width} to ${sizes.at(-1)!.width} pixels wide`}.`}
+            >
+                <ResultGroup
+                    title="Layout problems"
+                    testId="responsive-problems"
+                    rowTestId="responsive-problem"
+                    rows={problemsOf(o).map((p) => problemRow(p, o, label, write ? { projectId, onDone: reload } : undefined))}
+                />
+                <ResultGroup
+                    title="Looks different from the approved picture"
+                    testId="responsive-changed"
+                    rowTestId="responsive-change"
+                    note="Only desktop has approved pictures to compare with."
+                    rows={changedPages(o).map((c) => changedRow(c, label, write ? reload : undefined))}
+                />
+                <ResultGroup title="Not fully checked" testId="responsive-unchecked" rowTestId="responsive-unchecked-row" rows={unchecked.pages.map(uncheckedRow)} />
+                {dismissed.length > 0 && (
+                    <div data-testid="responsive-dismissed">
+                        <Disclosure label={`Marked not a bug (${dismissed.length})`}>
+                            <ResultList rows={dismissed} testId="responsive-dismissed-row" />
+                        </Disclosure>
+                    </div>
                 )}
+            </ResultCard>
+            <section className="card card-pad" data-testid="responsive-grid">
+                <Disclosure label={`Pages at each size (${o.pages.length})`}>
+                    <Grid o={o} label={label} />
+                </Disclosure>
             </section>
-            <section className="card card-pad stack-sm" aria-labelledby="rui-grid" data-testid="responsive-grid">
-                <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
-                    <h3 className="t-card" id="rui-grid" style={{ margin: 0 }}>
-                        Pages on each screen size
-                    </h3>
-                    <BadgeKey label="the grid’s words" entries={[...present].map((s) => ({ word: STATUS[s].label, text: STATUS[s].help }))} />
-                </div>
-                <p className="t-meta" style={{ margin: 0 }}>
-                    {o.pages.length === 1 ? "1 page" : `${o.pages.length} pages`}
-                    {run ? " in this run" : ` over ${o.runs === 1 ? "1 run" : `${o.runs} runs`}`}. The layout of each page is checked at each chosen size with its picture kept; a test repeated at another size keeps a picture only when it failed there.
-                </p>
-                <div style={{ overflowX: "auto" }}>
-                    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "var(--type-body-sm-size)" }}>
-                        <thead>
-                            <tr>
-                                <th scope="col" style={{ textAlign: "left", padding: 8 }}>
-                                    Page
+            {!active && progress}
+        </div>
+    );
+}
+
+/** Every page × screen size with its result and its picture, and what the newest run said it left out. */
+function Grid({ o, label }: { o: ResponsiveOutcome; label: (id: string) => string }) {
+    const words = new Map(o.pages.flatMap((p) => Object.values(p.cells).map((c) => [word(c).label, word(c).help] as const)));
+    // Once each: the same reason repeats down a column. Why a page was not checked is said above.
+    const notes: ReactNode[] = [
+        ...new Set([
+            ...o.pages.flatMap((p) => Object.entries(p.cells).flatMap(([v, c]) => (c.status === "not-checked" && c.reason ? [`${label(v)}: ${c.reason}`] : []))),
+            ...(o.coverageNotes ?? []).filter((n) => n.jobId === o.coverageNotes![0]!.jobId).map((n) => n.text),
+        ]),
+    ];
+    return (
+        <div className="stack-sm">
+            <BadgeKey label="the grid’s words" entries={[...words].map(([w, text]) => ({ word: w, text }))} />
+            {/* Wider than a phone: focusable, so the keyboard can scroll it. */}
+            <div style={{ overflowX: "auto" }} role="region" aria-label="Pages at each size" tabIndex={0}>
+                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "var(--type-body-sm-size)" }}>
+                    <thead>
+                        <tr>
+                            <th scope="col" style={{ textAlign: "left", padding: 8 }}>
+                                Page
+                            </th>
+                            {o.viewports.map((v) => (
+                                <th key={v.id} scope="col" style={{ textAlign: "left", padding: 8, whiteSpace: "nowrap" }}>
+                                    {v.label} <span className="t-meta">{size(v)}</span>
                                 </th>
-                                {o.viewports.map((v) => (
-                                    <th key={v.id} scope="col" style={{ textAlign: "left", padding: 8, whiteSpace: "nowrap" }}>
-                                        {v.label} <span className="t-meta">{size(v)}</span>
-                                    </th>
-                                ))}
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {o.pages.map((p) => (
-                                <tr key={p.path} style={{ borderTop: "1px solid var(--border-subtle)" }}>
-                                    <th scope="row" style={{ textAlign: "left", padding: 8, verticalAlign: "top", minWidth: 112, overflowWrap: "anywhere", fontWeight: "var(--fw-medium)" }}>
-                                        {p.path}
-                                        {p.signedIn && <span className="t-meta"> · signed in</span>}
-                                    </th>
-                                    {o.viewports.map((v) => {
-                                        const c = p.cells[v.id];
-                                        return (
-                                            <td key={v.id} style={{ padding: 8, verticalAlign: "top", minWidth: 176 }} data-testid={`cell-${v.id}`}>
-                                                {!c ? (
-                                                    <span className="t-meta">Not tried</span>
-                                                ) : (
-                                                    <div className="stack-sm">
-                                                        {c.shot && <Shot id={c.shot} alt={`${p.path} on ${v.label}`} />}
-                                                        <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
-                                                            <Badge tone={STATUS[c.status].tone}>{STATUS[c.status].label}</Badge>
-                                                            {c.finding && !c.finding.verified && <span className="t-meta">{c.finding.label}</span>}
-                                                        </div>
-                                                    </div>
-                                                )}
-                                            </td>
-                                        );
-                                    })}
-                                </tr>
                             ))}
-                        </tbody>
-                    </table>
-                </div>
-                {notes.length > 0 && (
-                    <ul className="t-meta" style={{ margin: 0, paddingLeft: 20 }} data-testid="responsive-notes">
-                        {notes.map((n) => (
-                            <li key={n}>{n}</li>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {o.pages.map((p) => (
+                            <tr key={p.path} style={{ borderTop: "1px solid var(--border-subtle)" }}>
+                                <th scope="row" style={{ textAlign: "left", padding: 8, verticalAlign: "top", minWidth: 112, overflowWrap: "anywhere", fontWeight: "var(--fw-medium)" }}>
+                                    {p.path}
+                                    {p.signedIn && <span className="t-meta"> · signed in</span>}
+                                </th>
+                                {o.viewports.map((v) => {
+                                    const c = p.cells[v.id];
+                                    return (
+                                        <td key={v.id} style={{ padding: 8, verticalAlign: "top", minWidth: 176 }} data-testid={`cell-${v.id}`}>
+                                            {!c ? (
+                                                <span className="t-meta">Not tried</span>
+                                            ) : (
+                                                <div className="stack-sm">
+                                                    {c.shot && <Shot id={c.shot} alt={`${p.path} on ${v.label}`} />}
+                                                    <div>
+                                                        <Badge tone={word(c).tone}>{word(c).label}</Badge>
+                                                    </div>
+                                                </div>
+                                            )}
+                                        </td>
+                                    );
+                                })}
+                            </tr>
                         ))}
-                    </ul>
-                )}
-            </section>
+                    </tbody>
+                </table>
+            </div>
+            {notes.length > 0 && (
+                <ul className="t-meta" style={{ margin: 0, paddingLeft: 20 }} data-testid="responsive-notes">
+                    {notes.map((n) => (
+                        <li key={String(n)}>{n}</li>
+                    ))}
+                </ul>
+            )}
         </div>
     );
 }

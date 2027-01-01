@@ -119,12 +119,12 @@ describe("Projects dashboard", () => {
 
         const atlas = rows().nth(2);
         await pwExpect(atlas).toContainText("Ready");
-        await pwExpect(atlas).toContainText("Nothing needs attention.");
         await pwExpect(atlas).toContainText("atlas.example.test");
         await pwExpect(atlas).toContainText("4 of 4 tests passing");
-        await pwExpect(atlas).toContainText("Last run: 4 of 4 tests that ran passed (100%).");
+        // The last run ran every test: its count is the same one, said once; and nothing is said of a schedule it does not have.
+        await pwExpect(atlas).not.toContainText("Last run: 4 of 4");
         await pwExpect(atlas.getByRole("img", { name: "Pass rate of the last 3 runs: 75%, 100%, 100%" })).toBeVisible();
-        await pwExpect(atlas).toContainText("No schedule");
+        await pwExpect(atlas).not.toContainText("No schedule");
     });
 
     it("filters with the readiness chips and the search box, and clears both", async () => {

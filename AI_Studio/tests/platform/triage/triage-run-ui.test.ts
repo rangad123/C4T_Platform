@@ -62,6 +62,11 @@ async function open(first: TriageSummary, handle: (rest: string, method: string,
     return { page, summaries: () => summaries };
 }
 
+const reanalyse = async (page: Page) => {
+    await page.getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: "Re-analyse all bugs" }).click();
+};
+
 beforeAll(async () => {
     if (!fs.existsSync(path.join(REPO_ROOT, "web/dist/index.html"))) throw new Error("web/dist is missing: build the web UI first");
     for (const k of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "LLM_API_KEY"]) process.env[k] = "";
@@ -134,8 +139,11 @@ describe("Run AI triage", () => {
         await pwExpect(now.nth(1)).toContainText("BUG-4 Receipt email missing");
         await pwExpect(now.nth(1)).toContainText("Analysing");
         await pwExpect(card.getByText("Last problem: BUG-1: the answer was cut off at the length limit")).toBeVisible();
-        // The run ends: the card keeps the model, how long it took and the tokens.
+        // The run ends: what it did stays in sight; the model, how long it took and the tokens are folded under it.
         await pwExpect(card.getByText("Last run analysed 2 of 3 bugs, 1 failed")).toBeVisible({ timeout: 5000 });
+        await pwExpect(card.getByTestId("run-facts")).toBeHidden();
+        await card.getByText("Last run analysed 2 of 3 bugs, 1 failed").click();
+        await pwExpect(card.getByTestId("run-facts")).toBeVisible();
         await pwExpect(card.getByTestId("run-facts")).toHaveText(`Model triage-model, took 2 min 5 s, ${(12345).toLocaleString()} tokens`);
         await pwExpect(card.getByRole("list", { name: "Working on now" })).toHaveCount(0);
         await page.context().close();
@@ -187,14 +195,14 @@ describe("Run AI triage", () => {
             return route.fulfill({ status: 202, json: { run: run({ status: "done", done: 3, finishedAt: "2026-12-05T09:01:00.000Z" }) } });
         });
         const panel = page.getByTestId("triage-run");
-        await panel.getByRole("button", { name: "Re-analyse all bugs" }).click();
+        await reanalyse(page);
         await pwExpect(panel.getByText("The AI analyses all 3 open bugs again with its current instructions. Values a person set or accepted stay.")).toBeVisible();
         await panel.getByRole("button", { name: "Cancel" }).click();
         expect(posts).toEqual([]);
         await page.context().close();
         // Over one run's 200 bugs, it says how many this press takes.
         const big = await open({ ...summary(0, null), openBugs: 450 }, () => undefined);
-        await big.page.getByRole("button", { name: "Re-analyse all bugs" }).click();
+        await reanalyse(big.page);
         await pwExpect(big.page.getByText("The AI analyses the 200 open bugs analysed longest ago, of 450, again with its current instructions. Press again for the rest.", { exact: false })).toBeVisible();
         await big.page.context().close();
         ({ page } = await open(summary(0, null), (rest, method, route) => {
@@ -203,7 +211,7 @@ describe("Run AI triage", () => {
             return route.fulfill({ status: 202, json: { run: run({ status: "done", done: 3, finishedAt: "2026-12-05T09:01:00.000Z" }) } });
         }));
         const again = page.getByTestId("triage-run");
-        await again.getByRole("button", { name: "Re-analyse all bugs" }).click();
+        await reanalyse(page);
         await again.getByRole("button", { name: "Re-analyse all", exact: true }).click();
         await pwExpect(again.getByText("Last run analysed 3 of 3 bugs")).toBeVisible();
         expect(posts).toEqual([{ all: true }]);
@@ -212,23 +220,33 @@ describe("Run AI triage", () => {
 
     it("Re-analyse all bugs is off with the reason when no bug is open, and while a run goes it is not offered", async () => {
         const { page } = await open({ ...summary(0, null), openBugs: 0 }, () => undefined);
-        const button = page.getByRole("button", { name: "Re-analyse all bugs" });
-        await pwExpect(button).toHaveAttribute("aria-disabled", "true");
-        await button.focus();
+        await page.getByRole("button", { name: "More" }).click();
+        await pwExpect(page.getByRole("menuitem", { name: "Re-analyse all bugs" })).toBeDisabled();
         await pwExpect(page.getByText("No open bugs to analyse.")).toBeVisible();
         await page.context().close();
         const going = await open(summary(1, run({})), (rest) => (rest === "runs/latest" ? new Promise(() => {}) : undefined));
         await pwExpect(going.page.getByRole("progressbar")).toBeVisible();
-        await pwExpect(going.page.getByRole("button", { name: "Re-analyse all bugs" })).toHaveCount(0);
+        await pwExpect(going.page.getByRole("button", { name: "More" })).toHaveCount(0);
         await going.page.context().close();
     });
 
-    it("is off with the reason when nothing is new", async () => {
-        const { page } = await open(summary(0, null), () => undefined);
-        const button = page.getByRole("button", { name: "Run AI triage (0 new)" });
+    it("is the main action only while bugs are new or changed; else reviewing the waiting ones is", async () => {
+        const waiting = { ...summary(0, null), tiles: { ...summary(0, null).tiles, awaitingApproval: 3 } };
+        const { page } = await open(waiting, () => undefined);
+        const actions = page.getByTestId("quick-actions");
+        await pwExpect(actions.getByRole("button", { name: /Run AI triage/ })).toHaveCount(0);
+        await pwExpect(actions.getByRole("link", { name: "Review the waiting bugs" })).toHaveAttribute("href", `#/projects/${projectId}/triage?tab=needsReview`);
+        await page.context().close();
+        const fresh = await open({ ...waiting, newOrChanged: 2 }, () => undefined);
+        await pwExpect(fresh.page.getByRole("button", { name: "Run AI triage (2 new)" })).toBeEnabled();
+        await pwExpect(fresh.page.getByRole("link", { name: "Review the waiting bugs" })).toHaveCount(0);
+        await fresh.page.context().close();
+        // Nothing else to do and no permission to run: the button says why it is off.
+        const barred = await open({ ...summary(2, null), can: { write: true, approve: true, run: false, export: true } }, () => undefined);
+        const button = barred.page.getByRole("button", { name: "Run AI triage (2 new)" });
         await pwExpect(button).toHaveAttribute("aria-disabled", "true");
         await button.focus();
-        await pwExpect(page.getByText("No new or changed bugs to analyse.")).toBeVisible();
-        await page.context().close();
+        await pwExpect(barred.page.getByText("You may not run AI triage in this project.")).toBeVisible();
+        await barred.page.context().close();
     });
 });

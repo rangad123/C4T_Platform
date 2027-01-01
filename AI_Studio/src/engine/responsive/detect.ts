@@ -23,8 +23,25 @@ export interface MeasureOptions {
 
 /** Runs every static detector once. Persistence (re-measure, keep what stays) is the caller's (measureStable). */
 export async function measure(page: Page, opts: MeasureOptions): Promise<RawIssue[]> {
-    return page.evaluate(inPageMeasure, opts);
+    const issues = await page.evaluate(inPageMeasure, opts);
+    const kept: RawIssue[] = [];
+    for (const { svg, ...issue } of issues) if (!svg || (await svgStretches(page, svg))) kept.push(issue);
+    return kept;
 }
+
+/**
+ * Whether the browser stretches this SVG file to its box. One with a viewBox keeps its proportions inside the box (letterboxed); one with a
+ * size and no viewBox, or with preserveAspectRatio="none", is stretched like a photo. Read from the
+ * browser's cache only, so the site gets no request for it: a file that is not there, or is another site's, is not called stretched.
+ */
+const svgStretches = (page: Page, src: string): Promise<boolean> =>
+    page
+        .evaluate(async (url) => {
+            const svg = new DOMParser().parseFromString(await (await fetch(url, { cache: "only-if-cached", mode: "same-origin" })).text(), "image/svg+xml").documentElement;
+            if (/^\s*none/.test(svg.getAttribute("preserveAspectRatio") ?? "")) return true;
+            return !svg.hasAttribute("viewBox") && ["width", "height"].every((a) => /^\s*[\d.]+(?!.*%)/.test(svg.getAttribute(a) ?? ""));
+        }, src)
+        .catch(() => false);
 
 /** Measured twice, 500 ms and two frames apart: only issues present both times are kept (an animation mid-way is not a defect). */
 export async function measureStable(page: Page, opts: MeasureOptions): Promise<RawIssue[]> {
@@ -41,10 +58,10 @@ export const issueKey = (i: Pick<RawIssue, "kind" | "selector">) => `${i.kind}|$
  * Self-contained: runs in the page (no closures over Node values). Its helpers are written `const [f] = [(…) => …]`, never `const f = …`
  * or `function f`: the platform and the runner load the engine through tsx, which wraps a named helper in a `__name(…)` call the page
  * does not have, and every check then stops with "__name is not defined" (tests/ci/page-scripts-under-tsx.test.ts). Same in inventory below,
- * breakpoints.ts and settle.ts.
+ * breakpoints.ts and settle.ts. An issue's `svg` is the file to look into before it stands (svgStretches).
  */
-function inPageMeasure(opts: MeasureOptions): RawIssue[] {
-    const issues: RawIssue[] = [];
+function inPageMeasure(opts: MeasureOptions): Array<RawIssue & { svg?: string }> {
+    const issues: Array<RawIssue & { svg?: string }> = [];
     const doc = document.documentElement;
     const cw = doc.clientWidth;
     const vh = window.innerHeight;
@@ -242,15 +259,17 @@ function inPageMeasure(opts: MeasureOptions): RawIssue[] {
             issues.push({ kind: "media-overflow", selector: selectorOf(e), name: nameOf(e), severity: r.right > cw + TOL ? "high" : "medium", confidence: "high", detail: `${nameOf(e)} is ${Math.round(r.width)}px wide; its container has ${Math.round(inner)}px and the screen ${cw}px.` });
             continue;
         }
-        // A vector image is drawn sharp at any size and keeps its own proportions: its intrinsic size says nothing about blur or stretching.
-        if (e instanceof HTMLImageElement && e.complete && e.naturalWidth > 0 && e.naturalHeight > 0 && !/^data:image\/svg|\.svg(?:[?#]|$)/i.test(e.currentSrc || e.src)) {
+        if (e instanceof HTMLImageElement && e.complete && e.naturalWidth > 0 && e.naturalHeight > 0) {
+            const src = e.currentSrc || e.src;
+            const vector = /^data:image\/svg|\.svg(?:[?#]|$)/i.test(src);
             const fit = cs(e).objectFit;
             if (fit === "fill") {
                 const natural = e.naturalWidth / e.naturalHeight;
                 const err = Math.abs(r.width / r.height - natural) / natural;
-                if (err > 0.05) issues.push({ kind: "image-scaling", selector: selectorOf(e), name: nameOf(e), severity: "medium", confidence: "high", detail: `${nameOf(e)} is drawn ${Math.round(r.width)}×${Math.round(r.height)}, ${Math.round(err * 100)}% off its own ${e.naturalWidth}×${e.naturalHeight} shape, so it looks stretched or squashed.` });
+                if (err > 0.05) issues.push({ kind: "image-scaling", selector: selectorOf(e), name: nameOf(e), severity: "medium", confidence: "high", detail: `${nameOf(e)} is drawn ${Math.round(r.width)}×${Math.round(r.height)}, ${Math.round(err * 100)}% off its own ${e.naturalWidth}×${e.naturalHeight} shape, so it looks stretched or squashed.`, ...(vector ? { svg: src } : {}) });
+                // A vector image is drawn sharp at any size.
                 // With srcset or <picture> the browser picked the file for this screen and reports its width per CSS pixel, not per device pixel.
-                else if (!e.srcset && !e.closest("picture") && r.width * devicePixelRatio > e.naturalWidth * 1.5 && r.width >= 200) issues.push({ kind: "image-scaling", selector: selectorOf(e), name: nameOf(e), severity: "low", confidence: "medium", detail: `${nameOf(e)} is ${e.naturalWidth}px wide but shown at ${Math.round(r.width * devicePixelRatio)} device pixels, so it looks blurred.` });
+                else if (!vector && !e.srcset && !e.closest("picture") && r.width * devicePixelRatio > e.naturalWidth * 1.5 && r.width >= 200) issues.push({ kind: "image-scaling", selector: selectorOf(e), name: nameOf(e), severity: "low", confidence: "medium", detail: `${nameOf(e)} is ${e.naturalWidth}px wide but shown at ${Math.round(r.width * devicePixelRatio)} device pixels, so it looks blurred.` });
             }
         }
     }

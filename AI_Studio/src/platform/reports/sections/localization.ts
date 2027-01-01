@@ -40,7 +40,6 @@ function coverage(o: LocalizationOutcome, ev: EvidenceIndex): ReportSection | nu
         id: "l10n-coverage",
         kind: "coverage",
         title: "Pages and locales checked",
-        collapsed: true,
         claims: cited("fact", `${counted(o.pages.length, "page")} checked in ${counted(langs.length, "language")}: ${listed(langs, 10)}${o.baselineLocale ? `. ${o.baselineLocale} is the baseline the others are compared with` : ""}.`, refs.length ? refs : ids(ev.runIds.map((j) => ev.run(j, "The run that checked these pages")))),
         table: {
             columns: [

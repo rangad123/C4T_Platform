@@ -1,9 +1,9 @@
 /**
  * The Responsive UI Testing Agent's page in a real browser (Agent Workspace W2c, .scratch/agent-workspace/SPEC.md §3, CONTRACT.md):
  *
- *   - Outcome: the layout issues (a verified desktop change with its new picture and difference; a page that fails on the phone with its
- *     evidence), then the page × screen size grid with the picture kept for each cell, and why a cell was not checked; nothing of another
- *     agent;
+ *   - Outcome: one row per layout problem (a test that fails on the phone, with its evidence), the page that no longer looks like its
+ *     approved picture with Approve, the page that was not checked and why, then the folded page × screen size grid with the picture kept
+ *     for each cell; nothing of another agent;
  *   - Runs: its runs only, each opening that run's part (a stopped run's page kept);
  *   - Setup: the address, the sign-in and the screen sizes; the run form offers the three sizes, all ticked, and sends the ones kept;
  *   - axe with the colour scheme light and dark, and no sideways scroll at 375 px (the grid scrolls inside its card).
@@ -178,17 +178,34 @@ async function at375(name: string) {
 const imagesLoaded = (scope: ReturnType<Page["getByTestId"]>) => scope.locator("img").evaluateAll((imgs) => imgs.map((i) => (i as HTMLImageElement).complete && (i as HTMLImageElement).naturalWidth > 0));
 
 describe("the Responsive UI Testing Agent's page (W2c)", () => {
-    it("Outcome: the layout issues with their evidence, then each page on each screen size with its picture; nothing else", async () => {
+    it("Outcome: one row per layout problem, the changed page apart with Approve, what was not checked, then the folded grid; nothing else", async () => {
         await visit(routes.projectAgent(pid, "responsive-ui"));
-        const issues = page.getByTestId("responsive-issue");
-        await pwExpect(issues).toHaveCount(2);
-        await pwExpect(issues.nth(0)).toContainText("/cart on Desktop");
-        await pwExpect(issues.nth(0)).toContainText("Looks different");
-        await pwExpect(issues.nth(0)).toContainText("Confirmed");
-        await pwExpect(issues.nth(0).locator("img")).toHaveCount(2);
-        await pwExpect(issues.nth(1)).toContainText("/checkout on Phone");
-        await pwExpect(issues.nth(1)).toContainText("covered by the cookie banner");
+        const result = page.getByTestId("responsive-result");
+        await pwExpect(result.getByRole("heading").first()).toHaveText("1 layout problem, 1 page looks different from the approved picture");
+        // The newest run was stopped before it checked /orders: that page is said to be unchecked, not fine.
+        await pwExpect(page.getByTestId("responsive-tested")).toContainText("4 of 5 pages on 3 screen sizes");
+        const problems = page.getByTestId("responsive-problem");
+        await pwExpect(problems).toHaveCount(1);
+        await pwExpect(problems).toContainText("“A visitor checks out” works on desktop but not on phone");
+        await problems.locator("summary").first().click();
+        await problems.getByText("Technical details").click();
+        await pwExpect(problems).toContainText("covered by the cookie banner");
+        await pwExpect(problems.locator("img")).toHaveCount(2);
+        await pwExpect(page.getByTestId("responsive-changed")).toContainText("Looks different from the approved picture (1)");
+        const change = page.getByTestId("responsive-change");
+        await pwExpect(change).toHaveCount(1);
+        await pwExpect(change).toContainText("/cart");
+        await change.locator("summary").first().click();
+        await pwExpect(change.getByRole("button", { name: "Approve the new picture" })).toBeVisible();
+        await pwExpect(change.locator("img")).toHaveCount(2);
+        await change.getByText("Technical details").click();
+        await pwExpect(change).toContainText("Finding: Confirmed");
+        await pwExpect(page.getByTestId("responsive-unchecked-row")).toHaveCount(1);
+        await pwExpect(page.getByTestId("responsive-unchecked-row")).toContainText("The run ended before /orders was checked");
+        await shot("outcome-open.png");
         const grid = page.getByTestId("responsive-grid");
+        await pwExpect(grid.locator("table")).toBeHidden();
+        await grid.getByText("Pages at each size (5)").click();
         expect(await grid.locator("thead th").allTextContents()).toEqual(["Page", "Phone 375 × 812", "Tablet 768 × 1024", "Desktop 1280 × 800"]);
         expect(await grid.locator("tbody th").allTextContents()).toEqual(["/", "/products", "/cart", "/orders", "/checkout"]);
         const row = (p: string) => grid.locator("tbody tr", { has: page.locator("th", { hasText: new RegExp(`^${p.replace(/\//g, "\\/")}$`) }) });
@@ -196,13 +213,13 @@ describe("the Responsive UI Testing Agent's page (W2c)", () => {
         await pwExpect(row("/").getByTestId("cell-phone-375")).toContainText("Pictured");
         await pwExpect(row("/").getByTestId("cell-tablet-768")).toContainText("Pictured");
         await pwExpect(row("/cart").getByTestId("cell-desktop")).toContainText("Changed");
-        await pwExpect(row("/checkout").getByTestId("cell-phone-375")).toContainText("Fails");
+        await pwExpect(row("/checkout").getByTestId("cell-phone-375")).toContainText("Fails here");
         await pwExpect(row("/checkout").getByTestId("cell-tablet-768")).toContainText("Works");
         await pwExpect(row("/orders").getByTestId("cell-desktop")).toContainText("Not run");
         await pwExpect(row("/orders").getByTestId("cell-phone-375")).toContainText("Not tried");
         // A full grid: a picture in every cell but the page whose run was stopped (4 pages × 3 sizes).
         await pwExpect(page.getByTestId("responsive-notes")).toHaveCount(0);
-        // The agent report now sits above the grid, and its pictures load lazily: bring the grid into view first.
+        // Its pictures load lazily: bring the grid into view first.
         await grid.scrollIntoViewIfNeeded();
         await pwExpect.poll(() => imagesLoaded(grid)).toEqual(Array(12).fill(true));
         expect(await page.getByTestId("responsive-outcome").textContent()).not.toContain("Security");
@@ -218,9 +235,11 @@ describe("the Responsive UI Testing Agent's page (W2c)", () => {
         const grid = page.getByTestId("responsive-grid");
         expect(await grid.locator("thead th").allTextContents()).toEqual(["Page", "Desktop 1280 × 800"]);
         expect(await grid.locator("tbody th").allTextContents()).toEqual(["/orders"]);
-        await pwExpect(grid).toContainText("1 page in this run");
+        await pwExpect(grid).toContainText("Pages at each size (1)");
+        await pwExpect(page.getByTestId("responsive-result").getByRole("heading").first()).toHaveText("Nothing was checked");
         await visit(routes.projectAgentRun(pid, "responsive-ui", ids.first));
-        await pwExpect(page.getByTestId("responsive-issue")).toHaveCount(2);
+        await pwExpect(page.getByTestId("responsive-problem")).toHaveCount(1);
+        await pwExpect(page.getByTestId("responsive-change")).toHaveCount(1);
         await axe("responsive run");
         await shot("run.png");
         await at375("run-375.png");
@@ -344,11 +363,14 @@ describe("the Responsive UI Testing Agent's page (W2c)", () => {
 
     it("sheet 35.6: a run that ended keeps its progress and what it was started with, on the Outcome page and on its own page", async () => {
         await visit(routes.projectAgent(pid, "responsive-ui"));
-        // The newest run (stopped) is over: its stages stay, with the address and level it was started with.
+        // The newest run (stopped) is over: its stages stay under one line, with the address and level it was started with.
         const kept = page.getByTestId("run-progress");
         await pwExpect(kept).toBeVisible();
         await pwExpect(kept.getByTestId("run-asked")).toHaveText("Started with: http://127.0.0.1:7829 · Thorough");
-        await pwExpect(kept.getByRole("progressbar")).toBeVisible();
+        await pwExpect(kept.locator(".steps")).toBeHidden();
+        await kept.locator("summary").first().click();
+        await pwExpect(kept.locator(".steps")).toBeVisible();
+        await pwExpect(kept.getByTestId("run-asked")).toBeVisible();
         await visit(routes.projectAgentRun(pid, "responsive-ui", ids.first));
         await pwExpect(page.getByTestId("run-asked")).toHaveText("Started with: http://127.0.0.1:7829 · Thorough · 3 screen sizes: Phone 375 × 812, Tablet 768 × 1024, Desktop 1280 × 800");
         await axe("finished run kept");

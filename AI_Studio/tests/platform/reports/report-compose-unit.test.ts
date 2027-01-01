@@ -138,13 +138,13 @@ describe("composeAgentReport", () => {
         expect(r.scope.objective).toMatch(/API document/);
         expect(r.findings.map((f) => f.id)).toEqual(["check:t2", "f-1"]); // critical before high; the repeat merged
         expect(r.summary.author).toBe("rules");
-        expect(r.summary.headline).toBe("2 problems need attention (1 critical and 1 high); start with “The profile answer holds a password field”.");
+        expect(r.summary.headline).toBe("2 problems need attention (1 critical and 1 high).");
         expect(r.sections[0]!.id).toBe("scope");
         expect(r.sections.map((s) => s.kind)).not.toContain("limitations");
         expect(r.limitations.map((l) => l.text)).toEqual(["Run 2 was stopped before it finished; what it had not reached is not checked.", "Calls that change data were not sent."]);
-        expect(r.recommendations.map((c) => c.text)).toEqual(["Look at the order service's error log for POST /api/orders (for “Placing an order answers 500”)."]);
+        expect(r.recommendations.map((c) => c.text)).toEqual(["Look at the order service's error log for POST /api/orders."]);
         expect(r.sections[0]!.claims.map((c) => c.text)).toEqual(["Runs 1 to 2 (2026-11-26 to 2026-11-27; each item shows its newest result) checked 3 API calls on http://localhost:7801: POST /api/orders, GET /api/profile and GET /api/cart."]);
-        expect(r.glossary.map((g) => g.term)).toEqual(expect.arrayContaining(["API", "Endpoint", "Verified finding"]));
+        expect(r.glossary.map((g) => g.term)).toEqual(expect.arrayContaining(["API", "Endpoint"]));
         expect(r.glossary.map((g) => g.term)).not.toContain("CORS");
     });
 
@@ -182,7 +182,8 @@ describe("composeAgentReport", () => {
         const nothing: SectionBuilder<Out> = { ...builder, findings: () => [], sections: () => [] };
         const clean: AgentOutcomeModule<Out> = { ...outcomeModule, outcome: async (c) => ({ jobs: c.runs.map((r) => r.id), tests: [], findings: [] }) };
         const r = (await composeAgentReport(ctx(), { now: NOW }, parts({ sections: { api: nothing }, outcomes: { api: clean } })))!;
-        expect(r.summary.headline).toBe("Part of the result needs a look (12 API tests: 10 passed, 2 failed): see the sections below.");
+        expect(r.summary.headline).toBe("Part of the result needs a look.");
+        expect(r.summary.claims.map((c) => c.text)).toEqual(["12 API tests: 10 passed, 2 failed."]);
         const going = (await composeAgentReport(ctx([job("j3", "VALIDATING", "2026-11-28T11:00:00Z")]), { now: NOW }, parts({ sections: { api: { ...nothing, verdict: () => "incomplete" } }, outcomes: { api: clean } })))!;
         expect(going.summary.headline).toBe("Run 1 is still running: this report shows what has been saved so far.");
         expect(going.summary.headline).not.toMatch(/did not finish/);
@@ -215,7 +216,7 @@ describe("composeAgentReport", () => {
         expect(r.summary.verdict).toBe("incomplete");
         // RQ-FIX1: a run that did not finish never leads with "No problems found"; the limitations say why. RQ-FIX2 (P4): the outcome holds
         // no API call with a result, so it says nothing was tested.
-        expect(r.summary.headline).toBe("Nothing was tested: run 2 ended before any API call had a result. See the limitations for what it reported.");
+        expect(r.summary.headline).toBe("Nothing was tested, so this report says nothing about the application.");
     });
 
     it("a failed run with nothing found leads with the failure, never with \"No problems found\", and its limitation says what it reported (RQ-FIX1)", async () => {
@@ -226,16 +227,16 @@ describe("composeAgentReport", () => {
         expect(r.summary.verdict).toBe("incomplete");
         expect(r.summary.headline).not.toMatch(/^No problems/);
         // RQ-FIX2 (P4): nothing has a result, so never "the results cover only what it checked first".
-        expect(r.summary.headline).toMatch(/^Nothing was tested: run 1 ended before any API call had a result/);
-        expect(r.limitations.map((l) => l.text)).toEqual(["Run 1 failed before any API call had a result, so nothing was tested. It reported: The application could not be reached."]);
+        expect(r.summary.headline).toBe("Nothing was tested, so this report says nothing about the application.");
+        expect(r.limitations.map((l) => l.text)).toEqual(["Run 1 failed before any API call had a result. It reported: The application could not be reached."]);
     });
 
-    it("an empty finished run's headline points to a limitation that names the run (RQ-FIX1, VERIFY.md D1)", async () => {
+    it("an empty finished run is no clean result, and a limitation names the run (RQ-FIX1, VERIFY.md D1)", async () => {
         const empty: SectionBuilder<Out> = { ...builder, verdict: () => "incomplete", findings: () => [], sections: () => [], limitations: () => [] };
         const quiet: AgentOutcomeModule<Out> = { ...outcomeModule, outcome: async (c) => ({ jobs: c.runs.map((x) => x.id), tests: [], findings: [] }), headline: () => null };
         const r = (await composeAgentReport(ctx([job("j1", "COMPLETED", "2026-11-26T09:00:00Z")]), { now: NOW, strict: true }, parts({ sections: { api: empty }, outcomes: { api: quiet } })))!;
         expect(r.summary.verdict).toBe("incomplete");
-        expect(r.summary.headline).toMatch(/see the limitations\.$/);
+        expect(r.summary.headline).toMatch(/not a clean result\.$/);
         expect(r.limitations.map((l) => l.text)).toEqual([
             "Run 1 finished but stored no results for this agent, so nothing was tested and the report says nothing either way. Check the application's address and the run's log, then run the agent again.",
         ]);
@@ -269,7 +270,7 @@ describe("composeAgentReport", () => {
         expect(r.summary.headline).not.toMatch(/No problems/);
     });
 
-    it("says each sentence once in the whole report: a count in the summary is not repeated under results, shared advice is one step", async () => {
+    it("says each sentence once in the whole report: the outcome's count is not in the summary next to the problem count, shared advice is one step", async () => {
         const advice = claim("recommendation", "Fix the server error the listed addresses answer.", [], "rules");
         const repeating: SectionBuilder<Out> = {
             ...builder,
@@ -282,9 +283,8 @@ describe("composeAgentReport", () => {
         const r = (await composeAgentReport(ctx(), { now: NOW }, parts({ sections: { api: repeating } })))!;
         const all = [r.summary.headline, ...r.summary.claims, ...r.sections.flatMap((x) => x.claims), ...r.findings.flatMap((f) => [...f.claims, ...(f.recommendation ? [f.recommendation] : [])]), ...r.limitations, ...r.recommendations].map((c) => (typeof c === "string" ? c : c.text).toLowerCase());
         expect(all.filter((t) => t.includes("12 api tests: 10 passed, 2 failed"))).toHaveLength(1);
-        expect(r.summary.claims.map((c) => c.text)).toContain("12 API tests: 10 passed, 2 failed.");
-        expect(r.sections.find((x) => x.id === "results")!.claims.map((c) => c.text)).toEqual(["GET /api/cart answered 200 as documented."]);
-        expect(all.filter((t) => t.includes("fix the server error"))).toEqual(["fix the server error the listed addresses answer (for “get /api/cart answers 500” and “post /api/orders answers 500”)."]);
+        expect(r.sections.find((x) => x.id === "results")!.claims.map((c) => c.text)).toEqual(["12 API tests: 10 passed, 2 failed.", "GET /api/cart answered 200 as documented."]);
+        expect(all.filter((t) => t.includes("fix the server error"))).toEqual(["fix the server error the listed addresses answer."]);
         expect([...r.recommendations[0]!.evidence].sort()).toEqual(["req:t1:1", "req:t3:1"]);
         expect(r.recommendations[0]!.findingIds).toEqual(["b", "a"]);
     });
@@ -317,7 +317,7 @@ describe("composeAgentReport", () => {
         const quiet: AgentOutcomeModule<Out> = { ...outcomeModule, outcome: async (c) => ({ jobs: c.runs.map((x) => x.id), tests: [], findings: [] }) };
         const r = (await composeAgentReport(ctx([job("j1", "COMPLETED", "2026-11-26T09:00:00Z")]), { now: NOW }, parts({ sections: { api: odd }, outcomes: { api: quiet } })))!;
         expect(r.summary.verdict).toBe("incomplete");
-        expect(r.summary.headline).toBe("The run finished but left nothing to report, so this is not a clean result: see the limitations.");
+        expect(r.summary.headline).toBe("The run finished but left nothing to report, so this is not a clean result.");
         expect(r.sections.find((x) => x.id === "r")!.claims[0]!.text).toBe("The write is accepted — the value differs from what was expected");
     });
 
@@ -352,7 +352,8 @@ describe("bench-practice-4: the API agent's own broken tests are not the applica
         expect(r.findings).toEqual([]);
         expect(r.summary.verdict).toBe("incomplete");
         expect(r.summary.headline).not.toMatch(/problems? needs? attention/);
-        expect(r.summary.headline).toBe("No problem was found, but part of the result could not be judged (13 API tests: 4 passed, 9 failed): see the limitations.");
+        expect(r.summary.headline).toBe("No problem was found, but part of the result could not be judged.");
+        expect(r.summary.claims.map((c) => c.text)).toEqual(["13 API tests: 4 passed, 9 failed."]);
         expect(r.limitations.map((l) => l.text).join("\n")).toContain("9 tests could not be validated: each failed because of its own data or set-up, not an answer the application got wrong");
     });
 });
@@ -389,8 +390,7 @@ describe("an Accessibility report over its real section builder (owner decisions
     it("headlines issues below the failing level as ones to consider, with no Problems found verdict (43)", async () => {
         const r = await report(outcomeOf(false), job("j1", "COMPLETED", "2026-11-26T09:00:00Z"));
         expect(r.summary.verdict).toBe("no-problems-found");
-        expect(r.summary.headline).toBe("1 moderate issue to consider; start with “HTML elements with lang and xml:lang must have the same base language (html-xml-lang-mismatch)”.");
-        expect(r.summary.claims.map((c) => c.text)).toContain("Of the 1 issue: 1 rule-based fact (a fixed rule's result, which needs no replay).");
+        expect(r.summary.headline).toBe("1 moderate issue to consider.");
         // Still listed, so a person can act on it.
         expect(r.findings.map((f) => [f.id, f.toConsider])).toEqual([["rule:html-xml-lang-mismatch", true]]);
     });
@@ -398,7 +398,7 @@ describe("an Accessibility report over its real section builder (owner decisions
     it("keeps Problems found for an issue at the failing level, counting only those as problems (43)", async () => {
         const r = await report(outcomeOf(true), job("j1", "COMPLETED", "2026-11-26T09:00:00Z"));
         expect(r.summary.verdict).toBe("problems-found");
-        expect(r.summary.headline).toBe("1 problem needs attention (1 serious); start with “Elements must meet minimum color contrast ratio thresholds (color-contrast)”.");
+        expect(r.summary.headline).toBe("1 problem needs attention (1 serious).");
     });
 
     it("says a run that ran every check and found problems completed, never partly (44)", async () => {

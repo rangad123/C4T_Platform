@@ -15,18 +15,21 @@
  *   notStarted  runs a preflight check stopped before anything ran (engine/preflight PREFLIGHT_BLOCKED): an environment or settings
  *           problem with its remedy, never an app result and never "no problems".
  *
- * Only sizes and pages that really ran count as tested (`testedSizes`, `testedPages`); the headline counts those only.
+ * Only sizes and pages that were really checked count as tested (responsive-ui-words.ts `testedSizes`, `testedPages`): a page whose
+ * sign-in did not work, or whose test stopped, says why (`cause`) and is not counted. What the page and the headline say about it all is
+ * in ./responsive-ui-words.ts.
  *
  * Nothing of another agent: only visual checks, the tests its runs repeated on other sizes, and its own responsive reports are read.
  */
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
+import { STAYED_PREFIX } from "../../engine/a11y/specs.js";
 import { STATE_LABEL } from "../../engine/findings/lifecycle.js";
 import { SEVERITIES, type Severity } from "../../engine/validation/severity.js";
 import { SIGN_IN_STEP_PREFIX } from "../../engine/identity/signed-in.js";
 import { firstBlocker, isPreflightBlocked, preflightWhy, type PreflightItem } from "../../engine/preflight/types.js";
-import { CONDITION_VARIANT_IDS, isSizeVariant, VARIANT_IDS, VARIANTS, type VariantId } from "../../engine/validation/variants.js";
+import { CONDITION_VARIANT_IDS, isSizeVariant, RESPONSIVE_VIEWPORT_IDS, VARIANT_IDS, VARIANTS, type VariantId } from "../../engine/validation/variants.js";
 import type { TestSpec } from "../../engine/spec/schema.js";
 import { redactText } from "../../shared/redact-text.js";
 import type { Platform } from "../bootstrap.js";
@@ -34,129 +37,10 @@ import { CandidateFindingStore } from "../findings/candidate-finding-store.js";
 import type { Row } from "../db/db.js";
 import type { JobRow, TestRow } from "../repo.js";
 import { findingsOfTests, testsOfRuns, VERIFIED_STATES } from "./security.js";
+import { checkedLine, RESPONSIVE_KINDS, testedPages, titleOf, type CellStatus, type FindingShot, type GridCell, type GridRow, type LayoutIssue, type NotStarted, type ResponsiveFindingRow, type ResponsiveOutcome, type UncheckedCause, type Viewport } from "./responsive-ui-words.js";
 import { counted, type AgentOutcomeModule } from "./types.js";
 
-export type CellStatus = "same" | "changed" | "pictured" | "passed" | "failed" | "checked" | "problems" | "could-not-run" | "not-checked" | "not-run";
-
-export interface Viewport {
-    id: string;
-    label: string;
-    width: number;
-    height: number;
-    /** Device emulation, when the responsive engine says (a phone or tablet size: touch, mobile, pixel density). */
-    isMobile?: boolean;
-    hasTouch?: boolean;
-    deviceScaleFactor?: number;
-}
-
-/** A cell's result says something about the page at that size (it ran); the other results say why nothing is known. */
-export const RAN: ReadonlySet<CellStatus> = new Set(["same", "changed", "pictured", "passed", "failed", "checked", "problems"]);
-
-export const RESPONSIVE_KINDS = ["overflow-x", "offscreen", "overlap", "clipped-text", "nav-broken", "media-overflow", "image-scaling", "fixed-covers", "modal-overflow", "form-unusable", "table-breaks", "tap-target", "hidden-content", "breakpoint-transition", "small-text", "meta-viewport", "script-error"] as const;
-export type ResponsiveKind = (typeof RESPONSIVE_KINDS)[number];
-
-/** One screenshot of a finding, resolved to its kept file (GET /api/artifacts/:id), with the size and step it was taken at. */
-export interface FindingShot {
-    artifactId: string;
-    viewport: string;
-    /** The reproduction step it shows (1-based), when the file name says (`…step-<n>.jpg`); else the state after the last step. */
-    step: number | null;
-}
-
-/** A layout finding of the responsive engine (CONTRACT.md §7 ResponsiveFinding), from one run, its screenshots resolved. */
-export interface ResponsiveFindingRow {
-    id: string;
-    jobId: string;
-    title: string;
-    path: string;
-    viewport: { id: string; width: number; height: number };
-    /** The other sizes the same defect shows at (same page, kind and element). */
-    alsoAt: Array<{ id: string; width: number; height: number }>;
-    /** Other pages where the same element shows the same defect (a shared header), with the size ids there. */
-    alsoOn: Array<{ path: string; viewports: string[] }>;
-    kind: ResponsiveKind;
-    observed: string;
-    expected: string;
-    actual: string;
-    steps: string[];
-    severity: "critical" | "high" | "medium" | "low";
-    impact: string;
-    confidence: "high" | "medium" | "low";
-    remediation: string;
-    selector: string | null;
-    /** The screenshots that exist; a named file that was not kept is counted in `missingShots`, never invented. */
-    shots: FindingShot[];
-    missingShots: number;
-    /** A person marked it "not a bug" (on this or an earlier run): the note saying so; listed, never counted. Null otherwise. */
-    dismissed: string | null;
-}
-
-/** A run that did not start: a check before the run found something missing. Nothing was tested and no AI was used. */
-export interface NotStarted {
-    jobId: string;
-    reason: string;
-    remediation: string | null;
-    /** Who must act: "user" (their settings or inputs) or "platform" (the computer that runs the agent). */
-    blockedBy: "user" | "platform";
-}
-
-export interface GridCell {
-    status: CellStatus;
-    testKey: string;
-    /** A desktop change's stored finding severity, when it has one (candidate_findings.severity). */
-    severity?: Severity;
-    /** Why it changed, failed, could not run or was not checked, in the run's words. */
-    reason: string | null;
-    /** The picture kept for this cell (GET /api/artifacts/:id), or null when none was kept. */
-    shot: string | null;
-    /** The difference from the approved picture, for a page that changed. */
-    diff: string | null;
-    /** A desktop change's finding: its state in words, `verified` when it is a layout issue. */
-    finding: { id: string; label: string; verified: boolean } | null;
-    /** The run of a layout-check cell (the responsive engine's report); absent on a test's cell. */
-    jobId?: string;
-}
-
-export interface GridRow {
-    path: string;
-    /** Measured with the run's saved sign-in (a page behind the sign-in). */
-    signedIn?: boolean;
-    /** By viewport id; a size its runs did not try for this page has no cell. */
-    cells: Record<string, GridCell>;
-}
-
-export interface LayoutIssue {
-    path: string;
-    viewport: string;
-    kind: "changed" | "fails";
-    testKey: string;
-    reason: string | null;
-    /** The evidence pictures: the new picture and its difference, or the failed repeat's screenshot. */
-    shots: string[];
-    finding: { id: string; label: string } | null;
-}
-
-export interface ResponsiveOutcome {
-    runs: number;
-    viewports: Viewport[];
-    pages: GridRow[];
-    issues: LayoutIssue[];
-    /** The responsive engine's layout findings, newest run per page and size. */
-    findings: ResponsiveFindingRow[];
-    /** Runs that did not start (preflight), newest first. */
-    notStarted: NotStarted[];
-    /** The engine's own words on what it did not cover (signed-in pages not measured, breakpoints probed on some pages only), per run. */
-    coverageNotes?: Array<{ jobId: string; text: string }>;
-}
-
-/** A result that judges the page at that size: compared with an approved picture, passed or failed, layout measured. Not "pictured". */
-export const JUDGED: ReadonlySet<CellStatus> = new Set(["same", "changed", "passed", "failed", "checked", "problems"]);
-/** The sizes at which at least one page was judged: what the headline may say the pages were checked on. */
-export const judgedSizes = (o: { viewports: readonly Viewport[]; pages: readonly GridRow[] }): Viewport[] => o.viewports.filter((v) => o.pages.some((p) => p.cells[v.id] && JUDGED.has(p.cells[v.id]!.status)));
-/** The sizes at which at least one page really ran: what the report and headline may call tested. */
-export const testedSizes = (o: { viewports: readonly Viewport[]; pages: readonly GridRow[] }): Viewport[] => o.viewports.filter((v) => o.pages.some((p) => p.cells[v.id] && RAN.has(p.cells[v.id]!.status)));
-/** The pages that really ran at one size at least. */
-export const testedPages = (o: { pages: readonly GridRow[] }): GridRow[] => o.pages.filter((p) => Object.values(p.cells).some((c) => RAN.has(c.status)));
+export * from "./responsive-ui-words.js";
 
 /** The blocking item of a stored preflight result (progress_json.preflight, CONTRACT.md §3), loosely read. */
 function notStartedOf(j: JobRow): NotStarted | undefined {
@@ -313,7 +197,7 @@ async function responsiveOutcome(p: Platform, projectId: string, jobs: readonly 
     const runIds = jobs.map((j) => j.id);
     const execs = runIds.length
         ? db.all<Row>(
-              `SELECT e.id, e.test_case_id, e.status, e.error, e.variant FROM test_executions e JOIN test_cases t ON t.id = e.test_case_id
+              `SELECT e.id, e.test_case_id, e.job_id, e.status, e.error, e.variant FROM test_executions e JOIN test_cases t ON t.id = e.test_case_id
                WHERE t.project_id = ? AND e.environment IS NULL AND e.job_id IN (${runIds.map(() => "?").join(",")}) ORDER BY e.started_at DESC, ${db.dialect.insertionOrder("e")} DESC`,
               projectId,
               ...runIds,
@@ -338,41 +222,63 @@ async function responsiveOutcome(p: Platform, projectId: string, jobs: readonly 
         const row = rows.get(path) ?? { path, cells: {} };
         rows.set(path, row);
         const was = row.cells[viewport];
+        // The page's test did not reach it here, or could not be judged, but the layout checks measured it.
+        if (was?.cause && cell.testKey === "layout" && cell.status === "checked") was.measured = true;
         if (!was || RANK.indexOf(cell.status) < RANK.indexOf(was.status)) row.cells[viewport] = cell;
     };
     // Laptop's layout result in the Desktop column: a problem it found shows there, else the visual check's own result stays (MM-LIVE B6).
-    const putLayout = (path: string, viewport: string, cell: GridCell) => (viewport === "desktop" && cell.status !== "problems" && rows.get(path)?.cells.desktop ? undefined : put(path, viewport, cell));
+    const putLayout = (path: string, viewport: string, cell: GridCell) => {
+        const visual = viewport === "desktop" ? rows.get(path)?.cells.desktop : undefined;
+        if (!visual || visual.cause || cell.status === "problems") put(path, viewport, cell);
+    };
+    /** The newest run (its place in `runIds`) that tried each size, and that got a result there. */
+    const triedIn = new Map<string, number>();
+    const ranIn = new Map<string, number>();
+    const note = (viewport: string, job: unknown, ran: boolean) => {
+        const n = runIds.indexOf(String(job));
+        if (n < 0) return;
+        for (const m of ran ? [triedIn, ranIn] : [triedIn]) m.set(viewport, Math.min(n, m.get(viewport) ?? n));
+    };
     const why = (s: unknown) => (typeof s === "string" && s ? redactText(s, 600) : null);
 
     for (const t of tests) {
         const path = pageOf(t);
         const base = newest.get(`${t.id}|`);
         const id = base?.id as string | undefined;
+        if (base) note("desktop", base.job_id, true);
         if (isVisual(t)) {
             // A check that failed (the page would not settle, the sign-in failed) is a failed test with its reason, never "could not run":
             // that is kept for a size the platform could not start.
             const status: CellStatus = t.validationStatus === "VALIDATED" ? "same" : t.validationStatus === "NEEDS_REVIEW" ? "changed" : t.validationStatus === "FAILED_VALIDATION" ? "failed" : "not-run";
             const baseline = (p.repo.listArtifacts({ testId: t.id }).find((a) => a.kind === "baseline" && !a.pruned_at)?.id as string | undefined) ?? null;
             const f = findingOf.get(t.id);
+            const reason = status === "same" || status === "not-run" ? null : why(t.validationReason);
+            const actual = status === "changed" && id ? p.repo.listArtifacts({ executionId: id }).find((a) => a.kind === "visual-actual" && !a.pruned_at) : undefined;
             put(path, "desktop", {
                 status,
                 testKey: t.testKey,
-                reason: status === "same" || status === "not-run" ? null : why(t.validationReason),
+                testId: t.id,
+                reason,
+                ...causeOf(status, reason),
                 shot: status === "changed" ? (artifactsOf(id, "visual-actual") ?? artifactsOf(id, "screenshot")) : status === "not-run" ? null : (artifactsOf(id, "screenshot") ?? baseline),
                 diff: status === "changed" ? artifactsOf(id, "visual-diff") : null,
-                finding: status === "changed" && f ? { id: f.id, label: STATE_LABEL[f.state], verified: VERIFIED_STATES.includes(f.state) } : null,
+                ...(actual ? { approved: approvedFor(p, t.id, String(actual.path)), approvable: p.repo.listExecutions(t.id)[0]?.id === id } : {}),
+                finding: status === "changed" && f ? { id: f.id, label: STATE_LABEL[f.state], verified: VERIFIED_STATES.includes(f.state), ...(f.state === "not_a_bug" ? { dismissed: true } : {}) } : null,
                 ...(status === "changed" && f && SEVERITIES.includes(f.severity as Severity) ? { severity: f.severity as Severity } : {}),
             });
         } else {
-            put(path, "desktop", { status: t.validationStatus === "VALIDATED" ? "passed" : "failed", testKey: t.testKey, reason: t.validationStatus === "VALIDATED" ? null : why(t.validationReason), shot: artifactsOf(id, "screenshot"), diff: null, finding: null });
+            const status = t.validationStatus === "VALIDATED" ? "passed" : "failed";
+            const reason = status === "passed" ? null : why(t.validationReason);
+            put(path, "desktop", { status, testKey: t.testKey, testId: t.id, reason, ...causeOf(status, reason), shot: artifactsOf(id, "screenshot"), diff: null, finding: null });
         }
         for (const v of VIEWPORT_IDS) {
             const e = newest.get(`${t.id}|${v}`);
             if (!e) continue;
             seen.add(v);
+            note(v, e.job_id, e.status === "passed" || e.status === "failed");
             const ran = VARIANT_STATUS[String(e.status)] ?? "not-checked";
             const status = ran === "passed" && isVisual(t) ? "pictured" : ran;
-            put(path, v, { status, testKey: t.testKey, reason: why(e.error), shot: artifactsOf(String(e.id), "screenshot"), diff: null, finding: null });
+            put(path, v, { status, testKey: t.testKey, testId: t.id, reason: why(e.error), ...causeOf(status, why(e.error)), shot: artifactsOf(String(e.id), "screenshot"), diff: null, finding: null });
         }
     }
 
@@ -417,6 +323,7 @@ async function responsiveOutcome(p: Platform, projectId: string, jobs: readonly 
                 const k = `${pg.path}|${keyOf(vid)}`;
                 if (decided.has(k)) continue;
                 now.add(k);
+                note(keyOf(vid), jobId, true);
                 const shot = pg.shots?.[vid] ? (resolve(pg.shots[vid]!) ?? null) : null;
                 putLayout(pg.path, keyOf(vid), { status: problemAt.has(k) ? "problems" : "checked", testKey: "layout", reason: null, shot, diff: null, finding: null, jobId });
             }
@@ -424,7 +331,8 @@ async function responsiveOutcome(p: Platform, projectId: string, jobs: readonly 
                 const k = `${pg.path}|${keyOf(n.viewport)}`;
                 if (decided.has(k) || now.has(k)) continue;
                 now.add(k);
-                putLayout(pg.path, keyOf(n.viewport), { status: "could-not-run", testKey: "layout", reason: n.reason, shot: null, diff: null, finding: null, jobId });
+                note(keyOf(n.viewport), jobId, false);
+                putLayout(pg.path, keyOf(n.viewport), { status: "could-not-run", testKey: "layout", reason: n.reason, ...causeOf("could-not-run", n.reason), shot: null, diff: null, finding: null, jobId });
             }
         }
         for (const f of mine) {
@@ -465,31 +373,67 @@ async function responsiveOutcome(p: Platform, projectId: string, jobs: readonly 
         for (const k of now) decided.add(k);
     }
 
+    // A size a newer run left behind is that older run's, not today's result: one where nothing ever ran (its browser was missing then), or
+    // an earlier phone or tablet size once the sizes that replaced it ran. The older run's own page keeps it.
+    const newestOf = (ids: Iterable<string>) => Math.min(...[...ids].map((v) => ranIn.get(v) ?? Infinity));
+    const leftBehind = new Set([...triedIn].filter(([v, at]) => at > newestOf(ranIn.has(v) ? (EARLIER_SIZES.has(v) ? RESPONSIVE_VIEWPORT_IDS : []) : ranIn.keys())).map(([v]) => v));
+    for (const row of rows.values()) {
+        for (const v of leftBehind) delete row.cells[v];
+        if (!Object.keys(row.cells).length) rows.delete(row.path);
+    }
+
     // Narrowest first; desktop last of its width.
     const viewports = [
         ...VIEWPORT_IDS.filter((v) => seen.has(v)).map((v: VariantId) => ({ id: v as string, label: VARIANTS[v].label, width: VARIANTS[v].viewport.width, height: VARIANTS[v].viewport.height })),
         ...[...extra.values()].filter((v) => !seen.has(v.id)),
         DESKTOP,
     ]
+        .filter((v) => !leftBehind.has(v.id))
         .map((v) => ({ ...v, ...extra.get(v.id), label: VARIANTS[v.id as VariantId]?.label ?? extra.get(v.id)?.label ?? v.label }))
         .filter((v) => v.id !== "desktop" || [...rows.values()].some((r) => r.cells.desktop))
         .sort((a, b) => a.width - b.width || (a.id === "desktop" ? 1 : b.id === "desktop" ? -1 : 0));
     const pages = [...rows.values()];
+    const titles = new Map(tests.filter((t) => !isVisual(t)).map((t) => [t.testKey, t.spec.title]));
     const issues: LayoutIssue[] = [];
     for (const row of pages)
         for (const v of viewports) {
             const c = row.cells[v.id];
-            if (c?.status === "changed" && c.finding?.verified) issues.push({ path: row.path, viewport: v.id, kind: "changed", testKey: c.testKey, reason: c.reason, shots: [c.shot, c.diff].filter((x): x is string => Boolean(x)), finding: { id: c.finding.id, label: c.finding.label } });
-            // "Fails here but passes on desktop" only when desktop really passed, and never for a sign-in that did not work (MM-LIVE B4).
-            else if (c?.status === "failed" && v.id !== "desktop" && PASSED.has(row.cells.desktop?.status as CellStatus) && !isSignInFailure(c.reason)) issues.push({ path: row.path, viewport: v.id, kind: "fails", testKey: c.testKey, reason: c.reason, shots: c.shot ? [c.shot] : [], finding: null });
+            if (c?.status === "changed" && c.finding?.verified) issues.push({ path: row.path, viewport: v.id, kind: "changed", testKey: c.testKey, testId: c.testId ?? null, title: null, reason: c.reason, shots: [c.shot, c.diff].filter((x): x is string => Boolean(x)), finding: { id: c.finding.id, label: c.finding.label } });
+            // "Fails here but passes on desktop" only when desktop really passed, and the test reached the page here (MM-LIVE B4).
+            else if (c?.status === "failed" && c.cause === "test" && v.id !== "desktop" && PASSED.has(row.cells.desktop?.status as CellStatus)) {
+                delete c.cause;
+                issues.push({ path: row.path, viewport: v.id, kind: "fails", testKey: c.testKey, testId: c.testId ?? null, title: titles.get(c.testKey) ?? null, reason: c.reason, shots: c.shot ? [c.shot] : [], finding: null });
+            }
         }
-    return { runs: runIds.length, viewports, pages, issues, findings, notStarted: jobs.flatMap((j) => notStartedOf(j) ?? []), ...(coverageNotes.length ? { coverageNotes } : {}) };
+    return { runs: runIds.length, viewports, pages, issues, findings: findings.filter((f) => !leftBehind.has(f.viewport.id)), notStarted: jobs.flatMap((j) => notStartedOf(j) ?? []), ...(coverageNotes.length ? { coverageNotes } : {}) };
 }
 
 /** A desktop result that the page works there. */
 const PASSED: ReadonlySet<CellStatus> = new Set(["passed", "same", "pictured", "checked"]);
-/** A repeat that failed at its sign-in step (signed-in.ts signInSteps, signInFailure): the run's setup, not the page's layout. */
-const isSignInFailure = (reason: string | null) => !!reason && (reason.includes(SIGN_IN_STEP_PREFIX) || reason.startsWith("Could not sign in"));
+/** The phone and tablet sizes used before the eight of today (variants.ts SIZE_VARIANT_IDS); a saved choice of them now means all eight. */
+const EARLIER_SIZES: ReadonlySet<string> = new Set(["phone-375", "tablet-768"]);
+
+/** Why a result says nothing about the page's layout, from the words the run kept; nothing for a result that does. */
+function causeOf(status: CellStatus, reason: string | null): { cause?: UncheckedCause } {
+    if (status === "not-run") return { cause: "stopped" };
+    if (status !== "failed" && status !== "could-not-run") return {};
+    const r = reason ?? "";
+    // signed-in.ts signInSteps and signInFailure, a11y/specs.ts notReachedReason, engine/responsive ledElsewhere.
+    if (r.includes(SIGN_IN_STEP_PREFIX) || /^Could not (?:sign in|start signed in)|^Not checked: needs a sign-in|led to the sign-in page/.test(r)) return { cause: "sign-in" };
+    if (/^Not checked: |^Opening it led to /.test(r) || r.includes(`${STAYED_PREFIX}/`)) return { cause: "elsewhere" };
+    // validator.ts, and Playwright's own words when no two pictures in a row match.
+    if (/not visually stable|consecutive stable screenshots/i.test(r)) return { cause: "unstable" };
+    if (status === "failed") return { cause: "test" };
+    return { cause: /answered HTTP \d|did not open at this size|checks stopped on this page/.test(r) ? "page" : "browser" };
+}
+
+/** The approved picture a new one was compared with: the same machine's, or one from before pictures were kept per machine (visual/baseline.ts baselinesFor). */
+function approvedFor(p: Platform, testId: string, actualPath: string): string | null {
+    const name = path.posix.basename(actualPath).replace(/-actual\.png$/, ".png");
+    const kept = p.repo.listArtifacts({ testId }).filter((a) => a.kind === "baseline" && !a.pruned_at);
+    const found = [name, name.replace(/\.[a-z0-9]+-(?:chromium|chrome|msedge)\.png$/, ".png")].map((n) => kept.find((a) => path.posix.basename(String(a.path)) === n)).find(Boolean);
+    return found ? String(found.id) : null;
+}
 
 export const outcome: AgentOutcomeModule<ResponsiveOutcome> = {
     outcome: (ctx) => responsiveOutcome(ctx.p, ctx.projectId, ctx.runs),
@@ -497,21 +441,10 @@ export const outcome: AgentOutcomeModule<ResponsiveOutcome> = {
         const job = ctx.runs.find((j) => j.id === jobId);
         return job ? responsiveOutcome(ctx.p, ctx.projectId, [job]) : undefined;
     },
-    /**
-     * Only what really ran: pages and sizes where nothing ran are not counted as tested, a size whose pages were only pictured (nothing to
-     * compare with) is said apart, and failed checks are counted, never hidden behind "No layout issues".
-     */
+    /** What the agent's page says first, then how much was really checked. */
     headline: (o) => {
-        const pages = testedPages(o).length;
-        if (!pages) return null;
-        const open = o.findings.filter((f) => !f.dismissed).length;
-        const problems = o.issues.length + open;
-        const dismissed = o.findings.length - open;
-        const untested = o.pages.length - pages;
-        const judged = judgedSizes(o).length;
-        const pictured = testedSizes(o).length - judged;
-        const failed = o.pages.reduce((n, p) => n + Object.entries(p.cells).filter(([v, c]) => c.status === "failed" && !o.issues.some((i) => i.path === p.path && i.viewport === v)).length, 0);
-        const sizes = judged ? `${counted(judged, "screen size")}${pictured ? ` plus ${counted(pictured, "size")} only pictured` : ""}` : `${counted(pictured, "screen size")}, only pictured`;
-        return `${problems ? counted(problems, "layout issue") : "No layout issues"}${dismissed ? ` (${dismissed} dismissed)` : ""}${failed ? `, ${counted(failed, "failed check")}` : ""}, ${counted(pages, "page")} on ${sizes}${untested ? ` (${counted(untested, "page")} not tested)` : ""}`;
+        if (!testedPages(o).length && !o.pages.some((p) => Object.values(p.cells).some((c) => c.cause && c.cause !== "stopped"))) return null;
+        const dismissed = o.findings.filter((f) => f.dismissed).length;
+        return `${titleOf(o)}${dismissed ? ` (${dismissed} marked not a bug)` : ""}, ${testedPages(o).length ? checkedLine(o) : counted(o.pages.length, "page")}`;
     },
 };

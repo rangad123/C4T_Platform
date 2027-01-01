@@ -93,8 +93,6 @@ const VERB: Record<DecisionAction, string> = {
 /** What each AI suggestion is about, for the decision history; a short value is named after it, a long text is not. */
 const REC_WORDS: Record<RecommendationKind, string> = { summary: "summary", classification: "category", severity: "severity", priority: "priority", root_cause: "root cause", impact: "impact", missing_info: "missing information", investigation: "next steps", assignee: "assignee" };
 const SHORT_REC = new Set<RecommendationKind>(["classification", "severity", "priority", "assignee"]);
-/** Decisions not worth a line in the summary: edits, the AI suggestions' own clicks and Jira. */
-const QUIET = new Set<DecisionAction>(["EDIT", "ACCEPT_RECOMMENDATION", "REJECT_RECOMMENDATION", "REJECT_MATCH", "EXTERNAL_ISSUE"]);
 
 const word = (v: string | null): string | null => (v === null ? null : ((STATUS_WORDS as Record<string, string>)[v] ?? (SEVERITY_WORDS as Record<string, string>)[v] ?? (CATEGORY_WORDS as Record<string, string>)[v] ?? v));
 const and = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
@@ -103,13 +101,13 @@ const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null
 const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && !!x.trim()) : []);
 const bugHref = (projectId: string, bugId: string) => routes.triageBug(projectId, bugId);
 
-/** One decision as a sentence; person ids resolve from the people this page knows. */
+/** One decision as a sentence; the person id of an accepted assignee suggestion resolves from the people this page knows. */
 export function decisionSentence(d: Decision, people: Map<string, string>): string {
     const verb = VERB[d.action] ?? d.action;
     if (d.action === "SET_CATEGORY" || d.action === "SET_SEVERITY" || d.action === "SET_PRIORITY") return `${verb} from ${word(d.fromValue) ?? "not set"} to ${word(d.toValue) ?? "not set"}`;
     if (d.action === "ASSIGN" || d.action === "SEND_RETEST") {
-        const who = d.toValue ? people.get(d.toValue) : undefined;
-        return who ? `${verb} to ${who}` : verb;
+        // The server sends these two by name (store.ts detailParts), not by id.
+        return d.toValue ? `${verb} to ${d.toValue}` : verb;
     }
     if (d.action === "EXTERNAL_ISSUE") return d.toValue ? `${verb} (${d.toValue})` : verb;
     if ((d.action === "ACCEPT_RECOMMENDATION" || d.action === "REJECT_RECOMMENDATION") && d.fromValue && d.fromValue in REC_WORDS) {
@@ -119,17 +117,6 @@ export function decisionSentence(d: Decision, people: Map<string, string>): stri
     }
     const isStatus = (v: string | null) => v !== null && v in STATUS_WORDS;
     return isStatus(d.fromValue) && isStatus(d.toValue) ? `${verb} (${word(d.fromValue)} to ${word(d.toValue)})` : verb;
-}
-
-/** The key changes, as short points: the duplicate it was merged into, then the latest decisions people took. */
-export function changePoints(detail: BugDetail, people: Map<string, string>): string[] {
-    const points: string[] = [];
-    if (detail.duplicateOf) points.push(`Marked a duplicate of ${detail.duplicateOf.ref}.`);
-    for (const d of detail.decisions.filter((x) => !QUIET.has(x.action)).slice(0, 4)) {
-        const text = decisionSentence(d, people);
-        points.push(d.actor ? `${text}, by ${d.actor.name}.` : `${text}.`);
-    }
-    return points;
 }
 
 /** The newest AI suggestion of a kind that still counts (the server leaves superseded ones out). */
@@ -195,35 +182,26 @@ export function BugPage({ projectId, bugId }: { projectId: string; bugId: string
                 </div>
                 <div className="row">
                     <Badge tone={STATUS_TONE[detail.status]}>{STATUS_WORDS[detail.status]}</Badge>
-                    {detail.severity && <Badge tone={SEVERITY[detail.severity].tone}>{SEVERITY_WORDS[detail.severity]} severity</Badge>}
-                    {detail.priority && <Badge>{detail.priority}</Badge>}
+                    {/* The first card says these two; with its option off a filed value shows here. */}
+                    {!o.severity && detail.severity && <Badge tone={SEVERITY[detail.severity].tone}>{SEVERITY_WORDS[detail.severity]} severity</Badge>}
+                    {!o.priority && detail.priority && <Badge>{detail.priority}</Badge>}
                     {detail.externalRef && <span className="t-meta">Reference {detail.externalRef}</span>}
                 </div>
             </header>
 
-            <Section title="Summary of changes">
-                {(() => {
-                    const points = changePoints(detail, names);
-                    return points.length ? (
-                        <ul className="bullets">
-                            {points.map((p, i) => (
-                                <li key={i}>{p}</li>
-                            ))}
-                        </ul>
-                    ) : (
-                        <p>Nothing has changed since the bug came in.</p>
-                    );
-                })()}
+            {(o.category || o.severity || o.priority) && <VerdictSection detail={detail} can={can} busy={busy} decide={decide} />}
+            <Section title="Decision">
+                {o.assignment && <Assignment detail={detail} team={team} loading={people.loading} can={can} busy={busy} decide={decide} />}
+                <DecisionBar detail={detail} team={team} busy={busy} failure={failure} decide={decide} />
             </Section>
-
-            {o.description && <DescriptionSection detail={detail} can={can} busy={busy} decide={decide} />}
-            {(o.category || o.severity || o.priority) && <ResultSection detail={detail} can={can} busy={busy} decide={decide} />}
-            {o.duplicates && <DuplicateSection detail={detail} projectId={projectId} can={can} busy={busy} decide={decide} />}
-            {o.assignment && <AssignmentSection detail={detail} team={team} loading={people.loading} can={can} busy={busy} decide={decide} />}
-            {o.rootCause && <RootCauseSection detail={detail} can={can} busy={busy} decide={decide} />}
-            <HistorySection detail={detail} projectId={projectId} names={names} />
-            <JiraSection detail={detail} can={can.has("EXTERNAL_ISSUE")} busy={busy} act={act} projectId={projectId} bugId={bugId} />
-            <DecisionBar detail={detail} team={team} busy={busy} failure={failure} decide={decide} />
+            <div className="card card-pad">
+                {o.duplicates && <DuplicateFold detail={detail} projectId={projectId} can={can} busy={busy} decide={decide} />}
+                <ReportFold detail={detail} />
+                {o.description && <MissingFold detail={detail} />}
+                <AiNotesFold detail={detail} can={can} busy={busy} decide={decide} />
+                <HistoryFold detail={detail} projectId={projectId} names={names} />
+                <JiraFold detail={detail} can={can.has("EXTERNAL_ISSUE")} busy={busy} act={act} projectId={projectId} bugId={bugId} />
+            </div>
 
             {editing && (
                 <BugForm
@@ -240,17 +218,36 @@ export function BugPage({ projectId, bugId }: { projectId: string; bugId: string
     );
 }
 
-function Section({ title, extra, children }: { title: string; extra?: ReactNode; children: ReactNode }) {
+function Section({ title, children }: { title: string; children: ReactNode }) {
     const id = useId();
     return (
         <section className="card card-pad bug-section" aria-labelledby={id}>
-            <div className="bug-section-head">
-                <h2 className="t-section" id={id}>
-                    {title}
-                </h2>
-                {extra}
-            </div>
+            <h2 className="t-section" id={id}>
+                {title}
+            </h2>
             {children}
+        </section>
+    );
+}
+
+/** One of the page's folded parts; the title and note say what is inside. `open` counts only as the page opens, so a decision does not fold it. */
+function Fold({ title, note, open = false, children }: { title: string; note?: ReactNode; open?: boolean; children: ReactNode }) {
+    const id = useId();
+    const [first] = useState(open);
+    return (
+        <section className="bug-section bug-fold" aria-labelledby={id}>
+            <details className="disclosure" open={first}>
+                <summary>
+                    <ChevronRight size={16} className="chev" aria-hidden />
+                    <span className="bug-fold-title">
+                        <h2 className="t-card" id={id}>
+                            {title}
+                        </h2>
+                        {note && <span className="t-meta">{note}</span>}
+                    </span>
+                </summary>
+                <div className="inner stack-sm">{children}</div>
+            </details>
         </section>
     );
 }
@@ -299,12 +296,8 @@ function AiNote({ rec, can, busy, decide, agrees = false, set = false, children 
     );
 }
 
-const NOT_GIVEN = "Not given";
-
-function DescriptionSection({ detail, ...rest }: Part) {
-    const summary = latest(detail, "summary");
-    const missing = latest(detail, "missing_info");
-    const impact = latest(detail, "impact");
+/** The bug as the reporter wrote it; open before the AI has read it, when there is nothing else to go by. */
+function ReportFold({ detail }: { detail: BugDetail }) {
     const facts: [string, string | null][] = [
         ["Steps", detail.steps],
         ["Expected", detail.expected],
@@ -313,44 +306,93 @@ function DescriptionSection({ detail, ...rest }: Part) {
         ["Area", detail.area],
         ["Reporter", detail.reporter],
     ];
-    const missingItems = [...new Set([...detail.plan.missingInfo, ...(missing ? list(missing.value.items) : [])])];
+    const absent = facts.filter(([, v]) => !v?.trim()).map(([k]) => k.toLowerCase());
     return (
-        <Section title="Bug description analysis">
-            <div className="stack-sm">
-                {detail.description && <p className="bug-text">{detail.description}</p>}
-                <dl className="bug-facts">
-                    {facts.map(([k, v]) => (
+        <Fold title="The bug report" open={!detail.analysed}>
+            {detail.description && <p className="bug-text">{detail.description}</p>}
+            <dl className="bug-facts">
+                {facts
+                    .filter(([, v]) => v?.trim())
+                    .map(([k, v]) => (
                         <div key={k}>
                             <dt>{k}</dt>
-                            <dd className="bug-text">{v?.trim() || NOT_GIVEN}</dd>
+                            <dd className="bug-text">{v}</dd>
                         </div>
                     ))}
-                </dl>
-                {summary && (
-                    <AiNote rec={summary} {...rest}>
-                        <h3 className="bug-sub">Summary</h3>
-                        <p>{str(summary.value.text)}</p>
-                    </AiNote>
-                )}
-                {missingItems.length > 0 && (
-                    <div className="stack-sm">
-                        <h3 className="bug-sub">Missing information</h3>
-                        <ul className="bullets">
-                            {missingItems.map((m) => (
-                                <li key={m}>{m}</li>
-                            ))}
-                        </ul>
+            </dl>
+            {absent.length > 0 && <p className="t-meta">Not given: {and(absent)}.</p>}
+        </Fold>
+    );
+}
+
+function MissingFold({ detail }: { detail: BugDetail }) {
+    const items = [...new Set([...detail.plan.missingInfo, ...list(latest(detail, "missing_info")?.value.items)])];
+    if (!items.length) return null;
+    return (
+        <Fold title={`Missing information (${items.length})`}>
+            <ul className="bullets">
+                {items.map((m) => (
+                    <li key={m}>{m}</li>
+                ))}
+            </ul>
+        </Fold>
+    );
+}
+
+/** The rest of what the AI wrote: summary, impact, likely cause and next steps. Its title names the parts there are. */
+function AiNotesFold({ detail, ...rest }: Part) {
+    const o = detail.settings.options;
+    const summary = o.description ? latest(detail, "summary") : undefined;
+    const impact = o.description ? latest(detail, "impact") : undefined;
+    const rec = o.rootCause ? latest(detail, "root_cause") : undefined;
+    const cause = o.rootCause ? (detail.rootCause ?? (rec ? str(rec.value.hypothesis) : null)) : null;
+    const component = rec ? str(rec.value.component) : null;
+    const steps = o.rootCause ? [...new Set([...detail.plan.nextSteps, ...list(latest(detail, "investigation")?.value.steps)])] : [];
+    const parts = [summary && "summary", impact && "impact", cause && "likely cause", steps.length > 0 && "next steps"].filter((x) => typeof x === "string");
+    if (!parts.length) return null;
+    const title = and(parts);
+    return (
+        <Fold title={title[0]!.toUpperCase() + title.slice(1)}>
+            {summary && (
+                <AiNote rec={summary} {...rest}>
+                    <h3 className="bug-sub">Summary</h3>
+                    <p>{str(summary.value.text)}</p>
+                </AiNote>
+            )}
+            {impact && (
+                <AiNote rec={impact} {...rest}>
+                    <h3 className="bug-sub">Impact</h3>
+                    <p>{str(impact.value.text)}</p>
+                    {list(impact.value.areas).length > 0 && <p className="t-meta">Areas: {list(impact.value.areas).join(", ")}</p>}
+                </AiNote>
+            )}
+            {cause && (
+                <>
+                    <div className="row">
+                        <h3 className="bug-sub">Likely cause</h3>
+                        <Badge tone="info">Assistance only</Badge>
                     </div>
-                )}
-                {impact && (
-                    <AiNote rec={impact} {...rest}>
-                        <h3 className="bug-sub">Impact</h3>
-                        <p>{str(impact.value.text)}</p>
-                        {list(impact.value.areas).length > 0 && <p className="t-meta">Areas: {list(impact.value.areas).join(", ")}</p>}
-                    </AiNote>
-                )}
-            </div>
-        </Section>
+                    {rec ? (
+                        <AiNote rec={rec} {...rest}>
+                            <p>{cause}</p>
+                            {component && <p className="t-meta">Component: {component}</p>}
+                        </AiNote>
+                    ) : (
+                        <p>{cause}</p>
+                    )}
+                </>
+            )}
+            {steps.length > 0 && (
+                <>
+                    <h3 className="bug-sub">Next steps</h3>
+                    <ol className="bug-steps">
+                        {steps.map((s) => (
+                            <li key={s}>{s}</li>
+                        ))}
+                    </ol>
+                </>
+            )}
+        </Fold>
     );
 }
 
@@ -360,7 +402,11 @@ const LEAD = {
     rules: { suggests: "The triage rules suggest ", agrees: "The triage rules agree: ", set: "Set by the triage rules: " },
 } as const;
 
-function ResultSection({ detail, can, busy, decide }: Part) {
+/**
+ * The first card: the bug's severity, priority and category in one line, why, and any AI suggestion still to decide. The reasons for each
+ * value and the controls to change one are folded.
+ */
+function VerdictSection({ detail, can, busy, decide }: Part) {
     const o = detail.settings.options;
     // A choice is sent only with Change: an arrow key on a closed select changes its value, and must not record a decision.
     const [picks, setPicks] = useState<Record<string, string>>({});
@@ -401,219 +447,231 @@ function ResultSection({ detail, can, busy, decide }: Part) {
             recText: pri ? str(pri.value.priority) : null,
             extra:
                 pri && list(pri.value.factors).length ? (
-                    <ul className="bullets t-meta">
-                        {list(pri.value.factors).map((f) => (
-                            <li key={f}>{f}</li>
-                        ))}
-                    </ul>
+                    <Disclosure label="How the priority was worked out">
+                        <ul className="bullets t-meta">
+                            {list(pri.value.factors).map((f) => (
+                                <li key={f}>{f}</li>
+                            ))}
+                        </ul>
+                    </Disclosure>
                 ) : null,
         },
     ].filter((c) => !!c);
+    type Col = (typeof cols)[number];
+    const note = (c: Col) =>
+        c.rec &&
+        c.recText && (
+            <AiNote rec={c.rec} can={can} busy={busy} decide={decide} agrees={c.recValue === c.value} set={c.recValue === c.value && c.runSet}>
+                <p>
+                    {/* A recommendation without a model was decided by the triage rules, not the AI. A value the run wrote itself was set, not agreed with. */}
+                    {LEAD[c.rec.model === null ? "rules" : "ai"][c.recValue !== c.value ? "suggests" : c.runSet ? "set" : "agrees"]}
+                    {c.recValue !== c.value && `${c.label.toLowerCase()} `}
+                    <strong>{c.recText}</strong>
+                </p>
+                {c.extra}
+            </AiNote>
+        );
+    // A suggestion that would change something and can still be decided stays in sight; every other note is under the value it explains.
+    const open = cols.filter((c) => c.rec?.state === "proposed" && c.recText && c.recValue !== c.value && (can.has("ACCEPT_RECOMMENDATION") || can.has("REJECT_RECOMMENDATION")));
+    const title = [
+        o.severity && detail.severity && `${SEVERITY_WORDS[detail.severity]} severity`,
+        o.priority && detail.priority && `priority ${detail.priority}`,
+        o.category && detail.category && `category ${CATEGORY_WORDS[detail.category]}`,
+    ]
+        .filter(Boolean)
+        .join(", ");
+    const names = (xs: Col[]) => and(xs.map((c) => c.label.toLowerCase()));
+    const byRun = cols.filter((c) => c.value && c.runSet);
+    const byPeople = cols.filter((c) => c.value && !c.runSet);
+    const why = [sev, pri, cls].find((r) => r?.rationale && cols.some((c) => c.rec === r && c.recValue === c.value))?.rationale;
+    // Approve waits for a value nobody suggested: its control is in sight.
+    const needed = cols.some((c) => can.has(c.action) && !open.includes(c) && (detail.approveMissing as string[]).includes(c.label.toLowerCase()));
+    const mayChange = cols.some((c) => can.has(c.action));
     return (
-        <Section title="Category, severity and priority">
-            <div className="bug-triple">
-                {cols.map((c) => (
-                    <div key={c.label} className="bug-cell" data-column={c.label}>
-                        <h3 className="bug-sub">{c.label}</h3>
-                        <p className="bug-value">{word(c.value) ?? "Not set"}</p>
-                        {c.rec && c.recText && (
-                            <AiNote rec={c.rec} can={can} busy={busy} decide={decide} agrees={c.recValue === c.value} set={c.recValue === c.value && c.runSet}>
-                                <p>
-                                    {/* A recommendation without a model was decided by the triage rules, not the AI. A value the run wrote itself was set, not agreed with. */}
-                                    {LEAD[c.rec.model === null ? "rules" : "ai"][c.recValue !== c.value ? "suggests" : c.runSet ? "set" : "agrees"]}
-                                    <strong>{c.recText}</strong>
-                                </p>
-                                {c.extra}
-                            </AiNote>
-                        )}
-                        {can.has(c.action) && (
-                            <div className="field">
-                                <label className="label" htmlFor={`bug-change-${c.action}`}>
-                                    Change {c.label.toLowerCase()}
-                                </label>
-                                <div className="bug-change">
-                                    <select id={`bug-change-${c.action}`} className="input" value={picks[c.action] || c.value || ""} disabled={busy} onChange={(e) => setPicks((p) => ({ ...p, [c.action]: e.target.value }))}>
-                                        <option value="" disabled>
-                                            Choose
-                                        </option>
-                                        {c.options.map(([v, w]) => (
-                                            <option key={v} value={v}>
-                                                {w}
-                                            </option>
-                                        ))}
-                                    </select>
-                                    <Button
-                                        disabled={busy || !picks[c.action] || picks[c.action] === c.value}
-                                        onClick={() => void decide({ action: c.action, value: picks[c.action] }).then((ok) => ok && setPicks((p) => ({ ...p, [c.action]: "" })))}
-                                    >
-                                        Change
-                                    </Button>
-                                </div>
+        <Section title={title ? title[0]!.toUpperCase() + title.slice(1) : `No ${names(cols)} yet`}>
+            {why && <p>{why}</p>}
+            {!detail.analysed ? (
+                <p>AI triage has not analysed this bug yet.</p>
+            ) : (
+                <p className="t-meta">
+                    {[
+                        byRun.length > 0 && `Set by AI triage: ${names(byRun)}.`,
+                        byPeople.length > 0 && `From the report or a person: ${names(byPeople)}.`,
+                        detail.changed && "The bug's text changed since then: run AI triage again.",
+                    ]
+                        .filter(Boolean)
+                        .join(" ")}
+                </p>
+            )}
+            {open.map((c) => (
+                <div key={c.label} data-suggestion={c.label}>
+                    {note(c)}
+                </div>
+            ))}
+            {(mayChange || cols.some((c) => c.rec && !open.includes(c))) && (
+                <Disclosure label={!mayChange ? "Reasons" : detail.analysed ? "Reasons, or change a value" : "Set a value"} defaultOpen={needed}>
+                    <div className="bug-triple">
+                        {cols.map((c) => (
+                            <div key={c.label} className="bug-cell" data-column={c.label}>
+                                <h3 className="bug-sub">{c.label}</h3>
+                                <p className="bug-value">{word(c.value) ?? "Not set"}</p>
+                                {!open.includes(c) && note(c)}
+                                {can.has(c.action) && (
+                                    <div className="field">
+                                        <label className="label" htmlFor={`bug-change-${c.action}`}>
+                                            Change {c.label.toLowerCase()}
+                                        </label>
+                                        <div className="bug-change">
+                                            <select id={`bug-change-${c.action}`} className="input" value={picks[c.action] || c.value || ""} disabled={busy} onChange={(e) => setPicks((p) => ({ ...p, [c.action]: e.target.value }))}>
+                                                <option value="" disabled>
+                                                    Choose
+                                                </option>
+                                                {c.options.map(([v, w]) => (
+                                                    <option key={v} value={v}>
+                                                        {w}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                            <Button
+                                                disabled={busy || !picks[c.action] || picks[c.action] === c.value}
+                                                onClick={() => void decide({ action: c.action, value: picks[c.action] }).then((ok) => ok && setPicks((p) => ({ ...p, [c.action]: "" })))}
+                                            >
+                                                Change
+                                            </Button>
+                                        </div>
+                                    </div>
+                                )}
                             </div>
-                        )}
+                        ))}
                     </div>
-                ))}
-            </div>
+                </Disclosure>
+            )}
         </Section>
     );
 }
 
 const MATCHES_PER_PAGE = 3;
 
-function DuplicateSection({ detail, projectId, can, busy, decide }: Part & { projectId: string }) {
+function DuplicateFold({ detail, projectId, can, busy, decide }: Part & { projectId: string }) {
     const [wanted, setPage] = useState(1);
     const pages = Math.max(1, Math.ceil(detail.matches.length / MATCHES_PER_PAGE));
     const page = Math.min(wanted, pages);
+    const toDecide = detail.matches.filter((m) => m.state === "proposed" && m.kind !== "related" && m.kind !== "independent").length;
+    const elsewhere = detail.seenElsewhere.length;
+    // Duplicates are looked for only when AI triage analyses the bug (triage/analyse.ts).
+    if (!detail.duplicateOf && !detail.matches.length && !elsewhere) return <p className="t-meta bug-none">{detail.analysed ? "No duplicates found." : "Duplicates: not checked yet. AI triage looks for them when it analyses this bug."}</p>;
+    const pair = detail.matches.some((m) => (m.kind === "exact" || m.kind === "likely") && m.state !== "rejected");
+    const may = can.has("ACCEPT_MATCH") || can.has("REJECT_MATCH");
     return (
-        <Section title="Duplicate detection">
-            <div className="stack-sm">
-                {detail.duplicateOf && (
-                    <p>
-                        This bug is a duplicate of <a href={bugHref(projectId, detail.duplicateOf.id)}>{detail.duplicateOf.ref}</a>.
-                    </p>
-                )}
-                {detail.matches.length ? (
-                    <ul className="list bug-items">
-                        {detail.matches.slice((page - 1) * MATCHES_PER_PAGE, page * MATCHES_PER_PAGE).map((m) => (
-                            <li key={m.id} className="bug-item" data-match={m.id}>
-                                <div>
-                                    <a href={bugHref(projectId, m.candidate.id)}>{m.candidate.ref}</a> {m.candidate.title} <span className="t-meta">({STATUS_WORDS[m.candidate.status]})</span>
-                                </div>
+        <Fold
+            title={detail.duplicateOf ? `Duplicate of ${detail.duplicateOf.ref}` : detail.matches.length ? `${pair ? "Possible duplicates" : "Related bugs"} (${detail.matches.length})` : "Seen in other projects"}
+            note={[toDecide > 0 && may && `${toDecide} to decide`, detail.matches.length > 0 && elsewhere > 0 && `${elsewhere} in other projects`].filter(Boolean).join(", ")}
+            open={toDecide > 0 && may}
+        >
+            {detail.duplicateOf && (
+                <p>
+                    This bug is a duplicate of <a href={bugHref(projectId, detail.duplicateOf.id)}>{detail.duplicateOf.ref}</a>.
+                </p>
+            )}
+            {detail.matches.length > 0 && (
+                <ul className="list bug-items">
+                    {detail.matches.slice((page - 1) * MATCHES_PER_PAGE, page * MATCHES_PER_PAGE).map((m) => (
+                        <li key={m.id} className="bug-item" data-match={m.id}>
+                            <div>
+                                <a href={bugHref(projectId, m.candidate.id)}>{m.candidate.ref}</a> {m.candidate.title} <span className="t-meta">({STATUS_WORDS[m.candidate.status]})</span>
+                            </div>
+                            <div className="row">
+                                <Badge tone={m.kind === "exact" || m.kind === "likely" ? "warning" : "neutral"}>{MATCH_WORDS[m.kind]}</Badge>
+                                <span className="t-meta">{[m.method === "ai" ? "Found by AI" : "Found by the system", pct(m.confidence)].filter(Boolean).join(", ")}</span>
+                                {m.state === "accepted" && <Badge tone="success">Accepted</Badge>}
+                                {m.state === "rejected" && <Badge>Rejected</Badge>}
+                            </div>
+                            {m.explanation && <p className="t-secondary">{m.explanation}</p>}
+                            {m.signals.length > 0 && <p className="t-meta">{m.signals.join(", ")}</p>}
+                            {m.state === "proposed" && (can.has("ACCEPT_MATCH") || can.has("REJECT_MATCH")) && (
                                 <div className="row">
-                                    <Badge tone={m.kind === "exact" || m.kind === "likely" ? "warning" : "neutral"}>{MATCH_WORDS[m.kind]}</Badge>
-                                    <span className="t-meta">{[m.method === "ai" ? "Found by AI" : "Found by the system", pct(m.confidence)].filter(Boolean).join(", ")}</span>
-                                    {m.state === "accepted" && <Badge tone="success">Accepted</Badge>}
-                                    {m.state === "rejected" && <Badge>Rejected</Badge>}
+                                    {can.has("ACCEPT_MATCH") && (m.kind === "exact" || m.kind === "likely") && (
+                                        <Button size="sm" variant="primary" disabled={busy} onClick={() => void decide({ action: "ACCEPT_MATCH", matchId: m.id })}>
+                                            Accept, mark as duplicate
+                                        </Button>
+                                    )}
+                                    {can.has("REJECT_MATCH") && (
+                                        <Button size="sm" disabled={busy} onClick={() => void decide({ action: "REJECT_MATCH", matchId: m.id })}>
+                                            Reject
+                                        </Button>
+                                    )}
                                 </div>
-                                {m.explanation && <p className="t-secondary">{m.explanation}</p>}
-                                {m.signals.length > 0 && <p className="t-meta">{m.signals.join(", ")}</p>}
-                                {m.state === "proposed" && (can.has("ACCEPT_MATCH") || can.has("REJECT_MATCH")) && (
-                                    <div className="row">
-                                        {can.has("ACCEPT_MATCH") && (m.kind === "exact" || m.kind === "likely") && (
-                                            <Button size="sm" variant="primary" disabled={busy} onClick={() => void decide({ action: "ACCEPT_MATCH", matchId: m.id })}>
-                                                Accept, mark as duplicate
-                                            </Button>
-                                        )}
-                                        {can.has("REJECT_MATCH") && (
-                                            <Button size="sm" disabled={busy} onClick={() => void decide({ action: "REJECT_MATCH", matchId: m.id })}>
-                                                Reject
-                                            </Button>
-                                        )}
-                                    </div>
-                                )}
+                            )}
+                        </li>
+                    ))}
+                </ul>
+            )}
+            {pages > 1 && (
+                <nav className="row" aria-label="Pages of matches">
+                    {page > 1 && (
+                        <Button size="sm" icon={ChevronLeft} onClick={() => setPage(page - 1)}>
+                            Previous
+                        </Button>
+                    )}
+                    <span className="t-meta">{`Page ${page} of ${pages}`}</span>
+                    {page < pages && (
+                        <Button size="sm" icon={ChevronRight} onClick={() => setPage(page + 1)}>
+                            Next
+                        </Button>
+                    )}
+                </nav>
+            )}
+            {detail.seenElsewhere.length > 0 && (
+                <>
+                    {detail.matches.length > 0 && <h3 className="bug-sub">Seen in other projects</h3>}
+                    <ul className="bullets">
+                        {detail.seenElsewhere.map((s) => (
+                            <li key={s.bugId}>
+                                {s.projectName}: <a href={bugHref(s.projectId, s.bugId)}>{s.ref}</a> {s.title} <span className="t-meta">({STATUS_WORDS[s.status]})</span>
                             </li>
                         ))}
                     </ul>
-                ) : (
-                    // Duplicates are looked for only when AI triage analyses the bug (triage/analyse.ts).
-                    !detail.duplicateOf && <p>{detail.analysed ? "No duplicates found." : "Not checked yet. AI triage looks for duplicates when it analyses this bug."}</p>
-                )}
-                {pages > 1 && (
-                    <nav className="row" aria-label="Pages of matches">
-                        {page > 1 && (
-                            <Button size="sm" icon={ChevronLeft} onClick={() => setPage(page - 1)}>
-                                Previous
-                            </Button>
-                        )}
-                        <span className="t-meta">{`Page ${page} of ${pages}`}</span>
-                        {page < pages && (
-                            <Button size="sm" icon={ChevronRight} onClick={() => setPage(page + 1)}>
-                                Next
-                            </Button>
-                        )}
-                    </nav>
-                )}
-                {detail.seenElsewhere.length > 0 && (
-                    <>
-                        <h3 className="bug-sub">Seen in other projects</h3>
-                        <ul className="bullets">
-                            {detail.seenElsewhere.map((s) => (
-                                <li key={s.bugId}>
-                                    {s.projectName}: <a href={bugHref(s.projectId, s.bugId)}>{s.ref}</a> {s.title} <span className="t-meta">({STATUS_WORDS[s.status]})</span>
-                                </li>
-                            ))}
-                        </ul>
-                    </>
-                )}
-            </div>
-        </Section>
+                </>
+            )}
+        </Fold>
     );
 }
 
-function AssignmentSection({ detail, team, loading, can, busy, decide }: Part & { team: Person[]; loading: boolean }) {
+/** Who fixes it: the person, the AI's suggestion while nobody is chosen, and the control to choose. */
+function Assignment({ detail, team, loading, can, busy, decide }: Part & { team: Person[]; loading: boolean }) {
     const id = useId();
     const [pick, setPick] = useState(detail.assignee?.id ?? "");
     useEffect(() => setPick(detail.assignee?.id ?? ""), [detail.assignee?.id]);
     const s = detail.suggestedAssignee;
-    const mayAssign = can.has("ASSIGN");
-    return (
-        <Section title="Developer assignment">
-            <div className="stack-sm">
-                <p className="bug-value">{detail.assignee ? detail.assignee.name : "Not assigned yet."}</p>
-                {s && (
-                    <div className="ai-note">
-                        <p>
-                            AI suggests <strong>{s.name}</strong>
-                        </p>
-                        <p className="t-secondary">{s.reason}</p>
-                        {mayAssign && s.id !== detail.assignee?.id && (
-                            <div className="row">
-                                <Button size="sm" variant="primary" disabled={busy} onClick={() => void decide({ action: "ASSIGN", assigneeId: s.id })}>
-                                    Assign suggested
-                                </Button>
-                            </div>
-                        )}
-                    </div>
-                )}
-                {!loading && team.length === 0 ? (
-                    <p className="t-secondary">{NO_MEMBERS}</p>
-                ) : (
-                    mayAssign && (
-                        <div className="bug-assign">
-                            <div className="field">
-                                <label htmlFor={id}>Assign to</label>
-                                <PersonSelect id={id} team={team} value={pick} disabled={busy} onChange={setPick} />
-                            </div>
-                            <Button disabled={busy || !pick || pick === detail.assignee?.id} onClick={() => void decide({ action: "ASSIGN", assigneeId: pick })}>
-                                Assign
-                            </Button>
-                        </div>
-                    )
-                )}
+    const choose = (
+        <div className="bug-assign">
+            <div className="field">
+                <label htmlFor={id}>Assign to</label>
+                <PersonSelect id={id} team={team} value={pick} disabled={busy} onChange={setPick} />
             </div>
-        </Section>
+            <Button disabled={busy || !pick || pick === detail.assignee?.id} onClick={() => void decide({ action: "ASSIGN", assigneeId: pick })}>
+                Assign
+            </Button>
+        </div>
     );
-}
-
-function RootCauseSection({ detail, ...rest }: Part) {
-    const rec = latest(detail, "root_cause");
-    const inv = latest(detail, "investigation");
-    const cause = detail.rootCause ?? (rec ? str(rec.value.hypothesis) : null);
-    const component = rec ? str(rec.value.component) : null;
-    const steps = [...new Set([...detail.plan.nextSteps, ...(inv ? list(inv.value.steps) : [])])];
     return (
-        <Section title="Root cause analysis" extra={<Badge tone="info">Assistance only</Badge>}>
-            <div className="stack-sm">
-                {rec ? (
-                    <AiNote rec={rec} {...rest}>
-                        <p>{cause}</p>
-                        {component && <p className="t-meta">Component: {component}</p>}
-                    </AiNote>
-                ) : (
-                    <p>{cause ?? "Not analysed yet."}</p>
-                )}
-                {steps.length > 0 && (
-                    <>
-                        <h3 className="bug-sub">Next steps</h3>
-                        <ol className="bug-steps">
-                            {steps.map((s) => (
-                                <li key={s}>{s}</li>
-                            ))}
-                        </ol>
-                    </>
-                )}
-            </div>
-        </Section>
+        <div className="stack-sm">
+            <p>{detail.assignee ? `Assigned to ${detail.assignee.name}` : "Nobody is assigned yet."}</p>
+            {can.has("ASSIGN") && s && s.id !== detail.assignee?.id && (
+                <div className="ai-note">
+                    <p>
+                        AI suggests <strong>{s.name}</strong>
+                    </p>
+                    <p className="t-secondary">{s.reason}</p>
+                    <div className="row">
+                        <Button size="sm" disabled={busy} onClick={() => void decide({ action: "ASSIGN", assigneeId: s.id })}>
+                            Assign suggested
+                        </Button>
+                    </div>
+                </div>
+            )}
+            {can.has("ASSIGN") && !loading && team.length === 0 ? <p className="t-secondary">{NO_MEMBERS}</p> : can.has("ASSIGN") && (detail.assignee ? <Disclosure label="Assign someone else">{choose}</Disclosure> : choose)}
+        </div>
     );
 }
 
@@ -635,34 +693,37 @@ function Folded<T>({ items, children }: { items: T[]; children: (shown: T[]) => 
     );
 }
 
-function HistorySection({ detail, projectId, names }: { detail: BugDetail; projectId: string; names: Map<string, string> }) {
+function HistoryFold({ detail, projectId, names }: { detail: BugDetail; projectId: string; names: Map<string, string> }) {
     const { signals } = detail.history;
+    const last = detail.decisions[0];
+    if (!signals.length && !detail.retestRounds.length && !last) return <p className="t-meta bug-none">No history yet.</p>;
     return (
-        <Section title="History">
-            <div className="stack-sm">
-                {signals.length ? (
-                    <Folded items={signals}>
-                        {(shown) => (
-                            <ul className="bullets">
-                                {shown.map((s, i) => (
-                                    <li key={i}>
-                                        {s.text}
-                                        {s.refs.map((r) => (
-                                            <span key={r.id}>
-                                                {" "}
-                                                <a href={bugHref(projectId, r.id)}>{r.ref}</a>
-                                            </span>
-                                        ))}
-                                    </li>
-                                ))}
-                            </ul>
-                        )}
-                    </Folded>
-                ) : (
-                    <p>No earlier signs of this problem.</p>
-                )}
-                <h3 className="bug-sub">Retest rounds</h3>
-                {detail.retestRounds.length ? (
+        <Fold
+            title="History"
+            note={[signals.length > 0 && `${signals.length === 1 ? "1 earlier sign" : `${signals.length} earlier signs`} of this problem`, last && `Last: ${decisionSentence(last, names)}${last.actor ? `, ${last.actor.name}` : ""}, ${relativeTime(last.createdAt)}`].filter(Boolean).join(". ")}
+        >
+            {signals.length > 0 && (
+                <Folded items={signals}>
+                    {(shown) => (
+                        <ul className="bullets">
+                            {shown.map((s, i) => (
+                                <li key={i}>
+                                    {s.text}
+                                    {s.refs.map((r) => (
+                                        <span key={r.id}>
+                                            {" "}
+                                            <a href={bugHref(projectId, r.id)}>{r.ref}</a>
+                                        </span>
+                                    ))}
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                </Folded>
+            )}
+            {detail.retestRounds.length > 0 && (
+                <>
+                    <h3 className="bug-sub">Retest rounds</h3>
                     <div className="bug-table-wrap">
                         <table className="bug-table">
                             <thead>
@@ -689,11 +750,11 @@ function HistorySection({ detail, projectId, names }: { detail: BugDetail; proje
                             </tbody>
                         </table>
                     </div>
-                ) : (
-                    <p className="t-secondary">Not sent for retest yet.</p>
-                )}
-                <h3 className="bug-sub">Decision history</h3>
-                {detail.decisions.length ? (
+                </>
+            )}
+            {last && (
+                <>
+                    <h3 className="bug-sub">Decision history</h3>
                     <Folded items={detail.decisions}>
                         {(shown) => (
                             <ol className="list bug-log">
@@ -710,21 +771,19 @@ function HistorySection({ detail, projectId, names }: { detail: BugDetail; proje
                             </ol>
                         )}
                     </Folded>
-                ) : (
-                    <p className="t-secondary">No decisions yet.</p>
-                )}
-            </div>
-        </Section>
+                </>
+            )}
+        </Fold>
     );
 }
 
 const JIRA_KEY = /^[A-Z][A-Z0-9_]+-\d+$/;
 
-function JiraSection({ detail, can, busy, act, projectId, bugId }: { detail: BugDetail; can: boolean; busy: boolean; act: (call: () => Promise<BugDetail>, report: (m: string | null) => void) => Promise<void>; projectId: string; bugId: string }) {
+function JiraFold({ detail, can, busy, act, projectId, bugId }: { detail: BugDetail; can: boolean; busy: boolean; act: (call: () => Promise<BugDetail>, report: (m: string | null) => void) => Promise<void>; projectId: string; bugId: string }) {
     const id = useId();
     const [key, setKey] = useState("");
     const [bad, setBad] = useState(false);
-    // Jira's refusals stay in this section, where a phone reader is looking.
+    // Jira's refusals stay in this part, where a phone reader is looking.
     const [problem, setProblem] = useState<string | null>(null);
     const j = detail.jira;
     const link = (e: FormEvent) => {
@@ -734,80 +793,77 @@ function JiraSection({ detail, can, busy, act, projectId, bugId }: { detail: Bug
         setBad(false);
         act(() => triageApi.jiraLink(projectId, bugId, k), setProblem).then(() => setKey(""), () => undefined);
     };
+    if (!j && !can) return <p className="t-meta bug-none">Not linked to Jira.</p>;
     return (
-        <Section title="Jira">
-            <div className="stack-sm">
-                {j ? (
-                    <dl className="bug-facts">
-                        <div>
-                            <dt>Issue</dt>
-                            <dd>
-                                {j.url ? (
-                                    <a href={j.url} target="_blank" rel="noreferrer">
-                                        {j.key} <ExternalLink size={14} aria-label="opens in a new tab" />
-                                    </a>
-                                ) : (
-                                    j.key
-                                )}
-                            </dd>
-                        </div>
-                        <div>
-                            <dt>Status</dt>
-                            <dd>{j.status ?? "Not checked yet"}</dd>
-                        </div>
-                        {j.checkedAt && (
-                            <div>
-                                <dt>Checked</dt>
-                                <dd>{relativeTime(j.checkedAt)}</dd>
-                            </div>
-                        )}
-                        {j.error && (
-                            <div>
-                                <dt>Problem</dt>
-                                <dd className="error-text">{j.error}</dd>
-                            </div>
-                        )}
-                    </dl>
-                ) : (
-                    <p className="t-secondary">Not linked to Jira.</p>
-                )}
-                {problem && (
-                    <p className="error-text" role="alert">
-                        {problem}
-                    </p>
-                )}
-                {can && (
-                    <div className="row bug-jira-actions">
-                        {j ? (
-                            <Button disabled={busy} onClick={() => void act(() => triageApi.jiraRefresh(projectId, bugId), setProblem).catch(() => undefined)}>
-                                Check status
-                            </Button>
-                        ) : (
-                            <>
-                                <Button disabled={busy} onClick={() => void act(() => triageApi.jiraCreate(projectId, bugId), setProblem).catch(() => undefined)}>
-                                    Create Jira issue
-                                </Button>
-                                <form className="bug-jira-link" onSubmit={link} noValidate>
-                                    <div className="field">
-                                        <label htmlFor={id}>Jira key</label>
-                                        <input id={id} className="input" value={key} placeholder="ABC-123" aria-invalid={bad || undefined} aria-describedby={bad ? `${id}-err` : undefined} onChange={(e) => setKey(e.target.value)} />
-                                    </div>
-                                    <Button type="submit" disabled={busy}>
-                                        Link existing
-                                    </Button>
-                                    {/* After the button, so the message wraps below the row instead of moving the input. */}
-                                    {bad && (
-                                        <span id={`${id}-err`} className="error-text bug-jira-error" role="alert">
-                                            Enter a Jira key like ABC-123.
-                                        </span>
-                                    )}
-                                </form>
-                            </>
-                        )}
+        <Fold title="Jira" note={j ? `${j.key}, ${j.error ? "could not be checked" : (j.status ?? "status not checked yet")}` : "Not linked"}>
+            {j && (
+                <dl className="bug-facts">
+                    <div>
+                        <dt>Issue</dt>
+                        <dd>
+                            {j.url ? (
+                                <a href={j.url} target="_blank" rel="noreferrer">
+                                    {j.key} <ExternalLink size={14} aria-label="opens in a new tab" />
+                                </a>
+                            ) : (
+                                j.key
+                            )}
+                        </dd>
                     </div>
-                )}
-            </div>
-        </Section>
+                    <div>
+                        <dt>Status</dt>
+                        <dd>{j.status ?? "Not checked yet"}</dd>
+                    </div>
+                    {j.checkedAt && (
+                        <div>
+                            <dt>Checked</dt>
+                            <dd>{relativeTime(j.checkedAt)}</dd>
+                        </div>
+                    )}
+                    {j.error && (
+                        <div>
+                            <dt>Problem</dt>
+                            <dd className="error-text">{j.error}</dd>
+                        </div>
+                    )}
+                </dl>
+            )}
+            {problem && (
+                <p className="error-text" role="alert">
+                    {problem}
+                </p>
+            )}
+            {can && (
+                <div className="row bug-jira-actions">
+                    {j ? (
+                        <Button disabled={busy} onClick={() => void act(() => triageApi.jiraRefresh(projectId, bugId), setProblem).catch(() => undefined)}>
+                            Check status
+                        </Button>
+                    ) : (
+                        <>
+                            <Button disabled={busy} onClick={() => void act(() => triageApi.jiraCreate(projectId, bugId), setProblem).catch(() => undefined)}>
+                                Create Jira issue
+                            </Button>
+                            <form className="bug-jira-link" onSubmit={link} noValidate>
+                                <div className="field">
+                                    <label htmlFor={id}>Jira key</label>
+                                    <input id={id} className="input" value={key} placeholder="ABC-123" aria-invalid={bad || undefined} aria-describedby={bad ? `${id}-err` : undefined} onChange={(e) => setKey(e.target.value)} />
+                                </div>
+                                <Button type="submit" disabled={busy}>
+                                    Link existing
+                                </Button>
+                                {/* After the button, so the message wraps below the row instead of moving the input. */}
+                                {bad && (
+                                    <span id={`${id}-err`} className="error-text bug-jira-error" role="alert">
+                                        Enter a Jira key like ABC-123.
+                                    </span>
+                                )}
+                            </form>
+                        </>
+                    )}
+                </div>
+            )}
+        </Fold>
     );
 }
 
@@ -815,7 +871,7 @@ function DecisionBar({ detail, team, busy, failure, decide }: { detail: BugDetai
     const [ask, setAsk] = useState<DecisionAction | null>(null);
     const actions = BAR.filter(([a]) => detail.allowedActions.includes(a));
     const missing = detail.approveMissing;
-    // On a phone the bar is not sticky, so a refusal of a control higher up would sit unseen at the page's end: bring it into view.
+    // A refusal of a control further down the page would sit unseen up here: bring it into view.
     const failureRef = useRef<HTMLParagraphElement>(null);
     useEffect(() => {
         if (failure) failureRef.current?.scrollIntoView({ block: "nearest" });

@@ -196,8 +196,8 @@ describe("Security (reports-7)", () => {
             runs: 1, findings: [], counts: { critical: 0, high: 0, medium: 0, low: 1, notVerified: 0 },
             checks: [
                 item({ testId: "s1", result: "passed" }),
-                item({ testId: "s2", result: "problem", severity: "low", problems: [{ severity: "low", text: "Referrer-Policy is missing." }], reason: "x" }),
-                item({ testId: "s3", result: "problem", severity: "low", problems: [{ severity: "low", text: "A." }], dismissed: "Ana: not a bug" }),
+                item({ testId: "s2", result: "problem", severity: "low", problems: [{ severity: "low", title: "Full page addresses may leak", where: ["/"], text: "Referrer-Policy is missing." }], reason: "x" }),
+                item({ testId: "s3", result: "problem", severity: "low", problems: [{ severity: "low", title: "A", where: [], text: "A." }], dismissed: "Ana: not a bug" }),
                 item({ testId: "s4", result: "not-run" }),
             ],
         };
@@ -206,10 +206,14 @@ describe("Security (reports-7)", () => {
     });
 
     it("a check that found more problems than its message lists says how many more", () => {
-        const problems = Array.from({ length: 5 }, (_, i) => ({ severity: "low", text: `Cookie c${i} has no Secure flag. Add Secure.` }));
+        const problems = Array.from({ length: 5 }, (_, i) => ({ severity: "low", title: `Cookie c${i} has no Secure flag`, where: [] as string[], text: `Cookie c${i} has no Secure flag. Add Secure.` }));
         const reason = `Security check failed: 8 cookies without flags\n${problems.map((p) => `- [low] ${p.text}`).join("\n")}\n- ...and 3 more`;
         const o = { runs: 1, findings: [], counts: { critical: 0, high: 0, medium: 0, low: 5, notVerified: 0 }, checks: [item({ testId: "s1", result: "problem", severity: "low", problems, reason })] };
-        const [f] = securitySections.findings(o as never, index());
+        const found = securitySections.findings(o as never, index());
+        const [f] = found;
+        // One finding per problem, and the rest is said once.
+        expect(found).toHaveLength(5);
+        expect(found.slice(1).flatMap((x) => texts(x.claims)).some((t) => /3 more/.test(t))).toBe(false);
         expect(texts(f!.claims).some((t) => /3 more/.test(t))).toBe(true);
     });
 });

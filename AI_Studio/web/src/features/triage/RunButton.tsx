@@ -1,8 +1,8 @@
 import "./bug-page.css";
-import { Play, RotateCcw, Square } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { MoreHorizontal, Play, RotateCcw, Square } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "../../api";
-import { Button } from "../../components/ui";
+import { Button, Disclosure, Menu, MenuItem } from "../../components/ui";
 import { duration, plural } from "../../lib/format";
 import { routes } from "../../lib/router";
 import { triageApi } from "./api";
@@ -10,7 +10,6 @@ import type { Run, TriageSummary } from "./types";
 
 const POLL_MS = 2000;
 const NO_RUN_PERMISSION = "You may not run AI triage in this project.";
-const NOTHING_NEW = "No new or changed bugs to analyse.";
 const NOTHING_OPEN = "No open bugs to analyse.";
 /** The most bugs one run analyses (src/platform/triage/run.ts RUN_CAP). */
 const RUN_CAP = 200;
@@ -29,8 +28,12 @@ function runFacts(run: Run): string {
         .join(", ");
 }
 
-/** "Run AI triage (N new)": starts a run on the person's own AI key, follows it every 2 s (with Stop), and tells the dashboard when it ends. */
-export function RunButton({ projectId, summary, onFinished }: { projectId: string; summary: TriageSummary; onFinished: () => void }) {
+/**
+ * The dashboard's actions: one main one, the page's others (children), and a menu for the rare ones. "Run AI triage (N new)" is the main
+ * one while bugs are new or changed, else `next`. A run uses the person's own AI key; it is followed every 2 s (with Stop), and the
+ * dashboard is told when it ends.
+ */
+export function RunButton({ projectId, summary, onFinished, next, children, menu }: { projectId: string; summary: TriageSummary; onFinished: () => void; next?: ReactNode; children?: ReactNode; menu?: (close: () => void) => ReactNode }) {
     const [run, setRun] = useState<Run | null>(summary.run);
     const [starting, setStarting] = useState(false);
     const [stopping, setStopping] = useState(false);
@@ -92,38 +95,63 @@ export function RunButton({ projectId, summary, onFinished }: { projectId: strin
     };
 
     const n = summary.newOrChanged;
-    const why = !summary.can.run ? NO_RUN_PERMISSION : n === 0 && !going ? NOTHING_NEW : undefined;
     const blocked = refusal ?? (run?.status === "blocked" || run?.status === "failed" ? { text: run.message ?? "The last run stopped.", keys: run.status === "blocked" } : null);
     const open = summary.openBugs;
     const allWhy = !summary.can.run ? NO_RUN_PERMISSION : open === 0 ? NOTHING_OPEN : undefined;
     const pct = run && run.total > 0 ? Math.round((run.done / run.total) * 100) : 0;
+    const ended = run && !going && run.status !== "blocked" && run.finishedAt ? run : null;
+    const facts = ended && runFacts(ended);
+    const result = ended?.status === "done" ? `Last run analysed ${ended.done} of ${plural(ended.total, "bug")}${ended.failed > 0 ? `, ${ended.failed} failed` : ""}` : "About the last run";
+    const offerRun = starting || going || (n > 0 && (summary.can.run || !next));
     return (
         <div className="triage-run" data-testid="triage-run">
-            <Button variant="primary" icon={Play} loading={starting || going} disabled={!!why} tip={why} onClick={() => void start()}>
-                {`Run AI triage (${n} new)`}
-            </Button>
-            {!going &&
-                (confirmAll ? (
-                    <div className="stack-sm" role="group" aria-label="Re-analyse all bugs">
-                        <p className="t-meta">
-                            {open > RUN_CAP
-                                ? `The AI analyses the ${RUN_CAP} open bugs analysed longest ago, of ${open.toLocaleString()}, again with its current instructions. Press again for the rest. Values a person set or accepted stay.`
-                                : `The AI analyses all ${plural(open, "open bug")} again with its current instructions. Values a person set or accepted stay.`}
-                        </p>
-                        <div className="row">
-                            <Button variant="primary" size="sm" loading={starting} onClick={() => void start(true)}>
-                                Re-analyse all
-                            </Button>
-                            <Button size="sm" onClick={() => setConfirmAll(false)}>
-                                Cancel
-                            </Button>
-                        </div>
-                    </div>
-                ) : (
-                    <Button icon={RotateCcw} disabled={!!allWhy || starting} tip={allWhy ?? "Analyses every open bug again, also those already analysed."} onClick={() => setConfirmAll(true)}>
-                        Re-analyse all bugs
+            <div className="row" data-testid="quick-actions">
+                {offerRun ? (
+                    <Button variant="primary" icon={Play} loading={starting || going} disabled={!summary.can.run} tip={summary.can.run ? undefined : NO_RUN_PERMISSION} onClick={() => void start()}>
+                        {`Run AI triage (${n} new)`}
                     </Button>
-                ))}
+                ) : (
+                    next
+                )}
+                {children}
+                {!going && (
+                    <Menu label="More" icon={MoreHorizontal}>
+                        {(close) => (
+                            <>
+                                <MenuItem
+                                    icon={RotateCcw}
+                                    disabled={!!allWhy || starting}
+                                    description={allWhy ?? "Every open bug again, also those already analysed."}
+                                    onClick={() => {
+                                        close();
+                                        setConfirmAll(true);
+                                    }}
+                                >
+                                    Re-analyse all bugs
+                                </MenuItem>
+                                {menu?.(close)}
+                            </>
+                        )}
+                    </Menu>
+                )}
+            </div>
+            {!going && confirmAll && (
+                <div className="stack-sm" role="group" aria-label="Re-analyse all bugs">
+                    <p className="t-meta">
+                        {open > RUN_CAP
+                            ? `The AI analyses the ${RUN_CAP} open bugs analysed longest ago, of ${open.toLocaleString()}, again with its current instructions. Press again for the rest. Values a person set or accepted stay.`
+                            : `The AI analyses all ${plural(open, "open bug")} again with its current instructions. Values a person set or accepted stay.`}
+                    </p>
+                    <div className="row">
+                        <Button variant="primary" size="sm" loading={starting} onClick={() => void start(true)}>
+                            Re-analyse all
+                        </Button>
+                        <Button size="sm" onClick={() => setConfirmAll(false)}>
+                            Cancel
+                        </Button>
+                    </div>
+                </div>
+            )}
             {going && run && (
                 <>
                     <div className="bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="AI triage progress">
@@ -156,24 +184,20 @@ export function RunButton({ projectId, summary, onFinished }: { projectId: strin
                     {run.live?.problem && <p className="t-meta run-problem">{`Last problem: ${run.live.problem}`}</p>}
                 </>
             )}
-            {!going && run?.status === "done" && (
-                <p className="t-meta">
-                    {`Last run analysed ${run.done} of ${plural(run.total, "bug")}`}
-                    {run.failed > 0 ? `, ${run.failed} failed` : ""}
-                </p>
-            )}
             {/* A run that took only RUN_CAP of the bugs says how many are left. */}
             {(going || run?.status === "done") && run && run.total > 0 && run.message && <p className="t-meta">{run.message}</p>}
             {!going && run?.status === "stopped" && <p className="t-meta">{run.message}</p>}
-            {!going && run && run.status !== "blocked" && run.finishedAt && (
-                <p className="t-meta" data-testid="run-facts">
-                    {runFacts(run)}
-                </p>
-            )}
             {blocked && (
                 <p className="error-text" role="alert">
                     {blocked.text} {blocked.keys && <a href={routes.aiKeys}>Open Settings, AI keys</a>}
                 </p>
+            )}
+            {facts && (
+                <Disclosure label={result}>
+                    <p className="t-meta" data-testid="run-facts">
+                        {facts}
+                    </p>
+                </Disclosure>
             )}
         </div>
     );

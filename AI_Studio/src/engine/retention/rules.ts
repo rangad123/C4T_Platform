@@ -306,6 +306,9 @@ const FAMILY_HEADS = [
 const START_HEADS = [
     PHONE_CRASH_PREFIX.trim(), PHONE_ANR_PREFIX.trim(), PHONE_SLOW_START_PREFIX.trim(), PHONE_A11Y_PREFIX.trim(),
     "Possible security issue:", OPEN_WITHOUT_CREDENTIALS, DOCUMENT_DISAGREES, DOCUMENTED_REFUSAL, "Server error:", "Visual change:", KNOWN_BUG_FIXED, "Flaky:", "Validation crashed:",
+    // A speed or load check that passed without measuring (latency.ts LATENCY_NOT_MEASURED, load.ts LOAD_NOT_MEASURED): without its head, a
+    // rate-limited call's few answers would read as a good timing.
+    "Speed check skipped:", "Speed check stopped:", "Load check skipped:", "The endpoint limits how often it can be called (HTTP 429)", "The confirmation run was stopped by an HTTP 429",
 ];
 const withExpired = (text: string) => (text.endsWith(DETAILS_EXPIRED) ? text : `${text}${/[:.]$/.test(text) ? " " : ". "}${DETAILS_EXPIRED}`);
 const TAG = /\[(critical|high|medium|low)\]/;

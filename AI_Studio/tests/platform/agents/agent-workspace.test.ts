@@ -357,23 +357,23 @@ describe("a card's headline is never stale (M6)", () => {
     it("a finished run: a result added or changed later, and a person's not a bug, show on the next read", async () => {
         const done = await run("COMPLETED");
         const home = await audit(done, "/", true);
-        expect(await headline()).toBe("1 page clean");
+        expect(await headline()).toBe("Nothing to fix, 1 page checked");
         // A result saved in the finished run (a check run again, a verification): the job itself does not change.
         const cart = await audit(done, "/cart", false);
-        expect(await headline()).toBe("1 page with issues, 1 clean");
+        expect(await headline()).toBe("1 thing to fix on 1 page, 2 pages checked");
         // A person marks the cart's issue not a bug.
         const store = new CandidateFindingStore(platform.sql);
         const t = platform.repo.getTest(cart)!;
         const failed = { status: "failed", failedStepIndex: 1, steps: [{ index: 1, title: "2", status: "failed", error: issues }], responses: [], error: issues } as unknown as ScriptRun;
         const { finding } = await store.upsert({ projectId: pid, jobId: done, testId: cart, finding: executionFinding({ id: t.id, title: t.title, spec: t.spec }, failed) });
-        expect(await headline()).toBe("1 page with issues, 1 clean");
+        expect(await headline()).toBe("1 thing to fix on 1 page, 2 pages checked");
         await tick();
         await store.transition(pid, finding.id, { to: "not_a_bug", by: "person", actor: { label: "Asha" }, reason: "Decorative." });
-        expect(await headline()).toBe("1 page clean, 1 dismissed");
+        expect(await headline()).toBe("Nothing to fix, 2 pages checked, 1 page marked not a bug");
         // A saved result that changes in place (same number of tests).
         await tick();
         platform.repo.updateTest(home, { validationStatus: "NEEDS_REVIEW", reason: issues });
-        expect(await headline()).toBe("1 page with issues, 1 dismissed");
+        expect(await headline()).toBe("1 thing to fix on 1 page, 2 pages checked, 1 page marked not a bug");
         // Another agent's card is not touched: UX has no runs.
         expect((await card("ux")).headline).toBeNull();
     });
@@ -382,13 +382,13 @@ describe("a card's headline is never stale (M6)", () => {
         const going = await run("GENERATING");
         expect((await card("accessibility")).status).toBe("running");
         await audit(going, "/about", true);
-        expect(await headline()).toBe("1 page with issues, 1 clean, 1 dismissed");
+        expect(await headline()).toBe("1 thing to fix on 1 page, 3 pages checked, 1 page marked not a bug");
         await audit(going, "/faq", true);
-        expect(await headline()).toBe("1 page with issues, 2 clean, 1 dismissed");
+        expect(await headline()).toBe("1 thing to fix on 1 page, 4 pages checked, 1 page marked not a bug");
         // The run finishes with one more result: still the newest word.
         await audit(going, "/help", false);
         platform.repo.setJobStatus(going, "COMPLETED");
-        expect(await headline()).toBe("2 pages with issues, 2 clean, 1 dismissed");
+        expect(await headline()).toBe("1 thing to fix on 2 pages, 5 pages checked, 1 page marked not a bug");
     });
 
     it("?agent= answers that agent's card alone, and none for an agent the project did not choose", async () => {
@@ -474,5 +474,37 @@ describe("a schedule and a runbook step belong to one agent (W3, D1)", () => {
         const failed = await until(pid, noneRun, (r) => r.finished);
         expect(failed.steps[0]).toMatchObject({ status: "failed", reason: "Choose which testing agent runs: the Accessibility Testing Agent or the UX Testing Agent." });
         expect(failed.steps[0].jobId ?? null).toBeNull();
+    });
+});
+
+describe("the project list", () => {
+    it("carries each agent's newest run with what its checks found, and whether a failed one saved results", async () => {
+        const pid = await project("Listed agents", ["agent"], ["api", "localization", "ux"]);
+        const appId = platform.repo.getLatestApplicationPublic(pid)!.id as string;
+        const run = async (agentId: string, status: "COMPLETED" | "PARTIALLY_COMPLETED" | "FAILED", error?: string) => {
+            const j = await platform.repo.createJob(pid, appId, { ...DEFAULT_JOB_OPTIONS, agentId: agentId as never });
+            platform.repo.setJobStatus(j.id, status, error);
+            await new Promise((r) => setTimeout(r, 5));
+            return j.id;
+        };
+        const summary = (jobId: string, total: number, review: number, failed: number) =>
+            platform.db.run(
+                "INSERT INTO run_summaries (job_id, project_id, mode, trigger_kind, job_status, finished_at, total, validated, needs_review, failed, flaky, pass_rate, results_json, diff_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                jobId, pid, "generate", "manual", "PARTIALLY_COMPLETED", new Date().toISOString(), total, total - review - failed, review, failed, 0, 50, "[]", "{}",
+            );
+        summary(await run("api", "PARTIALLY_COMPLETED"), 9, 9, 0);
+        summary(await run("api", "PARTIALLY_COMPLETED", "Details expired."), 39, 5, 1);
+        const l10n = await run("localization", "FAILED", "Worker lost");
+        await run("ux", "FAILED", "Worker lost");
+        platform.db.run("INSERT INTO artifacts (id, project_id, job_id, kind, path, created_at) VALUES (?,?,?,?,?,?)", "listed-l10n", pid, l10n, "l10n-report", "x/report.json", new Date().toISOString());
+
+        const want = [
+            { agentId: "ux", status: "FAILED", error: "Worker lost", checks: null, saved: false },
+            { agentId: "localization", status: "FAILED", error: "Worker lost", checks: null, saved: true },
+            { agentId: "api", status: "PARTIALLY_COMPLETED", error: "Details expired.", checks: { total: 39, found: 5, unclear: 1 }, saved: true },
+        ];
+        const listed = (rows: Array<{ id: string; latest_runs: unknown }>) => rows.find((r) => r.id === pid)!.latest_runs;
+        expect(listed((await call("GET", "/api/projects")).body)).toEqual(want);
+        expect(listed((await call("GET", "/api/projects?limit=100")).body.projects)).toEqual(want);
     });
 });

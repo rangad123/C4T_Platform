@@ -1,6 +1,6 @@
 /**
- * The agent report as a file (src/platform/reports/agent-report-html.ts): the order a reader needs (summary and verdict, key findings,
- * what to do next, the agent's sections, limitations, evidence, terms), the contents list, the citations as links to numbered evidence,
+ * The agent report as a file (src/platform/reports/agent-report-html.ts): first what a manager reads (the result, each problem once, what
+ * was checked, what was not), then the appendix (each problem's details and evidence, the agent's sections, other evidence, terms),
  * everything escaped, no script and no embedded screenshot, and the file name. The web's copy of the model's types matches the server's.
  */
 import fs from "node:fs";
@@ -23,34 +23,53 @@ const at = (html: string, s: string) => {
 describe("renderAgentReportHtml", () => {
     const html = renderAgentReportHtml(sampleReport());
 
-    it("puts the verdict and summary first, then key findings, what to do next, the sections, limitations, evidence and terms", () => {
-        const order = ['id="summary"', 'aria-label="Contents"', 'id="findings"', 'id="next"', 'id="s-scope"', 'id="s-api-endpoints"', 'id="s-appendix-calls"', 'id="limits"', 'id="evidence"', 'id="glossary"'].map((s) => at(html, s));
+    it("puts the result first, then the problems, what was checked and what was not, and everything else in the appendix", () => {
+        const order = ['id="summary"', 'id="findings"', 'id="next"', 'id="s-scope"', 'id="limits"', 'class="appendix"', 'aria-label="Contents"', 'id="details"', 'id="s-api-endpoints"', 'id="s-appendix-calls"', 'id="missing"', 'id="evidence"', 'id="glossary"', 'id="about"'].map((s) => at(html, s));
         expect(order).toEqual([...order].sort((a, b) => a - b));
-        expect(html).toContain("Problems found");
-        expect(html).toContain("1 of 3 API calls answers differently from its contract: POST /orders.");
-        // The objective is said once, in the scope section.
+        expect(html).toContain('<p class="lead">1 of 3 API calls answers differently from its contract: POST /orders.</p>');
+        // No tile row: the counts are in the sentences, and a 0 says nothing.
+        expect(html).not.toMatch(/class="stats?"|Not run/);
+        // What the agent set out to do is said once, at the end.
         expect(html.split("Test each safe API call against the OpenAPI document.").length - 1).toBe(1);
-        expect(at(html, "Test each safe API call")).toBeGreaterThan(at(html, 'id="s-scope"'));
+        expect(at(html, "Test each safe API call")).toBeGreaterThan(at(html, 'id="about"'));
     });
 
-    it("lists a findings-only section once, under Key findings, never again as its own section", () => {
+    it("says a problem once before the appendix, and a findings-only section never as its own section", () => {
+        const front = html.slice(0, at(html, 'class="appendix"'));
         expect(html).not.toContain('id="s-findings"');
-        expect(html.split("POST /orders leaves out the total").length - 1).toBe(1);
+        expect(front.split("POST /orders leaves out the total").length - 1).toBe(1);
     });
 
-    it("links each citation to its numbered evidence, and says a screenshot stays in AI Studio without embedding it", () => {
-        expect(html).toContain('<a href="#e-2">E2</a>');
-        expect(html).toContain('<li id="e-2"><span class="mono">E2</span> POST /orders, run 2');
+    it("has no label in front of a sentence and one evidence link per problem, which leads to its numbered evidence", () => {
+        expect(html).not.toMatch(/>(?:Fact|Observed|Next step)</);
+        const card = html.slice(at(html, 'id="f-1"'), at(html, 'id="next"'));
+        expect(card.match(/<a /g)).toHaveLength(1);
+        expect(card).toContain('<a href="#d-1">Evidence (2) and details</a>');
+        const details = html.slice(at(html, 'id="d-1"'), at(html, 'id="s-api-endpoints"'));
+        expect(details).toContain('<li id="e-2"><span class="mono">E2</span> POST /orders, run 2');
+        expect(details).toContain('<li id="e-4">');
+        // Each link has its target, and each piece of evidence is written once.
+        const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
+        expect(new Set(ids).size).toBe(ids.length);
+        for (const m of html.matchAll(/href="#([^"]+)"/g)) expect(ids, m[1]).toContain(m[1]);
+        expect(ids.filter((x) => x!.startsWith("e-")).sort()).toEqual(["e-1", "e-2", "e-3", "e-4"]);
         expect(html).toContain("The file is kept in AI Studio");
         expect(html).not.toMatch(/<img|<script|data:image/);
-        expect(html).toContain("Run 2");
+    });
+
+    it("a part's evidence is one line of ranges, not a link after each sentence", () => {
+        const evidence = [1, 2, 3, 4, 5].map((n) => ({ id: `r${n}`, kind: "request" as const, jobId: JOB, agentId: "api" as const, label: `Request ${n}` }));
+        const claims = [1, 2, 3, 5].map((n) => ({ id: `k${n}`, kind: "fact" as const, text: `Sentence ${n}.`, evidence: [`r${n}`], author: "rules" as const }));
+        const one = renderAgentReportHtml(sampleReport({ evidence, sections: [{ id: "x", kind: "results", title: "X", claims }], findings: [], recommendations: [], limitations: [], summary: { ...sampleReport().summary, claims: [] } }));
+        expect(one).toContain('<p class="mute">Evidence: <a href="#e-1">E1</a>–<a href="#e-3">E3</a>, <a href="#e-5">E5</a></p>');
+        expect(one.match(/href="#e-/g)).toHaveLength(3);
     });
 
     it("escapes every text, says what was AI, the missing evidence and the reproduction", () => {
         expect(html).toContain("Shop &lt;&amp;&gt;");
         expect(html).toContain("empty &lt;b&gt;.");
         expect(html).toContain("&lt;script&gt;x&lt;/script&gt;");
-        expect(html).toMatch(/Likely<\/span> The order total.*<span class="by">AI<\/span>/);
+        expect(html).toMatch(/Likely: The order total.*\(written by AI\)/);
         expect(html).toContain("A claim about GET /cart");
         expect(html).toContain("Failed the same way 3 of 3 times");
         expect(html).toContain('<tr class="tone-bad">');
@@ -60,7 +79,7 @@ describe("renderAgentReportHtml", () => {
         const withApp = renderAgentReportHtml(sampleReport(), { appendix: { title: "All API tests", html: "<table><tr><td>x</td></tr></table>" } });
         expect(at(withApp, 'id="appendix"')).toBeLessThan(at(withApp, 'id="evidence"'));
         const bare = renderAgentReportHtml(sampleReport({ findings: [], recommendations: [], limitations: [], missingEvidence: [], glossary: [], sections: [] }));
-        expect(bare).not.toMatch(/id="findings"|id="next"|id="limits"|id="glossary"|aria-label="Contents"/);
+        expect(bare).not.toMatch(/id="findings"|id="next"|id="limits"|id="glossary"|id="details"|aria-label="Contents"/);
     });
 
     it("names the file after the agent, the project and the run", () => {
@@ -73,12 +92,11 @@ describe("renderAgentReportHtml", () => {
 describe("saying each thing once in the file (RQ-G)", () => {
     it("keeps a finding's own next step in its card, and says a replay count once (Repeated, not again as the confidence basis)", () => {
         const html = renderAgentReportHtml(sampleReport());
-        const card = html.slice(html.indexOf('id="f-1"'), html.indexOf('id="next"'));
-        expect(card).toContain("<strong>What to do:</strong> Return the total in every order answer.");
-        expect(card).toContain("Failed the same way 3 of 3 times");
-        expect(card).not.toContain("Reproduced 3 of 3");
+        expect(html.slice(html.indexOf('id="f-1"'), html.indexOf('id="next"'))).toContain("<strong>What to do:</strong> Return the total in every order answer.");
+        expect(html).toContain("Failed the same way 3 of 3 times");
+        expect(html).not.toContain("Reproduced 3 of 3");
         const other = renderAgentReportHtml(sampleReport({ findings: sampleReport().findings.map((f) => ({ ...f, confidenceBasis: "A person confirmed it on the page" })) }));
-        expect(other).toContain("<dt>Confidence basis</dt><dd>A person confirmed it on the page</dd>");
+        expect(other).toContain("<dt>How sure</dt><dd>Confirmed. A person confirmed it on the page.</dd>");
     });
 
     it("the API appendix is one compact row per test that links to its finding, never the finding's sentences again", () => {
@@ -137,19 +155,22 @@ describe("a finding's next step", () => {
         const r = sampleReport({
             findings: base.findings.map((f) => ({ ...f, recommendation: null })),
             recommendations: [
-                { id: "n1", kind: "recommendation", text: "Send the total in every order answer (for “POST /orders leaves out the total”).", evidence: ["req:t1:1"], author: "rules", findingIds: ["f1"] },
+                { id: "n1", kind: "recommendation", text: "Send the total in every order answer.", evidence: ["req:t1:1"], author: "rules", findingIds: ["f1"] },
                 { id: "n2", kind: "recommendation", text: "Check the cart page.", evidence: [], author: "rules", findingIds: ["f9"] },
             ],
         });
         const html = renderAgentReportHtml(r);
         const card = html.slice(html.indexOf('id="f-1"'), html.indexOf('id="next"'));
-        // Said once, under What to do next; the card links to it by number (RQ-G: a shared next step is not repeated in every card).
-        expect(card).toContain('<dt>What to do</dt><dd><a href="#n-1">Next step 1</a></dd>');
-        expect(card).not.toContain("Send the total in every order answer");
-        expect(html).toContain('<li id="n-1">Send the total in every order answer');
-        expect(html.split("Send the total in every order answer").length - 1).toBe(1);
+        expect(card).toContain("<strong>What to do:</strong> Send the total in every order answer.");
         expect(card).not.toContain("Check the cart page");
-        expect(card).not.toContain("#n-2");
+        // A step for no listed problem is the only one under What to do next.
+        const next = html.slice(html.indexOf('id="next"'), html.indexOf('id="s-scope"'));
+        expect(next).toContain("Check the cart page.");
+        expect(next).not.toContain("Send the total");
+        // Two problems with one fix: the second points to the first.
+        const twice = renderAgentReportHtml({ ...r, findings: [r.findings[0]!, { ...r.findings[0]!, id: "f2", title: "PUT /orders leaves out the total" }], recommendations: [{ ...r.recommendations[0]!, findingIds: ["f1", "f2"] }] });
+        expect(twice.split("Send the total in every order answer").length - 1).toBe(1);
+        expect(twice).toContain('The same as for <a href="#f-1">problem 1</a>.');
         // linked by id, not by the quoted title: another finding with the same title gets nothing
         expect(findingNext(r, { ...r.findings[0]!, id: "f2" })).toEqual([]);
     });

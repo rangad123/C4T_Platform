@@ -149,21 +149,16 @@ describe("r9-8: with the duplicates option off, no duplicate count shows", () =>
         insights: { fixNow: 0, duplicates: 2, invalid: 0, deferred: 0, awaiting: 0 },
         tabs: { all: 3, triaged: 0, needsReview: 0, duplicates: 2, critical: 0, defer: 0 },
         settings: settings(duplicates),
+        can: { write: true, approve: true, run: true, export: true },
     });
 
-    it("the dashboard's tiles, insights and tabs", async () => {
+    it("the dashboard", async () => {
         const page = (await import(/* @vite-ignore */ file)) as {
-            Tiles: FunctionComponent<{ s: unknown }>;
-            Insights: FunctionComponent<{ s: unknown; hrefWith: () => string }>;
-            tabsShown: (s: unknown) => Array<{ key: string }>;
+            NextSteps: FunctionComponent<{ s: unknown; hrefWith: () => string }>;
         };
-        const html = (duplicates: boolean) =>
-            renderToStaticMarkup(createElement(page.Tiles, { s: summary(duplicates) })) + renderToStaticMarkup(createElement(page.Insights, { s: summary(duplicates), hrefWith: () => "#" }));
-        expect(html(true)).toContain("Possible duplicates");
-        expect(html(true)).toContain("2 possible duplicates found");
+        const html = (duplicates: boolean) => renderToStaticMarkup(createElement(page.NextSteps, { s: summary(duplicates), hrefWith: () => "#" }));
+        expect(html(true)).toContain("2 possible duplicates to decide");
         expect(html(false)).not.toMatch(/duplicate/i);
-        expect(page.tabsShown(summary(true)).map((t) => t.key)).toContain("duplicates");
-        expect(page.tabsShown(summary(false)).map((t) => t.key)).not.toContain("duplicates");
     });
 
     it("the report workbook", async () => {

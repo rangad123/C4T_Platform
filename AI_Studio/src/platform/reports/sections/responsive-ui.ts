@@ -5,7 +5,7 @@
  * not judged, and the report says so rather than "no layout issues". Sizes and pages where nothing ran are never called tested, and a
  * run that did not start (preflight) is an environment or settings problem with its remedy, never "no problems".
  */
-import { RAN, testedPages, testedSizes, type GridCell, type LayoutIssue, type ResponsiveFindingRow, type ResponsiveOutcome, type Viewport } from "../../agent-outcomes/responsive-ui.js";
+import { changedPages, problemsOf, ranAt, testedPages, testedSizes, type GridCell, type LayoutIssue, type LayoutProblem, type ResponsiveFindingRow, type ResponsiveOutcome, type Viewport } from "../../agent-outcomes/responsive-ui.js";
 import { claim, type Claim, type ReportFinding, type ReportSection } from "../agent-report.js";
 import type { EvidenceIndex } from "../evidence.js";
 import type { AgentSectionBuilder } from "./index.js";
@@ -56,7 +56,7 @@ function sizes(o: ResponsiveOutcome, ev: EvidenceIndex): ReportSection {
         ...cited(
             "fact",
             `${counted(pages.length, "page")} tested on ${counted(ran.length, "screen size")}: ${listed(ran.map((v) => sizeLabel(v)), 10)}.`,
-            ids(pages.flatMap((p) => Object.entries(p.cells).filter(([, c]) => RAN.has(c.status)).slice(0, 1).map(([v, c]) => shotRef(ev, c.shot, `${p.path} at ${v}`))), o.findings.flatMap((f) => f.shots.slice(0, 1).map((s) => shotRef(ev, s.artifactId, `${f.path} at ${dims(f.viewport)}`)))),
+            ids(pages.flatMap((p) => Object.entries(p.cells).filter(([, c]) => ranAt(c)).slice(0, 1).map(([v, c]) => shotRef(ev, c.shot, `${p.path} at ${v}`))), o.findings.flatMap((f) => f.shots.slice(0, 1).map((s) => shotRef(ev, s.artifactId, `${f.path} at ${dims(f.viewport)}`)))),
         ),
         ...(unjudged.length
             ? cited(
@@ -100,39 +100,18 @@ function sizes(o: ResponsiveOutcome, ev: EvidenceIndex): ReportSection {
     };
 }
 
-function defects(o: ResponsiveOutcome, ev: EvidenceIndex): ReportSection | null {
-    if (!o.issues.length) return null;
-    const v = (id: string) => o.viewports.find((x) => x.id === id);
-    const bySize = [...new Set(o.issues.map((i) => i.viewport))];
-    return {
-        id: "responsive-defects",
-        kind: "findings",
-        title: "Layout defects by page and size",
-        claims: cited(
-            "fact",
-            `${counted(o.issues.length, "layout issue")} on ${counted(new Set(o.issues.map((i) => i.path)).size, "page")}, at ${listed(bySize.map((id) => v(id)?.label ?? id))}.`,
-            ids(o.issues.flatMap((i) => i.shots.map((s) => shotRef(ev, s, `${i.path} at ${v(i.viewport)?.label ?? i.viewport}`)))),
-        ),
-        table: {
-            columns: [{ key: "page", label: "Page" }, { key: "size", label: "Screen size" }, { key: "kind", label: "What happened" }, { key: "reason", label: "Detail" }, { key: "pictures", label: "Pictures", align: "right" }],
-            rows: o.issues.map((i) => ({
-                cells: { page: i.path, size: sizeLabel(v(i.viewport)), kind: i.kind === "changed" ? "Looks different from the approved picture" : "Fails at this size only", reason: firstLine(i.reason, 200), pictures: i.shots.length },
-                evidence: ids(i.shots.map((s) => shotRef(ev, s, `${i.path} at ${v(i.viewport)?.label ?? i.viewport}`))),
-                tone: "bad" as const,
-            })),
-        },
-    };
-}
-
 /** The stored finding's severity of a desktop change (on its grid cell); a size-only failure has no finding, so none. */
 const severityOf = (i: LayoutIssue, o: ResponsiveOutcome) => (i.finding ? (o.pages.find((p) => p.path === i.path)?.cells[i.viewport]?.severity ?? null) : null);
+
+/** The id of a test that stops at one size or more, shared with the composer's floor (../fallback.ts). */
+export const stoppedTestId = (i: Pick<LayoutIssue, "testKey">) => `layout:${i.testKey}`;
 
 function findingOf(i: LayoutIssue, o: ResponsiveOutcome, ev: EvidenceIndex): ReportFinding {
     const v = o.viewports.find((x) => x.id === i.viewport);
     const refs = ids(i.shots.map((s, n) => shotRef(ev, s, `${n && i.kind === "changed" ? "Difference" : "Picture"} of ${i.path} at ${v?.label ?? i.viewport}`)));
     const severity = severityOf(i, o);
     return {
-        id: i.finding?.id ?? `layout:${i.testKey}:${i.viewport}`,
+        id: i.finding?.id ?? stoppedTestId(i),
         title: i.kind === "changed" ? `${i.path} looks different on ${v?.label ?? i.viewport}` : `${i.path} fails on ${v?.label ?? i.viewport} but passes on desktop`,
         severity,
         severityBasis: severity ? "the stored finding's severity" : null,
@@ -159,8 +138,8 @@ function coverage(o: ResponsiveOutcome, ev: EvidenceIndex): ReportSection | null
         return v ? `${v.label} ${dims(v)}` : id;
     };
     const total = o.pages.length * o.viewports.length;
-    const ran = o.pages.reduce((n, p) => n + Object.values(p.cells).filter((c) => RAN.has(c.status)).length, 0);
-    const refs = ids(o.pages.flatMap((p) => Object.entries(p.cells).filter(([, c]) => RAN.has(c.status)).map(([v, c]) => shotRef(ev, c.shot, `${p.path} at ${label(v)}`))));
+    const ran = o.pages.reduce((n, p) => n + Object.values(p.cells).filter((c) => ranAt(c)).length, 0);
+    const refs = ids(o.pages.flatMap((p) => Object.entries(p.cells).filter(([, c]) => ranAt(c)).map(([v, c]) => shotRef(ev, c.shot, `${p.path} at ${label(v)}`))));
     return {
         id: "responsive-coverage",
         kind: "coverage",
@@ -174,11 +153,11 @@ function coverage(o: ResponsiveOutcome, ev: EvidenceIndex): ReportSection | null
             ],
             rows: o.pages.map((p) => {
                 const cells = Object.entries(p.cells);
-                const tested = cells.filter(([, c]) => RAN.has(c.status)).map(([v]) => label(v));
-                const not = [...cells.filter(([, c]) => !RAN.has(c.status)).map(([v, c]) => `${label(v)}: ${firstLine(c.reason, 120) || (c.status === "not-run" ? "the run stopped first" : "no reason recorded")}`), ...o.viewports.filter((v) => !p.cells[v.id]).map((v) => `${label(v.id)}: not tried`)];
+                const tested = cells.filter(([, c]) => ranAt(c)).map(([v]) => label(v));
+                const not = [...cells.filter(([, c]) => !ranAt(c)).map(([v, c]) => `${label(v)}: ${firstLine(c.reason, 120) || (c.status === "not-run" ? "the run stopped first" : "no reason recorded")}`), ...o.viewports.filter((v) => !p.cells[v.id]).map((v) => `${label(v.id)}: not tried`)];
                 return {
                     cells: { page: p.signedIn ? `${p.path} (signed in)` : p.path, tested: tested.join(", ") || "Nothing", notTested: not.join("; ") || "—" },
-                    evidence: ids(cells.filter(([, c]) => RAN.has(c.status)).map(([v, c]) => shotRef(ev, c.shot, `${p.path} at ${label(v)}`))),
+                    evidence: ids(cells.filter(([, c]) => ranAt(c)).map(([v, c]) => shotRef(ev, c.shot, `${p.path} at ${label(v)}`))),
                     tone: !tested.length ? ("warn" as const) : not.length ? ("mute" as const) : ("ok" as const),
                 };
             }),
@@ -197,34 +176,6 @@ function findingRefs(f: ResponsiveFindingRow, o: ResponsiveOutcome, ev: Evidence
             return shotRef(ev, s.artifactId, `Screenshot of ${f.path} at ${size}, ${step}`);
         }),
     );
-}
-
-function layoutFindings(o: ResponsiveOutcome, ev: EvidenceIndex): ReportSection | null {
-    if (!o.findings.length) return null;
-    const at = (id: string, d: { width: number; height: number }) => `${o.viewports.find((v) => v.id === id)?.label ?? id} ${dims(d)}`;
-    const all = o.findings.flatMap((f) => findingRefs(f, o, ev));
-    return {
-        id: "responsive-layout-findings",
-        kind: "findings",
-        title: "Layout problems the checks found",
-        claims: cited("fact", `${counted(o.findings.length, "layout problem")} on ${counted(new Set(o.findings.map((f) => f.path)).size, "page")}, measured in a real browser at each size.`, all.length ? all : ids([...new Set(o.findings.map((f) => f.jobId))].map((j) => ev.run(j, "The run whose checks found it")))),
-        findings: o.findings.map((f) => f.id),
-        table: {
-            columns: [
-                { key: "title", label: "Problem" },
-                { key: "page", label: "Page" },
-                { key: "size", label: "Screen size" },
-                { key: "severity", label: "Severity" },
-                { key: "confidence", label: "Confidence" },
-                { key: "pictures", label: "Pictures", align: "right" },
-            ],
-            rows: o.findings.map((f) => ({
-                cells: { title: f.title, page: f.path, size: [at(f.viewport.id, f.viewport), ...f.alsoAt.map((v) => at(v.id, v))].join(", "), severity: f.severity, confidence: f.confidence, pictures: f.shots.length },
-                evidence: findingRefs(f, o, ev),
-                tone: "bad" as const,
-            })),
-        },
-    };
 }
 
 function engineFinding(f: ResponsiveFindingRow, o: ResponsiveOutcome, ev: EvidenceIndex): ReportFinding {
@@ -257,18 +208,35 @@ function engineFinding(f: ResponsiveFindingRow, o: ResponsiveOutcome, ev: Eviden
     };
 }
 
+/** One finding per problem, as the agent's page lists them: the same defect on several elements, or one test that stops at several sizes. */
+function problemFinding(p: LayoutProblem, o: ResponsiveOutcome, ev: EvidenceIndex): ReportFinding {
+    const each = p.findings.length ? p.findings.map((f) => engineFinding(f, o, ev)) : p.issues.map((i) => findingOf(i, o, ev));
+    const first = each.find((f) => f.severity === p.severity) ?? each[0]!;
+    if (each.length === 1) return first;
+    const all = <T>(pick: (f: ReportFinding) => readonly T[]) => [...new Set(each.flatMap(pick))];
+    return {
+        ...first,
+        id: p.findings.length ? first.id : stoppedTestId(p.issues[0]!),
+        title: p.title,
+        affected: all((f) => f.affected),
+        claims: p.findings.length ? p.findings.flatMap((f, n) => cited("observation", `${f.path}${f.selector ? ` (${f.selector})` : ""}: ${f.observed.replace(/\.*$/, "")}.`, each[n]!.evidence)) : each.flatMap((f) => f.claims),
+        evidence: all((f) => f.evidence),
+    };
+}
+
 /** A layout finding a person marked "not a bug" is left out of the report, as it is left out of the headline. */
 const open = (o: ResponsiveOutcome): ResponsiveOutcome => ({ ...o, findings: o.findings.filter((f) => !f.dismissed) });
 
 export const responsiveSections: AgentSectionBuilder<ResponsiveOutcome> = {
     objective: (o) => `Open each page at ${o.viewports.length ? listed(o.viewports.map((v) => `${v.label.toLowerCase()} (${dims(v)})`), 10) : "several screen sizes"}, check its layout at each size, compare pictures with the approved ones, and find layout that breaks at one size only.`,
+    // No list of problems of its own: the key findings are the whole list.
     sections: (all, ev) => {
         const o = open(all);
-        return [sizes(o, ev), coverage(o, ev), layoutFindings(o, ev), defects(o, ev)].filter((s): s is ReportSection => s !== null);
+        return [sizes(o, ev), coverage(o, ev)].filter((s): s is ReportSection => s !== null);
     },
     findings: (all, ev) => {
         const o = open(all);
-        return [...o.findings.map((f) => engineFinding(f, o, ev)), ...o.issues.map((i) => findingOf(i, o, ev))];
+        return [...problemsOf(o).map((p) => problemFinding(p, o, ev)), ...o.issues.filter((i) => i.kind === "changed").map((i) => findingOf(i, o, ev))];
     },
     limitations: (o, ev) => {
         const out: Claim[] = [];
@@ -291,12 +259,12 @@ export const responsiveSections: AgentSectionBuilder<ResponsiveOutcome> = {
                 ...cited(
                     "fact",
                     `Only ${pages.length === 1 ? `one page (${pages[0]!.path})` : counted(pages.length, "page")} at ${ran.length === 1 ? `one size (${sizeLabel(ran[0])})` : counted(ran.length, "screen size")} ran, so this is not full responsive coverage of the application.`,
-                    [...new Set([...ids(pages.flatMap((p) => Object.entries(p.cells).filter(([, c]) => RAN.has(c.status)).map(([v, c]) => shotRef(ev, c.shot, `${p.path} at ${v}`)))), ...o.findings.flatMap((f) => findingRefs(f, o, ev))])],
+                    [...new Set([...ids(pages.flatMap((p) => Object.entries(p.cells).filter(([, c]) => ranAt(c)).map(([v, c]) => shotRef(ev, c.shot, `${p.path} at ${v}`)))), ...o.findings.flatMap((f) => findingRefs(f, o, ev))])],
                 ),
             );
         const pending = o.pages.filter((p) => p.cells.desktop?.status === "changed" && !p.cells.desktop.finding?.verified);
         if (pending.length)
-            out.push(...cited("fact", `${counted(pending.length, "page")} look${pending.length === 1 ? "s" : ""} different on desktop but the change is not verified yet, so ${pending.length === 1 ? "it is" : "they are"} not counted as layout issues: ${listed(pending.map((p) => p.path))}.`, ids(pending.map((p) => shotRef(ev, p.cells.desktop!.shot, `${p.path} on desktop`)))));
+            out.push(...cited("fact", `${counted(pending.length, "page")} look${pending.length === 1 ? "s" : ""} different on desktop but the change is not verified yet, so ${pending.length === 1 ? "it is" : "they are"} not listed as problems: ${listed(pending.map((p) => p.path))}.`, ids(pending.map((p) => shotRef(ev, p.cells.desktop!.shot, `${p.path} on desktop`)))));
         // Sizes never checked: nothing ran there, so the report says so as a limitation, with how much of the grid that is (P3).
         const untried = o.viewports.filter((v) => !testedSizes(o).includes(v) && cellsAt(o, v.id).length);
         if (untried.length) {
@@ -348,12 +316,11 @@ export const responsiveSections: AgentSectionBuilder<ResponsiveOutcome> = {
         return {
             pages: o.pages.length,
             viewports: o.viewports.length,
-            layoutIssues: o.issues.length,
             compared: cells.filter(judged).length,
             picturedOnly: cells.filter((c) => c.status === "pictured").length,
             couldNotRun: cells.filter((c) => c.status === "could-not-run").length,
             screenshots: cells.filter((c) => c.shot).length,
-            layoutProblems: open(o).findings.length,
+            layoutProblems: o.issues.length + open(o).findings.length,
             testedSizes: testedSizes(o).length,
             testedPages: testedPages(o).length,
             notStarted: o.notStarted.length,
@@ -366,7 +333,7 @@ export const responsiveSections: AgentSectionBuilder<ResponsiveOutcome> = {
         if (o.notStarted.length && !testedPages(o).length) return "not-run";
         if (o.notStarted.length) return "incomplete";
         const cells = o.pages.flatMap((p) => Object.values(p.cells));
-        // A failed check that is no layout issue (a desktop check that failed) judged nothing: never a clean result.
-        return !cells.length || cells.some((c) => !judged(c) || c.status === "failed") ? "incomplete" : "no-problems-found";
+        // A failed check that is no layout issue (a desktop check that failed) judged nothing, and a changed page waits for a person: never a clean result.
+        return !cells.length || changedPages(o).length || cells.some((c) => !judged(c) || c.status === "failed") ? "incomplete" : "no-problems-found";
     },
 };

@@ -57,6 +57,14 @@ export function frameworkLabel(framework: string): string {
     return framework;
 }
 
+// ── Expired details ─────────────────────────────────────────────────────────
+
+/** What retention leaves in place of failure text (src/engine/retention/rules.ts DETAILS_EXPIRED; not imported: it brings the engine's checks with it). */
+const EXPIRED = "Details expired.";
+export const DETAILS_GONE = "The reason is no longer kept: run details are deleted after a while.";
+/** Stored failure text for a screen: what retention removed is said once, in words a person knows. Other text comes back as it is. */
+export const plainExpired = (text: string): string => text.replaceAll(new RegExp(`\\n- \\[\\w+\\] ${EXPIRED.replace(".", "\\.")}`, "g"), "").replaceAll(EXPIRED, DETAILS_GONE);
+
 // ── Analysis (job) status ───────────────────────────────────────────────────
 
 export const isActive = (s: JobStatus | undefined | null) => !!s && !["COMPLETED", "PARTIALLY_COMPLETED", "FAILED"].includes(s);
@@ -214,7 +222,7 @@ export function failedStage(job: Pick<Job, "progress" | "counters"> & { agentId?
  */
 export function retryNote(from: "pages" | "reading" | "start" | undefined): string {
     if (!from) return "Retry runs it again with the same inputs.";
-    if (from === "start") return "Retry runs it again with the same inputs. Nothing this run explored is kept any more, so it explores the application again.";
+    if (from === "start") return "Retry explores the application again from the start, with the same inputs.";
     return `Retry runs it again from the step that failed, with the same inputs: the pages it explored${from === "reading" ? " and the user journeys it found are" : " are"} reused, not explored again.`;
 }
 
@@ -240,7 +248,7 @@ export function progressPercent(job: Pick<Job, "progress" | "status">): number {
  * repair-loop fragments into plain words.
  */
 export function cleanReason(r: string | null | undefined): string {
-    return (r ?? "")
+    return plainExpired(r ?? "")
         .replace(/^The application did not behave as expected:\s*/i, "")
         // A missing API token: the advice stored with it (older runs named a place that is gone) is said by the failure summary instead.
         .replace(/^(The test needs the project's API token, and none is saved\.).*$/s, "$1")
@@ -281,7 +289,7 @@ export interface FriendlyError {
 
 /** Raw backend/engine error text → what happened, why, and what to do. */
 export function friendlyError(message: string | null | undefined): FriendlyError {
-    const m = (message ?? "").trim();
+    const m = plainExpired((message ?? "").trim());
     if (!m) return { title: "Something went wrong", body: "No further details are available. Try again." };
     // A Localization run that could not open some pages (rule-based.ts pagesNotCheckedNote): its own sentence, never cut short. First,
     // as the pages' own errors in it (an HTTP 429, a net::ERR) are not the run's.

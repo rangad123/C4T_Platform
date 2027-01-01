@@ -17,7 +17,8 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../../../src/config.js";
 import { A11Y_ALL_RULES_PREFIX, A11Y_NEEDS_REVIEW_PREFIX, formatA11yAllRules, formatA11yViolations, readA11yLine } from "../../../src/engine/a11y/audit.js";
-import { a11yFinding } from "../../../src/engine/a11y/specs.js";
+import { a11yFinding, stayedStep } from "../../../src/engine/a11y/specs.js";
+import { captchaMessage } from "../../../src/engine/auth/captcha.js";
 import type { ScriptRun } from "../../../src/engine/validation/runner.js";
 import { CandidateFindingStore } from "../../../src/platform/findings/candidate-finding-store.js";
 import { executionFinding } from "../../../src/platform/findings/adapters.js";
@@ -171,13 +172,13 @@ describe("the Accessibility Testing Agent's outcome", () => {
 
     it("says one line for the Workspace card, and nothing before a page is checked", async () => {
         const { body } = await call(`/api/projects/${pid}/workspace/accessibility/outcome`);
-        expect(accessibility!.headline(body)).toBe("2 pages with issues, 2 clean, 2 not checked");
+        expect(accessibility!.headline(body)).toBe("3 things to fix on 2 pages, 4 pages checked, 2 pages not checked");
         const ws = await call(`/api/projects/${pid}/workspace`);
-        expect(ws.body.agents.find((a: any) => a.id === "accessibility").headline).toBe("2 pages with issues, 2 clean, 2 not checked");
+        expect(ws.body.agents.find((a: any) => a.id === "accessibility").headline).toBe("3 things to fix on 2 pages, 4 pages checked, 2 pages not checked");
         const none = await call(`/api/projects/${empty}/workspace/accessibility/outcome`);
         expect(none.body).toEqual({ runs: 0, pages: [], rules: [], counts: { issues: 0, clean: 0, notChecked: 0, dismissed: 0, needsCheck: 0 } });
         expect(accessibility!.headline(none.body)).toBeNull();
-        expect(accessibility!.headline({ ...none.body, runs: 1, pages: [{ state: "clean" }], counts: { issues: 0, clean: 1, notChecked: 0, dismissed: 0, needsCheck: 0 } } as never)).toBe("1 page clean");
+        expect(accessibility!.headline({ ...none.body, runs: 1, pages: [{ state: "clean" }], counts: { issues: 0, clean: 1, notChecked: 0, dismissed: 0, needsCheck: 0 } } as never)).toBe("Nothing to fix, 1 page checked");
     });
 });
 
@@ -242,7 +243,7 @@ describe("every severity, every rule, and a person's not a bug", () => {
         expect(body.counts).toEqual({ issues: 2, clean: 0, notChecked: 0, dismissed: 1, needsCheck: 0 });
         // Its rule counts nowhere: color-contrast is broken on /many only.
         expect(body.rules.find((r: any) => r.rule === "color-contrast")).toMatchObject({ pages: 1, elements: 4 });
-        expect(accessibility!.headline(body)).toBe("2 pages with issues, 1 dismissed");
+        expect(accessibility!.headline(body)).toBe("5 things to fix on 1 page, 3 pages checked, 1 page marked not a bug");
         expect(body.pages.map((x: any) => x.state)).toEqual(["issues", "issues", "dismissed"]);
     });
 });
@@ -271,7 +272,63 @@ describe("items that need a person's check", () => {
         expect(page(body, "/form").issues).toHaveLength(1);
         expect(body.counts).toEqual({ issues: 1, clean: 1, notChecked: 0, dismissed: 0, needsCheck: 2 });
         expect(body.rules.map((r: any) => r.rule)).toEqual(["label"]);
-        expect(accessibility!.headline(body)).toBe("1 page with issues, 1 clean, 2 needing a person's check");
+        expect(accessibility!.headline(body)).toBe("1 thing to fix on 1 page, 2 pages checked, 2 pages to look at by hand");
+    });
+});
+
+/** A page behind a sign-in sends a visitor to the sign-in page; audits saved before the address check (stayedStep) judged that page. */
+describe("a page's result is never the sign-in page's, nor one account's alone", () => {
+    const audited = (of: string, jobId: string, page: string, status: ValidationState, reason: string | null, steps = stayedStep(page)) => {
+        const spec = TestSpecSchema.parse({ testId: `WEB-${String(++n).padStart(3, "0")}`, title: `Audit of ${page}`, kind: "web", type: "accessibility", steps: [{ action: "navigate", url: page }, ...steps, { action: "assert", check: "a11y", expected: "serious" }] });
+        const id = platform.repo.insertTest({ projectId: of, suiteId: platform.repo.getOrCreateSuite(of, "Web", "web"), jobId, spec, framework: "playwright", validationStatus: "PENDING", meta: { accessibility: true } });
+        platform.repo.updateTest(id, { validationStatus: status, reason });
+    };
+    const label = audit(["label", "critical", "Form elements must have labels", 1]);
+
+    it("an old clean result that may be the sign-in page's does not outlive a newer \"not checked: needs a sign-in\"", async () => {
+        const of = await project("Gated Store", ["accessibility"]);
+        const old = await run(of, "accessibility", "COMPLETED");
+        audited(of, old, "/orders", "VALIDATED", null, []);
+        audited(of, old, "/basket", "VALIDATED", null);
+        audited(of, old, "/slow", "VALIDATED", null, []);
+        const now = await run(of, "accessibility", "COMPLETED");
+        const why = "Not checked: needs a sign-in. Opening the page as a visitor led to another page.";
+        audited(of, now, "/orders", "FAILED_VALIDATION", why);
+        audited(of, now, "/basket", "FAILED_VALIDATION", why);
+        audited(of, now, "/slow", "FAILED_VALIDATION", "Could not open /slow: timeout");
+        const { body } = await call(`/api/projects/${of}/workspace/accessibility/outcome`);
+        expect(page(body, "/orders")).toMatchObject({ state: "not-checked", run: 2, note: why });
+        // An older result that proved its page, and one a newer run merely failed to repeat, still stand.
+        expect(page(body, "/basket")).toMatchObject({ state: "clean", run: 1 });
+        expect(page(body, "/slow")).toMatchObject({ state: "clean", run: 1 });
+    });
+
+    it("a page checked as two accounts in one run shows the problem one of them met", async () => {
+        const of = await project("Two Accounts Store", ["accessibility"]);
+        const job = await run(of, "accessibility", "COMPLETED");
+        audited(of, job, "/orders", "VALIDATED", null);
+        audited(of, job, "/orders", "NEEDS_REVIEW", label);
+        const { body } = await call(`/api/projects/${of}/workspace/accessibility/outcome`);
+        expect(body.pages).toHaveLength(1);
+        expect(page(body, "/orders")).toMatchObject({ state: "issues", issues: [{ rule: "label" }] });
+    });
+
+    it("an audit a captcha stopped is not a clean page, and hides neither another account's problem nor an older result", async () => {
+        const of = await project("Captcha Store", ["accessibility"]);
+        const old = await run(of, "accessibility", "COMPLETED");
+        audited(of, old, "/contact", "VALIDATED", null);
+        const job = await run(of, "accessibility", "COMPLETED");
+        // As validation/validator.ts classifyFailedRun saves it: kept for review, with no rule named.
+        const captcha = captchaMessage("reCAPTCHA", "/login");
+        for (const p of ["/login", "/orders", "/contact"]) audited(of, job, p, "NEEDS_REVIEW", captcha);
+        audited(of, job, "/orders", "NEEDS_REVIEW", label);
+        audited(of, job, "/broken", "NEEDS_REVIEW", "The page shows a server error instead of its content.");
+        const { body } = await call(`/api/projects/${of}/workspace/accessibility/outcome`);
+        expect(page(body, "/login")).toMatchObject({ state: "not-checked", note: `Could not be checked: ${captcha}` });
+        expect(page(body, "/broken")).toMatchObject({ state: "not-checked", note: "Could not be checked: The page shows a server error instead of its content." });
+        expect(page(body, "/orders")).toMatchObject({ state: "issues", issues: [{ rule: "label" }] });
+        expect(page(body, "/contact")).toMatchObject({ state: "clean", run: 1 });
+        expect(body.counts).toMatchObject({ issues: 1, clean: 1, notChecked: 2 });
     });
 });
 

@@ -34,12 +34,14 @@ export function runOutcomeOf(merged: Omit<MergedRuns, "written">, jobId: string)
     // The requirement areas of the run's own cases are its nodes too, so they are grouped as on the Dashboard.
     for (const c of cases) if (c.area) mine.add(c.area);
     const tree = merged.tree.filter((t) => mine.has(t.node)).map((t) => ({ ...t, parent: parentInRun(t.node), cases: count.get(t.node) ?? 0 }));
+    const notOpenedPaths = part.failed.filter((f) => !parentOf.has(f));
     return {
         runs: [run],
         pages: merged.pages.filter((pg) => mine.has(pg.path)),
         tree,
         cases,
-        notOpened: part.failed.filter((f) => !parentOf.has(f)).length,
+        notOpened: notOpenedPaths.length,
+        notOpenedPaths,
     };
 }
 

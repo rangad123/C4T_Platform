@@ -1,7 +1,7 @@
 /**
  * Agent Workspace W2a: the API Testing Agent's page in a real browser (SPEC §3; owner 2026-11-25: "only test the APIs and show results,
- * PASS and FAIL"). Outcome: one table of its API tests (method, path, expected status and contract, PASS or FAIL, a failure opening its
- * request and response), the card's line said again, and the verified findings; nothing of another agent's, no pages or exploration.
+ * PASS and FAIL"; 2027-01-01: simple). Outcome: the result in a sentence, one row per problem opening to its request and response, what
+ * passed and what was not tested folded; nothing of another agent's, no pages or exploration.
  * A going run shows the API steps only. Runs: its runs only, each opening what that run tested; Setup: its
  * inputs only, with Needs input while the OpenAPI document is missing. Axe with the colour scheme light and dark, no sideways scroll at
  * 375 px. Runs are seeded as the worker leaves them (tests, the API snapshot, findings); no AI and no exploring browser. Port 7611.
@@ -150,7 +150,12 @@ async function narrow(name: string) {
     }
 }
 const tabs = () => page.getByRole("navigation", { name: "API Testing Agent sections" });
-const cells = async () => (await pwExpect(page.getByTestId("api-tests")).toBeVisible(), await page.getByTestId("api-tests").locator("tbody tr:not([hidden])").all()).map(async (r) => (await r.locator("td").allTextContents()).map((t) => t.trim()));
+/** The problem rows' titles; the passed checks' addresses, their fold opened. */
+const problems = async () => (await pwExpect(page.getByTestId("api-outcome")).toBeVisible(), (await page.getByTestId("api-problem").locator("summary span span:first-child").allTextContents()).map((t) => t.trim()));
+async function passed() {
+    await page.getByTestId("api-passed").locator("summary").click();
+    return (await page.getByTestId("api-passed").locator(".mono").allTextContents()).map((t) => t.trim());
+}
 /** Nothing of a UI exploration: no page list, exploration tree, browser view, test ideas or page pictures. */
 async function noUiExploration() {
     for (const id of ["explore-tree", "explorer-watch", "created-tests", "page-evidence"]) await pwExpect(page.getByTestId(id)).toHaveCount(0);
@@ -160,64 +165,58 @@ async function noUiExploration() {
 }
 
 describe("the API Testing Agent's page", () => {
-    it("Outcome: one PASS/FAIL table of its API tests, a failure opening its evidence, the verified findings, and nothing else", async () => {
+    it("Outcome: the result in a sentence, one row per problem opening to what was sent and came back, the rest folded", async () => {
         await visit(routes.projectAgent(pid, "api"));
         await pwExpect(page.getByTestId("api-outcome")).toBeVisible();
-        expect(await page.getByTestId("api-tests").locator("thead th").allTextContents()).toEqual(["Method", "Path", "Expected", "Result"]);
-        expect(await Promise.all(await cells())).toEqual([
-            ["GET", "/api/healthsucceeds with a valid request", "HTTP 200Contract not checked", "FAIL"],
-            ["POST", "/api/orderssucceeds with a valid request", 'HTTP 200Contract differsthe field "total" is missing', "FAIL"],
-            ["GET", "/api/users/{id}succeeds with a valid request", "HTTP 200Contract matches", "PASS"],
-        ]);
-        // The card's line, said again above the table.
-        await pwExpect(page.getByTestId("api-headline")).toHaveText("3 API tests: 1 passed, 2 failed, 1 verified finding");
-        // A FAIL opens what was sent and what came back.
-        const health = page.getByTestId("api-tests").locator("tbody tr").first();
-        await health.getByRole("button", { name: "FAIL: show the request and response" }).click();
-        await pwExpect(health.getByRole("button", { name: "FAIL: hide the request and response" })).toHaveAttribute("aria-expanded", "true");
-        const ev = page.getByTestId("api-evidence").first();
-        await pwExpect(ev).toBeVisible();
+        await pwExpect(page.getByRole("heading", { name: "2 API calls have a problem" })).toBeVisible();
+        await pwExpect(page.getByTestId("api-headline")).toHaveText("Checked 3 API calls: 1 of 3 checks passed.");
+        // The verified finding is on its problem's row, with its severity: nowhere else.
+        expect(await problems()).toEqual(["Reading health fails with a server error", "Creating an order answers differently from the API document"]);
+        const health = page.getByTestId("api-problem").first();
+        await pwExpect(health).toContainText("GET /api/health");
+        await pwExpect(health).toContainText("High");
+        await shot("outcome-closed.png");
+        await health.locator("summary").first().click();
+        await pwExpect(health).toContainText("Tried again: failed the same way 3 of 3 times.");
+        await pwExpect(health.getByTestId("api-evidence")).toBeHidden();
+        await health.getByText("Technical details").click();
+        const ev = health.getByTestId("api-evidence");
         await pwExpect(ev).toContainText("RequestGET /api/health");
         await pwExpect(ev).toContainText("ResponseHTTP 500");
         await pwExpect(ev).toContainText("Server error: GET /api/health returned 500");
-        const findings = page.getByTestId("api-findings").locator("li");
-        await pwExpect(findings).toHaveCount(1);
-        await pwExpect(findings.first()).toContainText("GET /api/health: succeeds with a valid request");
-        await pwExpect(findings.first()).toContainText("High severity");
-        await pwExpect(findings.first()).toContainText("Confirmed");
-        await pwExpect(findings.first()).toContainText("Answers 200 with the health document.");
-        await pwExpect(findings.first()).toContainText("Answered 500 Internal Server Error.");
-        await pwExpect(findings.first()).toContainText("Failed the same way 3 of 3 times");
+        await pwExpect(health.getByTestId("api-finding")).toContainText("Answers 200 with the health document.");
+        await pwExpect(health.getByTestId("api-finding")).toContainText("Answered 500 Internal Server Error.");
+        await pwExpect(health.getByTestId("api-finding")).toContainText("Confirmed");
+        await pwExpect(page.getByTestId("api-passed").locator("summary")).toHaveText("What passed (1)");
+        expect(await passed()).toEqual(["/api/users/{id}"]);
+        await pwExpect(page.getByTestId("api-passed")).toContainText("the answer matches the API document");
         const text = (await page.locator(".content").textContent()) ?? "";
         for (const other of ["/api/admin", "Missing header", "Test cases", "Passing", "Page speed", "Accessibility"]) expect(text).not.toContain(other);
+        // Whether an answer matches the API document is said only where it was checked.
+        await pwExpect(page.getByTestId("api-outcome")).not.toContainText("not checked");
         await noUiExploration();
         await axe("api outcome");
         await shot("outcome.png");
         await narrow("outcome-375.png");
     });
 
-    it("the Workspace card shows the latest run's report: its counts and each failed endpoint's method, path, expected and actual", async () => {
+    it("the Workspace shows the agent's one result line and opens its page, where each failed call is", async () => {
         await visit(routes.project(pid));
-        const report = page.locator('[data-agent="api"]').getByTestId("api-latest-report");
-        await pwExpect(report).toBeVisible();
-        // Run 2 is the newest finished run: its own counts, not every run's.
-        await pwExpect(report.getByTestId("agent-headline")).toHaveText("1 API test: 0 passed, 1 failed, 1 verified finding");
-        await pwExpect(report).toContainText("Run 2");
-        const failed = report.getByTestId("api-failed").locator("li");
-        await pwExpect(failed).toHaveCount(1);
-        await pwExpect(failed.first()).toContainText("GET /api/health");
-        await pwExpect(failed.first()).toContainText("Expected HTTP 200");
-        await pwExpect(failed.first()).toContainText("Got HTTP 500");
+        const report = page.locator('.ws-card[data-agent="api"]');
+        // The line its own page says; the failed calls are listed there only.
+        await pwExpect(report.getByTestId("agent-headline")).toHaveText("2 API calls have a problem. 1 of 3 checks passed");
+        await pwExpect(report).not.toContainText("/api/health");
         await axe("workspace api report");
         await shot("workspace-1280.png");
         await narrow("workspace-375.png");
-        await report.getByRole("link", { name: "Open the full report" }).click();
-        await pwExpect(page.getByTestId("agent-run")).toContainText("Run 2");
+        await report.getByRole("link", { name: "Open the API Testing Agent" }).click();
+        await pwExpect(page.getByTestId("api-outcome")).toContainText("/api/health");
     });
 
     it("each run's report downloads as a web page or a PDF, of that run only", async () => {
         await visit(routes.projectAgentRun(pid, "api", jobs.first));
         await pwExpect(page.getByTestId("api-outcome")).toBeVisible();
+        await page.getByText("Full report, to read or download").click();
         const [html] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download report (web page)" }).click()]);
         expect(html.suggestedFilename()).toMatch(/^api-report-atlas-api-run-1-\d{4}-\d{2}-\d{2}\.html$/);
         const text = fs.readFileSync((await html.path())!, "utf8");
@@ -252,14 +251,13 @@ describe("the API Testing Agent's page", () => {
         await pwExpect(list).toHaveCount(3);
         await list.nth(2).getByRole("link", { name: "Run 1" }).click();
         await pwExpect(page.getByTestId("agent-run")).toContainText("Run 1");
-        expect((await Promise.all(await cells())).map((r) => r[1])).toEqual(["/api/orderssucceeds with a valid request", "/api/users/{id}succeeds with a valid request"]);
-        await pwExpect(page.getByTestId("api-findings")).toHaveCount(0);
+        expect(await problems()).toEqual(["Creating an order answers differently from the API document"]);
+        expect(await passed()).toEqual(["/api/users/{id}"]);
         await axe("api run");
         await shot("run.png");
         await visit(routes.projectAgentRun(pid, "api", jobs.second));
         await pwExpect(page.getByTestId("agent-run")).toContainText("Run 2");
-        expect((await Promise.all(await cells())).map((r) => r[1])).toEqual(["/api/healthsucceeds with a valid request"]);
-        await pwExpect(page.getByTestId("api-findings").locator("li")).toHaveCount(1);
+        expect(await problems()).toEqual(["Reading health fails with a server error"]);
         await narrow("run-375.png");
     });
 

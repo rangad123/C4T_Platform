@@ -235,6 +235,7 @@ describe("an agent project (the Workspace)", () => {
         await pwExpect(page.getByTestId("workspace")).toBeVisible({ timeout: 20_000 });
         await pwExpect(page.getByTestId("workspace").getByTestId("quality-card")).toBeVisible({ timeout: 20_000 });
         await shot('[data-testid="workspace"]', "workspace-quality.png");
+        await page.locator("summary", { hasText: "How work moves between agents" }).click();
         await page.getByTestId("workspace-flow").getByRole("link", { name: "After a deploy" }).click();
         await pwExpect(page.getByTestId("selection-prs").locator('[data-pr="42"]')).toBeVisible({ timeout: 20_000 });
         await page.waitForTimeout(500);

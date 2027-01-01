@@ -4,9 +4,10 @@
  * which runs are an agent's and what its status is. Code and mixed projects, and agent projects with no choice saved, have no Workspace.
  */
 import { isPreflightBlocked } from "../../engine/preflight/types.js";
+import { L10N_REPORT_KIND } from "../agent-outcomes/localization.js";
 import { isCaseRun, runStatusOf } from "../cases/outcome.js";
 import { projectSetupOf } from "../projects/setup.js";
-import type { Row } from "../db/db.js";
+import type { Db, Row } from "../db/db.js";
 import { TERMINAL_STATES, type JobRow } from "../repo.js";
 import type { Sql } from "../db/sql.js";
 import { agentsMatching, type AgentId, type TestingAgentStore } from "./agents.js";
@@ -42,6 +43,42 @@ export function agentStatusOf(newest: Pick<JobRow, "status" | "error" | "cancelR
     if (isPreflightBlocked(newest.error)) return "not-started";
     const s = runStatusOf(newest);
     return s === "completed" ? "done" : s === "stopped" ? "stopped" : "failed";
+}
+
+/** An agent's newest run as the Projects page says it: how it ended, and how many of its checks did not pass (`run_summaries`). */
+export interface ListedRun {
+    /** Null: a run that names no agent (a project without the Workspace). */
+    agentId: string | null;
+    status: string;
+    error: string | null;
+    /** Checks with a result, and those that found a problem or gave no clear result; null for a run that counts none (Localization, test cases). */
+    checks: { total: number; found: number; unclear: number } | null;
+    /** It saved something a person can read: a failed run may have. */
+    saved: boolean;
+}
+
+/** The newest run of each agent of the listed projects, by project, newest first: one query for the whole page. */
+export function listedRuns(db: Db, projectIds: readonly string[]): Map<string, ListedRun[]> {
+    const out = new Map<string, ListedRun[]>();
+    if (!projectIds.length) return out;
+    const rows = db.all<Row>(
+        `SELECT g.project_id, g.agent_id, g.status, g.error, s.total, s.needs_review, s.failed,
+                CASE WHEN g.status = 'FAILED' AND EXISTS (SELECT 1 FROM artifacts a WHERE a.job_id = g.id AND a.kind = ? AND a.pruned_at IS NULL) THEN 1 ELSE 0 END AS report
+           FROM (SELECT id, project_id, status, error, created_at, ${db.dialect.jsonText("options_json", "agentId")} AS agent_id,
+                        ROW_NUMBER() OVER (PARTITION BY project_id, ${db.dialect.jsonText("options_json", "agentId")} ORDER BY created_at DESC, ${db.dialect.insertionOrder()} DESC) AS rn
+                   FROM generation_jobs WHERE project_id IN (${projectIds.map(() => "?").join(",")})) AS g
+           LEFT JOIN run_summaries s ON s.job_id = g.id
+          WHERE g.rn = 1
+          ORDER BY g.created_at DESC`,
+        L10N_REPORT_KIND,
+        ...projectIds,
+    );
+    for (const r of rows) {
+        const checks = Number(r.total ?? 0) ? { total: Number(r.total), found: Number(r.needs_review), unclear: Number(r.failed) } : null;
+        const run = { agentId: (r.agent_id as string | null) ?? null, status: String(r.status), error: (r.error as string | null) ?? null, checks, saved: Boolean(checks || Number(r.report)) };
+        out.set(String(r.project_id), [...(out.get(String(r.project_id)) ?? []), run]);
+    }
+    return out;
 }
 
 /**

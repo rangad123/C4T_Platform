@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import type { CaseOutcome, CaseOutcomeCase, CaseOutcomeTreeNode } from "../../../src/platform/cases/outcome-types.js";
-import { buildTree, casesForNode, countsAgree, lastRunNote, nodeCaseCounts, notOpenedLine, summaryLine, unplacedCases, visibleNodes } from "../../../web/src/features/outcome/outcome.js";
+import { buildTree, casesForNode, countsAgree, kindsLine, lastRunNote, nodeCaseCounts, notOpenedLine, pagesWithoutCases, searchCases, summaryLine, unplacedCases, visibleNodes, worstFirst } from "../../../web/src/features/outcome/outcome.js";
 
 const node = (path: string, parent: string | null, cases = 0, title = path): CaseOutcomeTreeNode => ({ node: path, parent, page: path, title, cases });
 const tc = (id: string, page: string, type: CaseOutcomeCase["type"] = "automated"): CaseOutcomeCase => ({ id, title: `Case ${id}`, type, priority: "medium", page, preconditions: [], steps: [], expected: [], requirement: "" });
@@ -74,6 +74,36 @@ describe("cases and counts", () => {
     });
 });
 
+describe("the list a person reads", () => {
+    const prio = (id: string, page: string, priority: CaseOutcomeCase["priority"], title = id): CaseOutcomeCase => ({ ...tc(id, page), priority, title });
+
+    it("puts critical cases first, then high, medium and low, each by number", () => {
+        const list = [prio("TC-010", "/", "low"), prio("TC-009", "/", "critical"), prio("TC-100", "/", "high"), prio("TC-002", "/", "critical"), prio("TC-020", "/", "high")];
+        expect(worstFirst(list).map((c) => c.id)).toEqual(["TC-002", "TC-009", "TC-020", "TC-100", "TC-010"]);
+    });
+
+    it("finds a case by every word of the search, in its number, title, requirement or page", () => {
+        const list = [prio("TC-001", "/cart", "high", "Change a quantity"), { ...prio("TC-002", "/login", "high", "Sign in"), requirement: "REQ-7" }];
+        const ids = (q: string) => searchCases(list, q, (c) => (c.page === "/cart" ? "Your basket" : "Welcome back")).map((c) => c.id);
+        expect(ids("")).toEqual(["TC-001", "TC-002"]);
+        expect(ids("basket QUANTITY")).toEqual(["TC-001"]);
+        expect(ids("req-7")).toEqual(["TC-002"]);
+        expect(ids("tc-002 quantity")).toEqual([]);
+    });
+
+    it("splits the pages without cases: the same page with another filter or number, and the ones nothing covers", () => {
+        const tree = [node("/products", null), node("/products?category=books", "/products"), node("/orders/1", "/"), node("/orders/2", "/"), node("/about", "/")];
+        const { same, other } = pagesWithoutCases(tree, [tc("TC-001", "/products"), tc("TC-002", "/orders/2")]);
+        expect(same.map((n) => n.node)).toEqual(["/products?category=books", "/orders/1"]);
+        expect(other.map((n) => n.node)).toEqual(["/about"]);
+    });
+
+    it("says who can do the cases, and that none was run", () => {
+        expect(kindsLine([tc("TC-001", "/"), tc("TC-002", "/")])).toBe("A tool can run all of them. This agent only writes them: nothing was run.");
+        expect(kindsLine([tc("TC-001", "/"), tc("TC-002", "/", "manual")])).toMatch(/^A tool can run 1; a person does 1 by hand\./);
+    });
+});
+
 describe("visibleNodes", () => {
     const roots = buildTree([node("/", null), node("/products", "/"), node("/products/1", "/products"), node("/about", "/")]);
     it("walks the open branches in screen order, skipping what sits under a closed node", () => {
@@ -86,8 +116,8 @@ describe("visibleNodes", () => {
 describe("words", () => {
     it("says the summary with one page count: the number of tree nodes, never the failed addresses", () => {
         const o = outcome({ tree: [node("/", null), node("/a", "/")], cases: [tc("TC-001", "/")], runs: [{ jobId: "j1", startedAt: "", status: "completed", addedPages: 2, addedCases: 1 }], notOpened: 5 });
-        expect(summaryLine(o)).toBe("2 pages, 1 test case, from 1 run");
-        expect(summaryLine(outcome({ tree: [node("/", null)], cases: [], runs: [] }))).toBe("1 page, 0 test cases, from 0 runs");
+        expect(summaryLine(o)).toBe("1 test case for 2 pages");
+        expect(summaryLine(outcome({ tree: [node("/", null)], cases: [], runs: [] }))).toBe("0 test cases for 1 page");
     });
 
     it("names the addresses that could not be opened once, in the singular and the plural, and nothing when there are none", () => {

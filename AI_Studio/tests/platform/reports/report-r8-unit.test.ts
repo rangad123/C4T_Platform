@@ -84,9 +84,7 @@ describe("agent report", () => {
     it("counts problems and issues to consider together as findings, never as problems", async () => {
         const r = await report("accessibility", a11y([{ rule: "r1", severity: "serious" }, { rule: "r2", severity: "minor", belowLevel: true }, { rule: "r3", severity: "minor", belowLevel: true }]), job("COMPLETED"));
         expect(r.summary.headline).toMatch(/^1 problem needs attention/);
-        const texts = r.summary.claims.map((c) => c.text);
-        expect(texts.some((t) => t.startsWith("Of the 3 findings:"))).toBe(true);
-        expect(texts.join(" ")).not.toContain("Of the 3 problems");
+        expect(r.findings.map((f) => Boolean(f.toConsider))).toEqual([false, true, true]);
     });
 
     it("a stopped run reads as stopped in the scope, and the stop's marker is not quoted as what the run reported", async () => {
@@ -111,7 +109,7 @@ describe("agent report", () => {
         const o = { runs: 1, checks: [check("s1", "Browser security headers are set (/)", "could-not-check"), check("s2", "No exposed files", "passed")], findings: [], counts: { critical: 0, high: 0, medium: 0, low: 0, notVerified: 0 } };
         const r = await report("security", o, job("COMPLETED"));
         const scope = r.sections[0]!.claims[0]!.text;
-        expect(scope).toContain("checked 1 check");
+        expect(scope).toContain("ran 1 check");
         expect(scope).not.toContain("Browser security headers are set");
     });
 });

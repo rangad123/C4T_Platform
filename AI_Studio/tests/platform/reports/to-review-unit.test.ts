@@ -13,7 +13,7 @@ import { loadConfig } from "../../../src/config.js";
 import { severityOf } from "../../../src/engine/findings/score.js";
 import { TestSpecSchema } from "../../../src/engine/spec/schema.js";
 import { AGENT_OUTCOMES } from "../../../src/platform/agent-outcomes/index.js";
-import { apiHeadline, type ApiOutcome } from "../../../src/platform/agent-outcomes/api.js";
+import type { ApiOutcome } from "../../../src/platform/agent-outcomes/api.js";
 import type { AgentOutcomeCtx } from "../../../src/platform/agent-outcomes/types.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
 import { fromCandidate } from "../../../src/platform/findings/adapters.js";
@@ -73,7 +73,7 @@ describe("decision 48: only application defects are problems; the rest are liste
         const { ctx, defect } = await apiRun();
         const r = (await composeAgentReport(ctx, {}, REPORT_PARTS))!;
         expect(r.summary.headline).toMatch(/^1 problem needs attention\b/);
-        expect(r.summary.headline).toContain("thing1");
+        expect(r.findings[0]!.title).toContain("thing1");
         expect(r.findings.map((f) => f.testId)).toEqual([defect]);
         const review = r.sections.find((s) => s.title === "To review")!;
         expect(review.table!.rows).toHaveLength(10);
@@ -83,7 +83,9 @@ describe("decision 48: only application defects are problems; the rest are liste
     it("the agent's card says how many of the failed tests are to review", async () => {
         const { ctx } = await apiRun();
         const o = (await AGENT_OUTCOMES.api!.outcome(ctx)) as ApiOutcome;
-        expect(apiHeadline(o)).toBe("11 API tests: 0 passed, 11 failed (10 to review)");
+        expect(o.headline).toBe("1 API call has a problem, 10 more to check. 0 of 11 checks passed");
+        // Each says why it is not counted as a problem.
+        for (const p of o.problems!.filter((x) => x.kind === "review")) expect(p.what).toContain(o.tests.find((t) => t.testId === p.testIds[0])!.toReview!);
     });
 
     it("the project report: 1 finding needs attention, 10 tests to review, and the severity count has only the defect", async () => {

@@ -8,6 +8,9 @@
  *   - same page, a later run: the reworded pairs score 0.31-0.53, and the closest pair that is not one scores 0.23;
  *   - other pages, one run (a shared header search, discount or sign-in): the pairs score 0.46-0.61, and the closest that is not
  *     one scores 0.42 (sign-in with a return address against a plain sign-in).
+ *
+ * Between runs SAME_PAGE_MATCH only decides which number a case gets (platform/cases/outcome.ts). No case is merged on it: a score cannot
+ * tell a rewording from a case that differs by one word, so two alike cases both stay and are marked (owner 2027-01-01, `mayBeSame`).
  */
 import { wordsOf } from "../requirements/index.js";
 
@@ -38,18 +41,44 @@ const jaccard = (a: Set<string>, b: Set<string>) => {
     return both / Math.max(1, a.size + b.size - both);
 };
 
-function partsOf(c: CaseText) {
+/** A case's words, made once when it is compared with many. */
+export function wordsOfCase(c: CaseText) {
     const steps = OPENS.test(c.steps[0]?.action ?? "") ? c.steps.slice(1) : c.steps;
-    return { title: words(c.title, c.page), all: words([c.title, ...steps.map((s) => `${s.action} ${s.expected}`), ...c.expected].join(" "), c.page), negative: NEGATIVE.test(c.title.toLowerCase()) };
+    return {
+        // A title alone (no steps, no checks: a planned idea) is too few words to judge: "Search for a product" and "Browse the products"
+        // share one word in three and would pass SAME_PAGE_MATCH. Only an exact title matches those (case-agent-run-ui).
+        written: Boolean(c.steps.length || c.expected.length),
+        title: words(c.title, c.page),
+        all: words([c.title, ...steps.map((s) => `${s.action} ${s.expected}`), ...c.expected].join(" "), c.page),
+        negative: NEGATIVE.test(c.title.toLowerCase()),
+        /** The title in order, without the messages it quotes. */
+        said: wordsOf(c.title.replace(/["“][^"”]*["”]/g, " ")),
+    };
+}
+export type CaseWords = ReturnType<typeof wordsOfCase>;
+
+/** `caseSimilarity` of words made before. */
+export function likeness(x: CaseWords, y: CaseWords): number {
+    if (!x.written || !y.written || x.negative !== y.negative) return 0;
+    return 0.5 * jaccard(x.title, y.title) + 0.5 * jaccard(x.all, y.all);
 }
 
 /** 0 (nothing alike, or one is about failure and the other about success) to 1 (the same words). */
-export function caseSimilarity(a: CaseText, b: CaseText): number {
-    // A title alone (no steps, no checks: a planned idea) is too few words to judge: "Search for a product" and "Browse the products"
-    // share one word in three and would pass SAME_PAGE_MATCH. Only an exact title matches those (case-agent-run-ui).
-    if (!(a.steps.length || a.expected.length) || !(b.steps.length || b.expected.length)) return 0;
-    const x = partsOf(a);
-    const y = partsOf(b);
-    if (x.negative !== y.negative) return 0;
-    return 0.5 * jaccard(x.title, y.title) + 0.5 * jaccard(x.all, y.all);
+export const caseSimilarity = (a: CaseText, b: CaseText): number => likeness(wordsOfCase(a), wordsOfCase(b));
+
+/** From this score on, two cases of one page that no run wrote together are marked "May be the same". */
+const MAY_BE_SAME = 0.45;
+/** One run writes alike cases on purpose (a wrong password, an unknown email), so two of one run must be closer, and see `mayBeSame`. */
+const MAY_BE_SAME_IN_RUN = 0.6;
+
+/**
+ * How alike two cases of one page are when they are enough so to be marked "May be the same"; 0 when they are not. Two that one run wrote
+ * also need the same first word and no word of their own on both sides: "a wrong password" against "an unknown email", or Alice's orders
+ * against Bob's, is a second check, while "… and land signed in" only adds to the first.
+ */
+export function mayBeSame(x: CaseWords, y: CaseWords, sameRun: boolean): number {
+    const s = likeness(x, y);
+    if (s < (sameRun ? MAY_BE_SAME_IN_RUN : MAY_BE_SAME)) return 0;
+    const within = (a: string[], b: string[]) => a.every((w) => b.includes(w));
+    return !sameRun || (x.said[0] === y.said[0] && (within(x.said, y.said) || within(y.said, x.said))) ? s : 0;
 }

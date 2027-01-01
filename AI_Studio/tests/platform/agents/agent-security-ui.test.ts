@@ -1,10 +1,10 @@
 /**
  * The Security Testing Agent's page in a real browser (Agent Workspace W2c, .scratch/agent-workspace/SPEC.md §3, CONTRACT.md):
  *
- *   - Outcome: the counts by severity; the problems: a rule-based one as a fact with its severity, what was requested and what came
- *     back; an access-control one with how far its verification got, or "Not verified yet", and once verified its reproduction (H2);
- *     then its checks by area (access control; headers, cookies and HTTPS; exposure), each linking to the run it comes from (L2);
- *     the link to the Security Assessment; nothing of another agent;
+ *   - Outcome: how many things to fix, one row each, worst first, named by what is wrong; a row opens to what it means, what to do and
+ *     the technical details (a confirmed access problem's reproduction, H2); access problems not confirmed yet apart; what passed, by
+ *     area and linking to the run it comes from (L2), what gave no result and what a person marked not a bug folded; the link to the
+ *     Security Assessment; nothing of another agent;
  *   - Runs: its runs only, each opening that run's part (a stopped run's checks kept); without test accounts, one line says access
  *     control was not checked (L7);
  *   - Setup: the address and the test accounts, where each is kept;
@@ -178,47 +178,43 @@ async function at375(name: string) {
 const tabs = () => page.getByRole("navigation", { name: "Security Testing Agent sections" });
 
 describe("the Security Testing Agent's page (W2c)", () => {
-    it("Outcome: the counts by severity, the problems with their evidence or verification, the checks by area, nothing else", async () => {
+    it("Outcome: what to fix first, one row per problem; the rest folded with its count; nothing else", async () => {
         await visit(routes.projectAgent(pid, "security"));
         const out = page.getByTestId("security-outcome");
-        await pwExpect(out).toContainText("1 of 9 checks passed over 2 runs");
-        await pwExpect(out).toContainText("2 checks a person marked not a bug are listed below and left out of these counts.");
-        const prof = page.getByTestId("security-area-access").getByTestId("security-check").filter({ hasText: "/profile" });
-        await pwExpect(prof).toContainText("Not a bug");
-        await pwExpect(prof.getByTestId("security-dismissed")).toHaveText("A person marked this not a bug: Profiles are public by design.");
-        // The dismissed check: on its area with the person's reason, not among the problems, its high problem not counted.
-        const dismissed = page.getByTestId("security-area-exposure").getByTestId("security-check").filter({ hasText: "Folders do not list their files" });
-        await pwExpect(dismissed).toContainText("Not a bug");
-        await pwExpect(dismissed.getByTestId("security-dismissed")).toHaveText("A person marked this not a bug: It is our public downloads folder.");
-        // H2: the critical and high problems are counted, not hidden behind "no verified findings".
-        const counts = page.getByTestId("security-counts");
-        for (const [n, label] of [["2", "Critical"], ["1", "High"], ["1", "Medium"], ["1", "Low"], ["2", "Access problems not verified yet"]]) await pwExpect(counts).toContainText(`${n}${label}`);
+        await pwExpect(out.getByRole("heading", { name: "5 things to fix" })).toBeVisible();
+        await pwExpect(page.getByTestId("security-checked")).toContainText("1 of 9 checks passed.");
+        // Worst first, one row per problem, named by what is wrong and never by the check's passing sentence.
         const problems = page.getByTestId("security-problem");
-        await pwExpect(problems).toHaveCount(5);
-        // Worst first: the readable secret files, with what was requested and what came back.
-        const secretsItem = problems.nth(0);
-        await pwExpect(secretsItem).toContainText("Secret and source-control files cannot be downloaded");
-        await pwExpect(secretsItem).toContainText("GET /.env, GET /.git/HEAD");
-        await pwExpect(secretsItem).toContainText("Critical/.env can be downloaded by anyone");
-        // The confirmed access problem with its reproduction.
-        const admin = problems.filter({ hasText: "/admin" });
-        await pwExpect(admin.getByTestId("security-verification")).toContainText("Confirmed");
-        await pwExpect(admin.getByTestId("security-finding")).toContainText("Failed the same way in 3 of 3 verification replays");
-        // Still being verified: how far it got; never verified: "Not verified yet".
-        await pwExpect(problems.filter({ hasText: "/orders" }).getByTestId("security-verification")).toContainText("Verification pending");
-        await pwExpect(problems.filter({ hasText: "/account" }).getByTestId("security-verification")).toContainText("Not verified yet");
-        await pwExpect(page.getByTestId("security-finding")).toHaveCount(1);
-        const headersItem = problems.filter({ hasText: "Browser security headers" });
-        await pwExpect(headersItem).toContainText("MediumNo Content-Security-Policy. Add one.");
-        await pwExpect(headersItem).toContainText("GET /");
-        await pwExpect(page.getByTestId("security-area-headers").getByTestId("security-check")).toHaveCount(2);
-        await pwExpect(page.getByTestId("security-area-exposure").getByTestId("security-check")).toHaveCount(3);
-        await pwExpect(page.getByTestId("security-area-access").getByTestId("security-check")).toHaveCount(4);
-        await pwExpect(page.getByTestId("security-area-exposure")).toContainText("Passed");
-        // L2: a check opens the agent's run it comes from, never a test script page.
-        await pwExpect(page.getByTestId("security-area-headers").getByRole("link", { name: "Browser security headers are set (/)" })).toHaveAttribute("href", routes.projectAgentRun(pid, "security", ids.first));
-        await pwExpect(page.getByTestId("security-area-headers").getByRole("link", { name: "Session cookies are protected (/)" })).toHaveAttribute("href", routes.projectAgentRun(pid, "security", ids.stopped));
+        await pwExpect(problems.locator("> details > summary")).toHaveText([/^Anyone can download \/\.env.*Critical$/, /^Anyone can download \/\.git\/HEAD.*Critical$/, /^A visitor can open \/admin.*High$/, /^No Content-Security-Policy.*Medium$/, /^No Referrer-Policy.*Low$/]);
+        // Closed: nothing of the details shows. Open: what it means and what to do; technical details one fold deeper.
+        const headersItem = problems.nth(3);
+        await pwExpect(headersItem.getByText("What to do:")).toBeHidden();
+        await headersItem.locator("summary").first().click();
+        await pwExpect(headersItem.getByText("What to do:")).toBeVisible();
+        await pwExpect(headersItem).toContainText("Add one.");
+        await pwExpect(headersItem.getByText("The check asked for")).toBeHidden();
+        // L2: a row names the agent's run it comes from, never a test script page.
+        await pwExpect(headersItem.locator("a")).toHaveAttribute("href", routes.projectAgentRun(pid, "security", ids.first));
         expect(await out.locator('a[href^="#/tests/"]').count()).toBe(0);
+        // The confirmed access problem with its reproduction.
+        await pwExpect(page.getByTestId("security-finding")).toHaveCount(1);
+        await pwExpect(problems.nth(2).getByTestId("security-finding")).toContainText("Confirmed: failed the same way in 3 of 3 repeats");
+        // Not confirmed yet: apart, saying how far the check of it got.
+        await pwExpect(page.getByTestId("security-to-confirm")).toContainText("Still to be confirmed (2)");
+        const unconfirmed = page.getByTestId("security-unconfirmed");
+        await pwExpect(unconfirmed.filter({ hasText: "/orders" })).toContainText("Verification pending");
+        await pwExpect(unconfirmed.filter({ hasText: "/account" })).toContainText("Not verified yet");
+        // Folded, with counts that match their rows.
+        await pwExpect(page.getByTestId("security-passed")).toContainText("What passed (1)");
+        await pwExpect(page.getByTestId("security-check")).toHaveCount(1);
+        await pwExpect(page.getByTestId("security-check").first()).toBeHidden();
+        await pwExpect(out.getByText("Not everything was checked")).toBeVisible();
+        const missing = page.getByTestId("security-not-checked");
+        await pwExpect(missing).toContainText("Not checked (1)");
+        await pwExpect(missing.getByRole("link", { name: "Session cookies are protected (/)", includeHidden: true })).toHaveAttribute("href", routes.projectAgentRun(pid, "security", ids.stopped));
+        // Marked not a bug by a person: folded with the reason, neither among the problems nor counted.
+        await pwExpect(page.getByTestId("security-not-a-bug")).toContainText("Marked not a bug (2)");
+        await pwExpect(page.getByTestId("security-dismissed")).toHaveText(["A person marked this not a bug: It is our public downloads folder.", "A person marked this not a bug: Profiles are public by design."]);
         // It has access checks, so the no-accounts line is not shown.
         await pwExpect(page.getByTestId("security-no-accounts")).toHaveCount(0);
         await pwExpect(page.getByTestId("security-assessment-link").getByRole("link", { name: "Security Assessment" })).toHaveAttribute("href", `#/projects/${pid}/security`);
@@ -234,15 +230,15 @@ describe("the Security Testing Agent's page (W2c)", () => {
         await pwExpect(page.getByTestId("agent-runs").locator("li")).toHaveCount(2);
         await shot("runs.png");
         await visit(routes.projectAgentRun(pid, "security", ids.stopped));
-        await pwExpect(page.getByTestId("security-outcome")).toContainText("0 of 1 checks passed in this run");
-        await pwExpect(page.getByTestId("security-check")).toHaveText([/Session cookies are protected/]);
+        await pwExpect(page.getByTestId("security-outcome")).toContainText("0 of 1 check passed.");
+        await pwExpect(page.getByTestId("security-not-checked")).toContainText("Session cookies are protected");
         await pwExpect(page.getByTestId("security-finding")).toHaveCount(0);
         // No test accounts and no access check in this run: one line says so (L7).
         const line = page.getByTestId("security-no-accounts");
         await pwExpect(line).toHaveText("Access control was not checked: add test accounts in Settings.");
         await pwExpect(line.getByRole("link", { name: "Settings" })).toHaveAttribute("href", routes.projectSettings(pid, "accounts"));
         await visit(routes.projectAgentRun(pid, "security", ids.first));
-        await pwExpect(page.getByTestId("security-check")).toHaveCount(8);
+        await pwExpect(page.getByTestId("security-problem")).toHaveCount(5);
         await pwExpect(page.getByTestId("security-finding")).toHaveCount(1);
         await axe("security run");
         await shot("run.png");
@@ -279,16 +275,20 @@ describe("the Security Testing Agent's page (W2c)", () => {
         const insert = (s: ReturnType<typeof spec>, status: "VALIDATED" | "NEEDS_REVIEW", reason?: string) => {
             const id = repo.insertTest({ projectId: pid, suiteId: suite, jobId: j, spec: s, framework: s.kind === "api" ? "playwright-api" : "playwright", validationStatus: status, meta: { access: true } });
             if (reason) repo.updateTest(id, { reason });
+            repo.addExecution({ testId: id, scriptId: null, jobId: j, attempt: 1, status: status === "VALIDATED" ? "passed" : "failed", durationMs: 40, startedAt: new Date().toISOString(), steps: [] });
         };
         insert(apiCheck as never, "NEEDS_REVIEW", "A visitor could call GET /api/admin/users: it answered 200.");
         insert(spec("WEB-021", "A visitor cannot open /settings", [{ action: "navigate", url: "/settings" }, { action: "assert", check: "url", expected: "/login" }], "web"), "VALIDATED");
+        insert({ ...apiCheck, testId: "API-022", title: "A visitor cannot call GET /api/reports" } as never, "VALIDATED");
         repo.setJobStatus(j, "COMPLETED");
         await visit(routes.projectAgentRun(pid, "security", j));
+        await pwExpect(page.getByTestId("security-unconfirmed")).toContainText("A visitor can call GET /api/admin/users");
+        await page.getByTestId("security-passed").locator("summary").click();
         const area = page.getByTestId("security-area-access");
         await pwExpect(area.getByTestId("security-access-web")).toHaveText("Pages");
         await pwExpect(area.getByTestId("security-access-api")).toHaveText("API calls");
         await pwExpect(area.locator("ul").first().getByTestId("security-check")).toHaveText([/A visitor cannot open \/settings/]);
-        await pwExpect(area.locator("ul").last().getByTestId("security-check")).toHaveText([/A visitor cannot call GET \/api\/admin\/users/]);
+        await pwExpect(area.locator("ul").last().getByTestId("security-check")).toHaveText([/A visitor cannot call GET \/api\/reports/]);
         await axe("security run with API checks");
         await shot("run-api-1280.png");
         await at375("run-api-375.png");

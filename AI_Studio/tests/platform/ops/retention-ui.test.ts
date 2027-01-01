@@ -262,7 +262,7 @@ describe("the preview says what else is cleared, what the first 14 days keep and
         const notes = card().getByRole("list", { name: "What else the preview found" });
         await pwExpect(notes).toBeVisible();
         const until = new Date(Date.now() + 5 * DAY_MS).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-        await pwExpect(notes.getByText("The failure details of 2 other records (1 AI agent run among them) are replaced with “Details expired.”: job messages, test reasons and AI agent runs. The records stay.", { exact: true })).toBeVisible();
+        await pwExpect(notes.getByText("The failure details of 2 other records (1 AI agent run among them) are removed: job messages, test reasons and AI agent runs. The records stay and say that the reason is no longer kept.", { exact: true })).toBeVisible();
         await pwExpect(notes.getByText(`Kept until ${until}: 1 file and the details of 2 records from before retention was first switched on. Nothing from before then is removed in the first 14 days.`, { exact: true })).toBeVisible();
         await pwExpect(notes.getByText("1 file is kept because the time of its run could not be read.", { exact: true })).toBeVisible();
         // The same numbers as the server's preview, which a manual run then clears exactly (retention-other-records.test.ts).

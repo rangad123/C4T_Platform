@@ -15,6 +15,21 @@ const run = (part: Partial<CaseRunPart>, status: "completed" | "stopped" = "comp
     part: { pages: [], edges: [], cases: [], failed: [], ...part },
 });
 
+describe("page titles without the site's own name", () => {
+    const titles = (...ts: string[]) => mergeCaseRuns([run({ pages: ts.map((t, i) => page(`/p${i}`, t)) })]).tree.map((t) => t.title);
+
+    it("takes off the ending most pages share, and nothing else", () => {
+        expect(titles("Home — Practice Store", "Cart — Practice Store", "Order 7 - Details — Practice Store", "Practice Store")).toEqual(["Home", "Cart", "Order 7 - Details", "Practice Store"]);
+        expect(titles("Sign-in | Coca-Cola", "Cart | Coca-Cola", "Help | Coca-Cola")).toEqual(["Sign-in", "Cart", "Help"]);
+    });
+
+    it("keeps an ending that only some pages have, or too few pages to tell", () => {
+        const some = ["Order 1 - Details", "Order 2 - Details", "Order 3 - Details", "Home", "Cart", "About"];
+        expect(titles(...some)).toEqual(some);
+        expect(titles("Home — Shop", "Cart — Shop")).toEqual(["Home — Shop", "Cart — Shop"]);
+    });
+});
+
 describe("each run grows the same outcome (R10.1)", () => {
     it("run A (3 pages, 5 cases) then run B (5 pages incl. the 3, 8 cases incl. 4 of A's) gives 5 pages and 9 cases", () => {
         const a = run({ pages: [page("/"), page("/products"), page("/about")], cases: ["One", "Two", "Three", "Four", "Five"].map((t) => kase(t)) });
@@ -143,6 +158,8 @@ describe("addresses that could not be opened (the 41 vs 36 count)", () => {
         expect(o.pages.map((p) => p.path)).toEqual(["/", "/products", "/later"]);
         expect(o.tree).toHaveLength(3);
         expect(o.notOpened).toBe(2);
+        // Named too, so a person can check them.
+        expect(o.notOpenedPaths).toHaveLength(2);
     });
 });
 
@@ -172,6 +189,14 @@ describe("each requirement's latest cases only (owner item 30)", () => {
         expect(o.tree).toEqual([{ node: "REQ-1 Username length", parent: null, page: "", title: "REQ-1 Username length", cases: 2 }]);
         // The first run's own part shows none of what is gone.
         expect(o.byRun.get([...o.byRun.keys()][0]!)!.cases).toEqual([]);
+    });
+
+    it("a later run that was stopped, failed or is still going takes nothing away", () => {
+        for (const status of ["stopped", "failed", "running"] as const) {
+            const late = second();
+            const o = mergeCaseRuns([first(), { ...late, run: { ...late.run, status } }], new Set(["REQ-1"]));
+            expect(o.cases.map((c) => c.id)).toEqual(["TC-001", "TC-002", "TC-004", "TC-005"]);
+        }
     });
 
     it("a requirement the later run did not write again keeps its cases and their numbers; with no active list nothing is dropped for being retired", () => {

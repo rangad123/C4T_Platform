@@ -1,6 +1,6 @@
 /**
- * Agent Workspace W2a: the Performance Testing Agent's page in a real browser (SPEC §3). Outcome: each page's timings with its budget,
- * the slowest pages, its API call timings and the load result of a run that allowed one, nothing of another agent's; Runs: its runs
+ * Agent Workspace W2a: the Performance Testing Agent's page in a real browser (SPEC §3). Outcome: what to fix, how fast
+ * the rest is, and folded each page's and API call's timings and the load result of a run that allowed one, nothing of another agent's; Runs: its runs
  * only, each opening what that run timed; Setup: its inputs only. Its run form offers "Include a load check" (off), which sends loadChecks. Axe with the colour scheme light and dark, no sideways scroll at
  * 375 px. Runs are seeded as the worker leaves them (checks, results, perf_metrics); no AI and no exploring browser. Port 7612.
  * Screenshots: c4t-scratch/agent-ws/performance/. Requires web/dist:
@@ -131,32 +131,53 @@ async function narrow(name: string) {
         await page.setViewportSize({ width: 1280, height: 900 });
     }
 }
-const rows = async () => (await pwExpect(page.getByTestId("performance-pages")).toBeVisible(), Promise.all((await page.getByTestId("performance-pages").locator("tbody tr").all()).map(async (r) => (await r.locator("td").allTextContents()).map((t) => t.trim()))));
+const fold = (name: string) => page.locator("details.disclosure > summary", { hasText: name });
+/** Opens a fold once, whatever it is now. */
+const open = async (name: string) => {
+    await pwExpect(fold(name)).toHaveCount(1);
+    await fold(name).evaluate((el) => ((el.parentElement as HTMLDetailsElement).open = true));
+};
+const rows = async () => (await open("Page speeds"), await pwExpect(page.getByTestId("performance-pages")).toBeVisible(), Promise.all((await page.getByTestId("performance-pages").locator("tbody tr").all()).map(async (r) => (await r.locator("td").allTextContents()).map((t) => t.trim()))));
 
 describe("the Performance Testing Agent's page", () => {
-    it("Outcome: each page's timings and budget, slowest first, and the load result, and nothing of another agent's", async () => {
+    it("Outcome: the problem once, the rest in one line, then the timings folded, slowest first, and nothing of another agent's", async () => {
         await visit(routes.projectAgent(pid, "performance"));
         await pwExpect(page.getByTestId("performance-outcome")).toBeVisible();
-        expect(await page.getByTestId("performance-pages").locator("thead th").allTextContents()).toEqual(["Page", "Server starts responding", "First content appears", "Main content appears", "Page finished loading", "Budget"]);
-        expect(await rows()).toEqual([
-            ["/cartSigned in", "400 ms", "1.6 s", "3.4 s", "3.6 s", "Over budgetMain content appears after 3.4 s (aim for under 2.5 s)"],
-            ["/products/a-very-long-product-page-address-for-narrow-screens", "300 ms", "900 ms", "1.9 s", "2.1 s", "Within budget"],
-            ["/", "180 ms", "700 ms", "1.2 s", "1.5 s", "Within budget"],
-        ]);
-        const load = page.getByTestId("performance-load").locator("li");
-        await pwExpect(load).toHaveCount(1);
-        await pwExpect(load.first()).toContainText("GET /api/products");
-        await pwExpect(load.first()).toContainText("Coped");
-        await pwExpect(load.first()).toContainText("Users at once10");
-        await pwExpect(load.first()).toContainText("95% of responses within300 ms");
-        const text = (await page.locator(".content").textContent()) ?? "";
-        const calls = page.getByTestId("performance-calls").locator("tbody tr");
-        await pwExpect(calls).toHaveCount(1);
-        expect((await calls.first().locator("td").allTextContents()).map((t) => t.trim())).toEqual(["GET /api/items", "–", "120 ms", "Within budget"]);
-        for (const other of ["/about", "9.0 s", "Test cases", "Passing", "Contract"]) expect(text).not.toContain(other);
-        await axe("performance outcome");
+        const card = page.getByRole("region", { name: "1 thing to fix" });
+        await pwExpect(card.getByTestId("performance-timed")).toContainText("Timed: 3 pages, 1 API call and 1 API call with 10 people at once, from the computer that ran the agent.");
+        const problem = page.getByTestId("performance-problem");
+        await pwExpect(problem).toHaveCount(1);
+        await pwExpect(problem).toContainText("The main content appears late");
+        await pwExpect(problem).toContainText("1 page: /cart (signed in)");
+        await pwExpect(problem.getByText("What to do:")).toBeHidden();
+        await pwExpect(page.getByTestId("performance-rest")).toHaveText("The rest is fine: 2 pages show their main content within 1.9 seconds, 1 API call usually answers within 0.2 seconds and 1 API call stays fast with 10 people at once.");
+        await pwExpect(page.getByTestId("performance-pages")).toBeHidden();
+        // What the finished run did comes after what it found.
+        expect(await page.evaluate(() => Boolean(document.querySelector('[data-testid="performance-outcome"]')!.compareDocumentPosition(document.querySelector('[data-testid="run-progress"]')!) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
         await shot("outcome.png");
         await narrow("outcome-375.png");
+        // The row, its details and every fold open from the keyboard.
+        await problem.locator("summary").first().focus();
+        await page.keyboard.press("Enter");
+        await pwExpect(problem).toContainText("What to do: Compress and size images");
+        await problem.locator("summary", { hasText: "Technical details" }).click();
+        await pwExpect(problem).toContainText("/cart (signed in): Main content appears 3.4 s (target: 2.5 s or less)");
+        expect(await rows()).toEqual([
+            ["/cart (signed in)", "400 ms", "1.6 s", "3.4 s", "3.6 s", "–"],
+            ["/products/a-very-long-product-page-address-for-narrow-screens", "300 ms", "900 ms", "1.9 s", "2.1 s", "–"],
+            ["/", "180 ms", "700 ms", "1.2 s", "1.5 s", "–"],
+        ]);
+        expect(await page.getByTestId("performance-pages").locator("thead th").allTextContents()).toEqual(["Page", "Server starts responding", "First content appears", "Main content appears", "Page finished loading", "Layout stability"]);
+        await open("API speeds (1)");
+        await open("With 10 users at once (1)");
+        const cells = async (id: string) => (await page.getByTestId(id).locator("tbody td").allTextContents()).map((t) => t.trim());
+        expect(await cells("performance-calls")).toEqual(["GET /api/items", "–", "120 ms"]);
+        expect(await cells("performance-load")).toEqual(["GET /api/products", "10", "200", "300 ms", "0.0%"]);
+        const text = (await page.locator(".content").textContent()) ?? "";
+        for (const other of ["/about", "9.0 s", "Test cases", "Passing", "Contract"]) expect(text).not.toContain(other);
+        await axe("performance outcome");
+        await shot("outcome-open.png");
+        await narrow("outcome-open-375.png");
     });
 
     it("Runs: its runs only, each opening what that run timed, a stopped run's part included", async () => {
@@ -165,7 +186,7 @@ describe("the Performance Testing Agent's page", () => {
         await pwExpect(list).toHaveCount(2);
         // Each row says what that run found, in the Workspace's status words, never a test suite's (W3 review M3, L5).
         await pwExpect(list.nth(0).getByTestId("run-headline")).toHaveText("0 pages timed");
-        await pwExpect(list.nth(1).getByTestId("run-headline")).toHaveText("3 pages timed, 1 over budget");
+        await pwExpect(list.nth(1).getByTestId("run-headline")).toHaveText("3 pages timed, 1 thing to fix");
         await pwExpect(list.nth(0).locator(".badge")).toHaveText("Stopped, what it found is kept");
         await pwExpect(list.nth(1).locator(".badge")).toContainText("Done");
         await pwExpect(page.getByTestId("agent-runs")).not.toContainText("Test suite ready");
@@ -173,14 +194,15 @@ describe("the Performance Testing Agent's page", () => {
         await list.first().getByRole("link", { name: "Run 2" }).click();
         await pwExpect(page.getByTestId("agent-run")).toContainText("Run 2");
         await pwExpect(page.getByTestId("agent-run")).not.toContainText("Test suite ready");
-        await pwExpect(page.getByTestId("performance-load").locator("li")).toHaveCount(1);
+        await pwExpect(page.getByRole("heading", { name: "Nothing to fix in what was timed" })).toBeVisible(); // it was stopped
+        await open("With 10 users at once (1)");
         await pwExpect(page.getByTestId("performance-pages")).toHaveCount(0);
-        await pwExpect(page.getByText("No page was timed in this run.")).toBeVisible();
         await axe("performance run");
         await shot("run.png");
         await visit(routes.projectAgentRun(pid, "performance", jobs.first));
-        expect((await rows()).map((r) => r[0])).toEqual(["/cartSigned in", "/products/a-very-long-product-page-address-for-narrow-screens", "/"]); // slowest first (W3 review L3)
-        await pwExpect(page.getByText("None in this run.", { exact: false })).toBeVisible();
+        expect((await rows()).map((r) => r[0])).toEqual(["/cart (signed in)", "/products/a-very-long-product-page-address-for-narrow-screens", "/"]); // slowest first (W3 review L3)
+        await open("How it was checked");
+        await pwExpect(page.getByText("No load check ran.", { exact: false })).toBeVisible();
         await narrow("run-375.png");
     });
 

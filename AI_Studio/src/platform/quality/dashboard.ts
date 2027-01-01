@@ -103,7 +103,7 @@ export function assessReadiness(i: ReadinessInput, nowMs = Date.now()): Readines
     const blocked: Reason[] = [];
     if (i.findings.critical > 0) blocked.push(reason("critical-findings", n(i.findings.critical, "critical finding")));
     if (i.findings.high > 0) blocked.push(reason("high-findings", n(i.findings.high, "high-severity finding")));
-    if (i.latestJob?.status === "FAILED" && !i.latestJob.nothingRan) blocked.push(reason("job-failed", i.latestJob.mode === "generate" ? "The last analysis failed" : "The last run failed"));
+    if (i.latestJob?.status === "FAILED" && !i.latestJob.nothingRan) blocked.push(reason("job-failed", "The last run failed"));
 
     // 2. Needs attention: worth a look before releasing.
     const attention: Reason[] = [];

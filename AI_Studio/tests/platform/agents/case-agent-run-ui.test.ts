@@ -130,7 +130,7 @@ async function axe(where: string) {
     await page.emulateMedia({ colorScheme: "light" });
 }
 /** Words the old run screens used that a Test Case Generation project must not show (P2, P3.1, P5, O7). */
-const OLD_RUN_WORDS = ["Create the tests", "Discard the plan", "Edit the plan", "Here is what we will do", "Kinds of test", "Failing", "Not passing", "Not run", "View technical details", "What ran", "On the runner", "On this server", "Tests created", "Run these tests", "See each test", "What the explorer knows", "Site map", "What we found", "Screens found", "Show all", "Passing", "passed", "No test produced a result", "test idea", "Plan ready", "Exploration, plan only", "need a look"];
+const OLD_RUN_WORDS = ["Create the tests", "Discard the plan", "Edit the plan", "Here is what we will do", "Kinds of test", "Failing", "Not passing", "Not run", "View technical details", "What ran", "On the runner", "On this server", "Tests created", "Run these tests", "See each test", "What the explorer knows", "Site map", "What we found", "Screens found", "Show all", "Passing", "passed", "No test produced a result", "test idea", "Plan ready", "Exploration, plan only", "some tests need a look"];
 
 describe("the Runs place of a Test Case Generation project", () => {
     it("has only All runs and Schedules, no Run button, and rows that say what each run added (P7.2, O6, R10.3, Q4, FX8)", async () => {
@@ -180,13 +180,14 @@ describe("the Runs place of a Test Case Generation project", () => {
         await page.getByTestId("case-outcome").waitFor();
         expect(await page.locator("h1, h2").allTextContents()).toContain("Run 1");
         expect(await page.getByTestId("case-run-summary").textContent()).toBe("Added 3 pages and 3 test cases.");
-        await expect.poll(() => page.getByTestId("case-run-last-word").textContent()).toBe("Test cases written: 3 (3 new)");
+        await expect.poll(() => page.getByTestId("case-run-last-word").textContent()).toBe("Test cases written: 3");
         const outcome = page.getByTestId("case-outcome");
-        expect(await outcome.getByRole("heading", { level: 2 }).first().textContent()).toBe("What this run found");
+        expect(await outcome.locator("h3").first().textContent()).toBe("3 test cases for 3 pages");
         // One list of pages: the run's part of the tree (/ with /products and /about under it).
+        await page.locator("summary", { hasText: /^Page tree/ }).click();
         expect(await page.getByRole("tree").count()).toBe(1);
         expect(await page.getByRole("treeitem").count()).toBe(3);
-        expect(await outcome.locator(".oc-case").count()).toBe(3);
+        expect(await outcome.getByTestId("case-row").count()).toBe(3);
         // An earlier run's test cases download from its page too (sheet #29), as the latest run's do on Outcome.
         const [file] = await Promise.all([page.waitForEvent("download"), outcome.getByTestId("outcome-download").click()]);
         expect(file.suggestedFilename()).toMatch(/, run of \d{4}-\d{2}-\d{2}\.xlsx$/);
@@ -208,11 +209,12 @@ describe("the Runs place of a Test Case Generation project", () => {
         await page.getByTestId("case-outcome").waitFor();
         expect(await page.locator("h1, h2").allTextContents()).toContain("Run 2");
         expect(await page.getByTestId("case-run-summary").textContent()).toBe("Stopped. What it found is kept: it added 2 pages and 1 test case.");
-        await expect.poll(() => page.getByTestId("case-run-last-word").textContent()).toBe("Test cases written: 2 (1 new)");
+        await expect.poll(() => page.getByTestId("case-run-last-word").textContent()).toBe("Test cases written: 2");
+        await page.locator("summary", { hasText: /^Page tree/ }).click();
         expect(await page.getByRole("treeitem").count()).toBe(3);
         // "Browse the products" keeps the number run 1 gave it.
-        const ids = await page.getByTestId("case-outcome").locator(".oc-case .oc-id").allTextContents();
-        expect(ids.sort()).toEqual(["TC-002", "TC-004"]);
+        const rows = await page.getByTestId("case-row").locator("summary .t-meta").allTextContents();
+        expect(rows.map((t) => t.slice(0, 6)).sort()).toEqual(["TC-002", "TC-004"]);
         const text = await mainText();
         for (const w of OLD_RUN_WORDS) expect(text, w).not.toContain(w);
         // The report adds no "the last run was stopped" note of its own: the status is said once, above.
@@ -254,7 +256,7 @@ describe("the Runs place of a Test Case Generation project", () => {
         platform.repo.setJobStatus(runs.running, "COMPLETED");
         await sleep(1500);
         await noteCaseRunFinished(platform, platform.repo.getJob(runs.running)!);
-        await expect.poll(() => page.getByTestId("case-run-last-word").textContent(), { timeout: 20_000 }).toBe("Test cases written: 1 (1 new)");
+        await expect.poll(() => page.getByTestId("case-run-last-word").textContent(), { timeout: 20_000 }).toBe("Test cases written: 1");
         await expect.poll(() => page.getByTestId("case-run-summary").textContent(), { timeout: 10_000 }).toBe("Added 1 page and 1 test case.");
         expect(await page.getByTestId("case-run-stages").count()).toBe(0);
         expect(navigations).toEqual([]);

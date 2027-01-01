@@ -251,6 +251,6 @@ describe("a check that passed without measuring is not measured, never within bu
     it("in the report: a layout shift just over its budget is printed with its digits", () => {
         const page = { testId: "w1", path: "/", title: "/", signedIn: false, verdict: "over" as const, note: null, jobId: JOB, metrics: [{ metric: "cls", value: 0.104, unit: "score", budget: 0.1 }] };
         const f = performanceSections.findings({ runs: 1, pages: [page], calls: [], load: [] }, ev)[0]!;
-        expect(f.impact!.text).toContain("layout shift (CLS) 0.104 against 0.1");
+        expect(f.claims.map((c) => c.text).join(" ")).toMatch(/0\.104, budget 0\.1\./);
     });
 });

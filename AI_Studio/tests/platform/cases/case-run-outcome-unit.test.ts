@@ -70,6 +70,15 @@ describe("one run's part of the outcome", () => {
         expect(o.notOpened).toBe(0);
     });
 
+    it("marks a run's case with the earlier one it may be, though the run did not write that one, and lists only its own", () => {
+        const steps = [{ action: "Press Pay", expected: "The order is placed" }, { action: "Open the order history", expected: "The order is listed first" }];
+        const first = run({ pages: [page("/")], cases: [{ ...kase("Place an order with a saved card"), steps }] });
+        const second = run({ pages: [page("/")], cases: [{ ...kase("Place an order using the saved card"), steps }] });
+        const m = mergeCaseRuns([first, second]);
+        expect(runOutcomeOf(m, second.run.jobId)!.cases.map((c) => [c.id, c.title, c.maybeSame])).toEqual([["TC-001-2", "Place an order using the saved card", ["TC-001"]]]);
+        expect(runOutcomeOf(m, first.run.jobId)!.cases.map((c) => [c.id, c.title])).toEqual([["TC-001", "Place an order with a saved card"]]);
+    });
+
     it("answers nothing for a run that is not one of the project's", () => {
         expect(runOutcomeOf(merged, "job-elsewhere")).toBeUndefined();
     });

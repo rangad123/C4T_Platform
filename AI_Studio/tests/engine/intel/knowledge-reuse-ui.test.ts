@@ -3,7 +3,7 @@
  * goes in through the real stores only: KnowledgeStore.recordCrawl for the shared page knowledge, repo.addEvent for each run's reuse
  * events, UsageStore.addUsage for its AI use, saveMemory for what the AI understood. Nothing in the routes or the fetches is mocked.
  *
- * - The Workspace's "Knowledge and reuse" section sits between Agents and the Flow card. Its counts are the stored rows, it gives the
+ * - The Workspace's "Knowledge and reuse" section sits folded between the agents and how work moves. Its counts are the stored rows, it gives the
  *   status word, and it lists the pages with their reasons. "Look again next run" for one page, and for every page after a
  *   confirmation, marks the rows. A project viewer gets neither button. The two kinds of AI saving are shown in separate blocks, each
  *   with its own "Estimated" line. An empty project shows no section.
@@ -158,15 +158,17 @@ const section = () => page.getByTestId("knowledge-reuse");
 const openWorkspace = async (id = projectId) => {
     await page.goto("about:blank");
     await page.goto(`${BASE}/#/projects/${id}`);
-    await pwExpect(page.getByTestId("workspace-flow")).toBeVisible({ timeout: 20_000 });
+    await pwExpect(page.getByTestId("workspace-flow")).toBeAttached({ timeout: 20_000 });
+    // Both are folded; the knowledge only where the project has some.
+    for (const s of await page.locator("summary", { hasText: /^(Knowledge and reuse|How work moves between agents)$/ }).all()) await s.click();
 };
 
 describe("the Workspace's Knowledge and reuse", () => {
     it("sits between Agents and the Flow card, and its counts are the stored rows", async () => {
         await openWorkspace();
         await pwExpect(section()).toBeVisible();
-        const order = await page.locator('[aria-labelledby="ws-agents-h"], [data-testid="knowledge-reuse"], [data-testid="workspace-flow"]').evaluateAll((els) => els.map((e) => e.getAttribute("data-testid") ?? "agents"));
-        expect(order).toEqual(["agents", "knowledge-reuse", "workspace-flow"]);
+        const order = await page.locator('[data-testid="workspace-agents"], [data-testid="knowledge-reuse"], [data-testid="workspace-flow"]').evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")));
+        expect(order).toEqual(["workspace-agents", "knowledge-reuse", "workspace-flow"]);
         expect(rows().map((r) => r.path)).toEqual(["/", "/checkout", "/products"]);
         await pwExpect(section().getByText("Up to date")).toBeVisible();
         expect(await page.getByTestId("kr-sentence").innerText()).toMatch(/^3 pages on \d+ routes? are known; the AI understands 3; 3 have observations later runs reuse\.$/);
@@ -245,6 +247,7 @@ describe("the Workspace's Knowledge and reuse", () => {
     it("a project viewer sees the knowledge but gets no refresh control", async () => {
         const vic = await signIn("vic@example.com", "vic's long password");
         await vic.goto(`${BASE}/#/projects/${projectId}`);
+        await vic.locator("summary", { hasText: /^Knowledge and reuse$/ }).click({ timeout: 20_000 });
         const s = vic.getByTestId("knowledge-reuse");
         await pwExpect(s).toBeVisible({ timeout: 20_000 });
         await s.getByText(/^Pages \(3\)$/).click();

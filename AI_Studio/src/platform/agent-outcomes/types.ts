@@ -22,7 +22,7 @@ export interface AgentOutcomeModule<T = unknown> {
     outcome(ctx: AgentOutcomeCtx): Promise<T>;
     /** What one of its runs found (`?run=<jobId>`, a run of this agent: the route checks); undefined answers 404. */
     runOutcome(ctx: AgentOutcomeCtx, jobId: string): Promise<T | undefined>;
-    /** The Workspace card's one line ("5 pages, 12 test cases"), or null while there is nothing to say. */
+    /** The Workspace card's one line ("12 test cases for 5 pages"), or null while there is nothing to say. */
     headline(outcome: T): string | null;
 }
 

@@ -117,6 +117,11 @@ async function open(detail: BugDetail, answer: (d: DecisionInput) => BugDetail |
 }
 
 const bar = (page: Page) => page.getByTestId("decision-bar");
+/** One of the page's folded parts, by the start of its title. */
+const fold = (page: Page, title: RegExp) => page.locator(".bug-fold", { has: page.getByRole("heading", { level: 2, name: title }) });
+const openFold = (page: Page, title: RegExp) => fold(page, title).locator("summary").first().click();
+/** Opens the reasons for each value and the controls to change one. */
+const openValues = (page: Page) => page.getByText("Reasons, or change a value").click();
 
 beforeAll(async () => {
     if (!fs.existsSync(path.join(REPO_ROOT, "web/dist/index.html"))) throw new Error("web/dist is missing: build the web UI first");
@@ -137,28 +142,46 @@ afterAll(async () => {
 });
 
 describe("Bug page", () => {
-    it("shows every section with all options on, and hides a section whose option is off", async () => {
-        const all = await open(bug());
-        for (const h of ["Summary of changes", "Bug description analysis", "Category, severity and priority", "Duplicate detection", "Developer assignment", "Root cause analysis", "History", "Jira"])
-            await pwExpect(all.page.getByRole("heading", { level: 2, name: h, exact: true })).toBeVisible();
+    it("says the verdict and the decision first and folds the rest; a part whose option is off is not there, but the report always is", async () => {
+        const all = await open(bug({ priority: "P1", plan: { missingInfo: ["App version"], nextSteps: ["Check the console for errors."] } }));
+        const headings = all.page.locator(".bug-page").getByRole("heading", { level: 2 });
+        await pwExpect(headings).toHaveText(["High severity, priority P1, category Functional", "Decision", "Possible duplicates (1)", "The bug report", "Missing information (1)", "Summary, likely cause and next steps", "Jira"]);
+        // Only the part that waits for a decision is open.
+        await pwExpect(all.page.locator(".bug-fold > details[open]")).toHaveCount(1);
+        await pwExpect(fold(all.page, /^Possible duplicates/)).toContainText("1 to decide, 1 in other projects");
+        await pwExpect(all.page.getByText("Pressing Pay on the checkout page does nothing.")).toBeHidden();
+        await openFold(all.page, /^The bug report/);
+        await pwExpect(all.page.getByText("Pressing Pay on the checkout page does nothing.")).toBeVisible();
+        await openFold(all.page, /^Summary, likely cause/);
         await pwExpect(all.page.getByText("Assistance only")).toBeVisible();
         await pwExpect(all.page.getByText("Seen in other projects")).toBeVisible();
+        await pwExpect(all.page.getByText("No history yet.")).toBeVisible();
         await all.page.context().close();
 
-        // Before any triage run nothing was looked for, so it does not say "No duplicates found" (audit r4-walk-10).
-        const fresh = await open(bug({ analysed: false, matches: [], status: "new" }));
-        const dups = fresh.page.locator("section", { has: fresh.page.getByRole("heading", { level: 2, name: "Duplicate detection", exact: true }) });
-        await pwExpect(dups).toContainText("Not checked yet.");
-        await pwExpect(dups).not.toContainText("No duplicates found.");
+        // Before any triage run nothing was looked for, so it does not say "No duplicates found" (audit r4-walk-10); the report is open.
+        const fresh = await open(bug({ analysed: false, matches: [], seenElsewhere: [], recommendations: [], status: "new" }));
+        await pwExpect(fresh.page.getByText("AI triage has not analysed this bug yet.")).toBeVisible();
+        await pwExpect(fresh.page.getByText("Duplicates: not checked yet.", { exact: false })).toBeVisible();
+        await pwExpect(fresh.page.getByText("No duplicates found.")).toHaveCount(0);
+        await pwExpect(fresh.page.getByText("Pressing Pay on the checkout page does nothing.")).toBeVisible();
         await fresh.page.context().close();
 
         const some = await open(bug({}, { description: false, duplicates: false, rootCause: false, assignment: false, severity: false }));
-        for (const h of ["Bug description analysis", "Duplicate detection", "Root cause analysis", "Developer assignment"]) await pwExpect(some.page.getByRole("heading", { level: 2, name: h, exact: true })).toHaveCount(0);
+        await pwExpect(some.page.locator(".bug-page").getByRole("heading", { level: 2 })).toHaveText(["Category Functional", "Decision", "The bug report", "Jira"]);
+        await pwExpect(some.page.getByLabel("Assign to")).toHaveCount(0);
         await pwExpect(some.page.locator("[data-column=Severity]")).toHaveCount(0);
-        await pwExpect(some.page.locator("[data-column=Category]")).toBeVisible();
-        await pwExpect(some.page.locator("[data-column=Priority]")).toBeVisible();
-        for (const h of ["Summary of changes", "History", "Jira"]) await pwExpect(some.page.getByRole("heading", { level: 2, name: h, exact: true })).toBeVisible();
+        await pwExpect(some.page.locator("[data-column=Category]")).toHaveCount(1);
+        await pwExpect(some.page.locator("[data-column=Priority]")).toHaveCount(1);
         await some.page.context().close();
+    });
+
+    it("opens the controls when Approve waits for a value nobody suggested", async () => {
+        const waiting = await open(bug({ approveMissing: ["priority", "assignee"] }));
+        await pwExpect(waiting.page.getByLabel("Change priority")).toBeVisible();
+        await waiting.page.context().close();
+        const set = await open(bug({ priority: "P1", approveMissing: ["assignee"] }));
+        await pwExpect(set.page.getByLabel("Change priority")).toBeHidden();
+        await set.page.context().close();
     });
 
     it("shows only the moves the server allows", async () => {
@@ -197,10 +220,14 @@ describe("Bug page", () => {
         const accepted = bug({ severity: "critical", status: "in_review" });
         accepted.recommendations = accepted.recommendations.map((r) => (r.id === "rec-sev" ? { ...r, state: "accepted" } : r));
         const { page, decisions } = await open(bug(), () => accepted);
-        const col = page.locator("[data-column=Severity]");
-        await pwExpect(col.locator(".bug-value")).toHaveText("High");
-        await col.getByRole("button", { name: "Accept" }).click();
+        const suggestion = page.locator("[data-suggestion=Severity]");
+        await pwExpect(suggestion).toContainText("AI suggests severity Critical");
+        await suggestion.getByRole("button", { name: "Accept" }).click();
         expect(decisions).toEqual([{ action: "ACCEPT_RECOMMENDATION", recommendationId: "rec-sev" }]);
+        await pwExpect(page.getByRole("heading", { level: 2, name: "Critical severity, category Functional" })).toBeVisible();
+        await pwExpect(suggestion).toHaveCount(0);
+        await openValues(page);
+        const col = page.locator("[data-column=Severity]");
         await pwExpect(col.locator(".bug-value")).toHaveText("Critical");
         await pwExpect(col.getByText("Accepted")).toBeVisible();
         await pwExpect(page.locator(".bug-head").getByText("In review")).toBeVisible();
@@ -216,6 +243,9 @@ describe("Bug page", () => {
             { ...base.recommendations[1]!, id: "rec-pri", kind: "priority" as const, value: { priority: "P1" }, rationale: "Customers are blocked.", model: null, confidence: 70 },
         ];
         const { page } = await open(bug({ recommendations: recs }));
+        // Why, in the closed page; the rest of the reasons are under each value.
+        await pwExpect(page.locator(".bug-page > section").first()).toContainText("Customers cannot pay.");
+        await openValues(page);
         for (const [column, words] of [["Severity", "AI agrees: High"], ["Category", "AI agrees: Functional"]] as const) {
             const col = page.locator(`[data-column=${column}]`);
             await pwExpect(col.locator(".ai-note")).toContainText(words);
@@ -225,12 +255,13 @@ describe("Bug page", () => {
         await pwExpect(sev.getByText("Customers cannot pay.")).toBeVisible();
         await pwExpect(sev.getByText("Evidence (1)")).toBeVisible();
         // Priority is not set yet: the AI's P1 is a change, so it can be accepted or rejected.
-        const pri = page.locator("[data-column=Priority]");
-        await pwExpect(pri.locator(".ai-note")).toContainText("The triage rules suggest P1");
+        const pri = page.locator("[data-suggestion=Priority]");
+        await pwExpect(pri.locator(".ai-note")).toContainText("The triage rules suggest priority P1");
         await pwExpect(pri.getByText("Suggested by the triage rules, 70% confident")).toBeVisible();
         await pwExpect(sev.getByText("Suggested by AI, 90% confident")).toBeVisible();
         await pwExpect(pri.getByRole("button", { name: /^(Accept|Reject)$/ })).toHaveText(["Accept", "Reject"]);
         // A text suggestion has nothing to agree with: it keeps its buttons.
+        await openFold(page, /^Summary/);
         await pwExpect(page.locator(".ai-note[data-rec=summary]").getByRole("button", { name: /^(Accept|Reject)$/ })).toHaveText(["Accept", "Reject"]);
         await page.context().close();
     });
@@ -245,6 +276,7 @@ describe("Bug page", () => {
         ] as const;
         for (const [model, runSet, words] of cases) {
             const { page } = await open(bug({ priority: "P1", runSet: { ...base.runSet, priority: runSet }, recommendations: [...base.recommendations, pri(model)] }));
+            await openValues(page);
             const note = page.locator("[data-column=Priority] .ai-note");
             await pwExpect(note).toContainText(words);
             // Where the lead says who set it, the line under it gives only the confidence.
@@ -256,6 +288,7 @@ describe("Bug page", () => {
 
     it("changing the priority and assigning the suggested person send SET_PRIORITY and ASSIGN", async () => {
         const { page, decisions } = await open(bug());
+        await openValues(page);
         await page.getByLabel("Change priority").selectOption("P1");
         await page.locator("[data-column=Priority]").getByRole("button", { name: "Change" }).click();
         await page.getByRole("button", { name: "Assign suggested" }).click();
@@ -269,6 +302,7 @@ describe("Bug page", () => {
     it("an arrow key on Change severity records nothing and keeps the focus there; Change sends the chosen value (audit web-ui-5)", async () => {
         const { page, decisions } = await open(bug());
         const col = page.locator("[data-column=Severity]");
+        await openValues(page);
         const select = col.getByLabel("Change severity");
         await select.focus();
         await page.keyboard.press("ArrowDown");
@@ -283,7 +317,7 @@ describe("Bug page", () => {
 
     it("on a 390 px phone, a refusal of a control high up the page is brought into view (audit web-ui-6)", async () => {
         const { page, decisions } = await open(bug(), (d) => (d.action === "REJECT_MATCH" ? "This match was already decided by someone else." : bug()), { width: 390, height: 844 });
-        const duplicates = page.locator("section", { has: page.getByRole("heading", { level: 2, name: "Duplicate detection", exact: true }) });
+        const duplicates = fold(page, /^Possible duplicates/);
         await duplicates.getByRole("button", { name: "Reject" }).click();
         expect(decisions).toEqual([{ action: "REJECT_MATCH", matchId: "m-1" }]);
         await pwExpect(bar(page).getByRole("alert")).toHaveText("This match was already decided by someone else.");
@@ -324,6 +358,7 @@ describe("Bug page", () => {
 
     it("checks a Jira key before linking it", async () => {
         const { page, jiraLinks } = await open(bug());
+        await openFold(page, /^Jira/);
         const key = page.getByLabel("Jira key");
         await key.fill("checkout");
         await page.getByRole("button", { name: "Link existing" }).click();
@@ -348,6 +383,7 @@ describe("Bug page", () => {
             expect(Math.abs((await bottom("Create Jira issue")) - input)).toBeLessThanOrEqual(1);
             expect(Math.abs((await bottom("Link existing")) - input)).toBeLessThanOrEqual(1);
         };
+        await openFold(page, /^Jira/);
         // The heights change when the web font arrives; measure the page as people see it.
         await page.evaluate(() => document.fonts.ready);
         await check();
@@ -360,8 +396,9 @@ describe("Bug page", () => {
 
     it("shows a Jira refusal in the Jira section, not in the decision bar", async () => {
         const { page } = await open(bug());
+        await openFold(page, /^Jira/);
         await page.getByRole("button", { name: "Create Jira issue" }).click();
-        await pwExpect(page.locator("section", { has: page.getByRole("heading", { name: "Jira", exact: true }) }).getByRole("alert")).toHaveText("Connect Jira in Integrations first.");
+        await pwExpect(fold(page, /^Jira/).getByRole("alert")).toHaveText("Connect Jira in Integrations first.");
         await pwExpect(bar(page).getByRole("alert")).toHaveCount(0);
         await page.context().close();
     });
@@ -374,6 +411,8 @@ describe("Bug page", () => {
 
     it("is axe-clean in light and dark", async () => {
         const { page } = await open(bug({ decisions: [{ id: "d1", action: "SET_SEVERITY", fromValue: "medium", toValue: "high", note: null, actor: DEV, createdAt: "2026-12-01T11:00:00.000Z" }] }));
+        // Everything unfolded, so the checker reads all of it.
+        await page.evaluate(() => document.querySelectorAll("details").forEach((d) => (d.open = true)));
         for (const scheme of ["light", "dark"] as const) {
             await page.emulateMedia({ colorScheme: scheme });
             await page.waitForTimeout(400);
@@ -383,11 +422,11 @@ describe("Bug page", () => {
         await page.context().close();
     });
 
-    it("fits a 390 px phone, with the decision bar in the flow", async () => {
+    it("fits a 390 px phone with everything unfolded", async () => {
         const { page } = await open(bug(), undefined, { width: 390, height: 844 });
+        await page.evaluate(() => document.querySelectorAll("details").forEach((d) => (d.open = true)));
         await page.waitForTimeout(300);
         expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
-        expect(await bar(page).evaluate((el) => getComputedStyle(el).position)).toBe("static");
         await page.context().close();
     });
 
@@ -406,6 +445,8 @@ describe("Bug page", () => {
                 ],
             }),
         );
+        // The closed part says the newest one.
+        await pwExpect(fold(page, /^History/).locator("summary")).toContainText("Last: Accepted the AI's severity: High, Dana Dev");
         await pwExpect(logLines(page)).toHaveText(["Accepted the AI's severity: High.", "Accepted the AI's category: UI.", "Accepted the AI's root cause.", "Rejected the AI's priority: P1.", "Accepted the AI's assignee: Dana Dev."]);
         await page.context().close();
 
@@ -418,8 +459,8 @@ describe("Bug page", () => {
     it("lists missing information without Accept, Reject or suggestion wording", async () => {
         const missing: Rec = { id: "rec-mi", kind: "missing_info", value: { items: ["Browser version"] }, rationale: "The report does not say which browser.", evidence: [], confidence: 70, state: "proposed", model: "m", promptVersion: "1", createdAt: "2026-12-01T10:01:00.000Z" };
         const { page } = await open(bug({ recommendations: [missing] }));
-        const section = page.locator("section", { has: page.getByRole("heading", { name: "Bug description analysis", exact: true }) });
-        await pwExpect(section.getByRole("heading", { name: "Missing information" })).toBeVisible();
+        const section = fold(page, /^Missing information \(1\)/);
+        await openFold(page, /^Missing information/);
         await pwExpect(section.getByRole("listitem").filter({ hasText: "Browser version" })).toBeVisible();
         await pwExpect(section.getByRole("button", { name: /Accept|Reject/ })).toHaveCount(0);
         await pwExpect(section.getByText(/Suggested|confident/)).toHaveCount(0);
@@ -429,7 +470,7 @@ describe("Bug page", () => {
     it("pages duplicate matches 3 at a time, in the order the server gave", async () => {
         const matches = Array.from({ length: 7 }, (_, i) => ({ ...bug().matches[0]!, id: `m-${i + 1}`, candidate: { id: `bug-c${i + 1}`, ref: `BUG-${i + 11}`, title: `Pay fails ${i + 1}`, status: "new" as const } }));
         const { page } = await open(bug({ matches }));
-        const section = page.locator("section", { has: page.getByRole("heading", { name: "Duplicate detection", exact: true }) });
+        const section = fold(page, /^Possible duplicates \(7\)/);
         const shown = () => section.locator("[data-match]").evaluateAll((els) => els.map((e) => e.getAttribute("data-match")));
         await pwExpect(section.getByText("Page 1 of 3")).toBeVisible();
         expect(await shown()).toEqual(["m-1", "m-2", "m-3"]);
@@ -456,8 +497,10 @@ describe("Bug page", () => {
     it("lines up Change category, Change severity and Change priority along the bottom when the columns hold different amounts of text", async () => {
         const base = bug();
         const pri: Rec = { ...base.recommendations[1]!, id: "rec-pri", kind: "priority", value: { priority: "P1", factors: ["Customers are blocked", "No workaround", "Seen on every browser"] }, rationale: "Checkout is the main flow." };
-        const { page } = await open(bug({ recommendations: [...base.recommendations, pri] }));
+        // The suggestions were decided, so each reason is under its value.
+        const { page } = await open(bug({ priority: "P1", recommendations: [...base.recommendations, pri] }));
         await page.evaluate(() => document.fonts.ready);
+        await openValues(page);
         // The columns' text really differs: what sits above each control ends at different heights.
         const above = await page.locator(".bug-cell .field").evaluateAll((els) => els.map((e) => e.previousElementSibling!.getBoundingClientRect().bottom));
         expect(above).toHaveLength(3);
@@ -476,7 +519,8 @@ describe("Bug page", () => {
         const decisions = Array.from({ length: 7 }, (_, i) => decision(`d${i + 1}`, "SET_PRIORITY", null, `P${i % 4}`, i));
         const signals = Array.from({ length: 7 }, (_, i) => ({ kind: "recurred" as const, text: `Signal ${i + 1}.`, refs: [] }));
         const { page } = await open(bug({ decisions, history: { signals } }));
-        const history = page.locator("section", { has: page.getByRole("heading", { name: "History", exact: true }) });
+        const history = fold(page, /^History/);
+        await openFold(page, /^History/);
         const signalLines = history.locator("ul.bullets > li");
         await pwExpect(logLines(page)).toHaveCount(5);
         await pwExpect(logLines(page).first()).toHaveText("Changed the priority from not set to P0.");

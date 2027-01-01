@@ -240,15 +240,32 @@ export default defineConfig({
             "tests/platform/agents/l10n-web-routes-unit.test.ts",
             "tests/platform/agents/l10n2-web-unit.test.ts",
             "tests/web/l10n-web-unit.test.tsx",
+            // Round 11 (testcases): the Test Case Generation page, from little to much.
+            "tests/web/testcases-web-unit.test.tsx",
+            // Round 11 (security): the Security page, one row per problem.
+            "tests/web/r11-security-web-unit.test.tsx",
+            // Round 11 (api): the API page, one row per problem.
+            "tests/web/api-web-unit.test.tsx",
+            // Round 11 (workspace): the Workspace's groups, the Quality card without zeros, a project row's words.
+            "tests/web/r11-workspace-web-unit.test.tsx",
+            // Round 11: the Responsive UI agent's Outcome, one row per problem.
+            "tests/web/responsive-web-unit.test.tsx",
             // Round 9 (l10nfix): a Localization run ends by what it found; its steps, words, setup list and rows across languages.
             "tests/platform/agents/r9-l10n-fixes-unit.test.ts",
             "tests/web/r9-l10n-web-unit.test.tsx",
             // Round 9 (l10nfix2): redirected pages' steps, runs that could not check every page, one limitation, grouped re-checks.
             "tests/platform/agents/r9-l10n2-unit.test.ts",
             "tests/web/r9-l10n2-web-unit.test.tsx",
+            // Round 11 (triage): the Bug Triage dashboard says each count once; the decision history names people.
+            "tests/web/r11-triage-web-unit.test.tsx",
+            // Round 11 (shell): the page around an agent's result, rendered without a browser.
+            "tests/web/r11-shell-web-unit.test.tsx",
             // Round 10 (localization): pages in another spelling of a chosen language, the run log's count, newer runs decide, source-language problems.
             "tests/platform/agents/r10-l10n-unit.test.ts",
             "tests/platform/agents/l10n-problems-unit.test.ts",
+            // Round 11 (performance): problems by kind, what was not timed and why, and the page that shows them.
+            "tests/platform/agents/r11-performance-unit.test.ts",
+            "tests/web/r11-performance-web-unit.test.tsx",
             "tests/platform/runner/runner-refused-unit.test.ts",
             "tests/platform/runner-install/runner-browsers-unit.test.ts",
             "tests/platform/runner-install/runner-kit-node-unit.test.ts",
@@ -331,6 +348,9 @@ export default defineConfig({
             "tests/migrations/migration-78.test.ts",
             "tests/migrations/migration-79.test.ts",
             "tests/engine/checks/a11y-ruleset-unit.test.ts",
+            // Round 11 (accessibility): plain words for every rule, and the agent's page with one row per problem.
+            "tests/engine/checks/a11y-words-unit.test.ts",
+            "tests/web/a11y-web-unit.test.tsx",
             "tests/engine/checks/a11y-signed-in-pages.test.ts",
             "tests/engine/intel/reuse-metrics-unit.test.ts",
             "tests/engine/intel/analysis-single-flight-unit.test.ts",
@@ -548,11 +568,14 @@ export default defineConfig({
             // Agent Workspace (2026-11-24): one run = one agent, and each agent's outcome (Fastify inject on a temp database, or pure).
             "tests/platform/agents/agent-workspace.test.ts",
             "tests/platform/agents/agent-outcome-api.test.ts",
+            "tests/platform/agents/api-problems-unit.test.ts",
             "tests/platform/agents/agent-run-scope-unit.test.ts",
             "tests/platform/agents/case-agent-objectives-unit.test.ts",
             "tests/platform/agents/agent-outcome-performance.test.ts",
             "tests/platform/agents/agent-outcome-accessibility.test.ts",
             "tests/platform/agents/agent-outcome-ux.test.ts",
+            "tests/platform/agents/ux-issues-unit.test.ts",
+            "tests/web/ux-agent-page-unit.test.tsx",
             "tests/platform/agents/agent-outcome-security.test.ts",
             "tests/platform/agents/agent-outcome-responsive-ui.test.ts",
             "tests/platform/agents/agent-outcome-localization.test.ts",
@@ -610,6 +633,9 @@ export default defineConfig({
             "tests/platform/reports/report-q6-unit.test.ts",
             // Round 8 (reports): next steps kept, findings counted, stopped runs, SARIF identity, unmeasured pages.
             "tests/platform/reports/report-r8-unit.test.ts",
+            // Round 11: the report says each problem once, and a run that tested nothing says only that.
+            "tests/platform/reports/report-r11-unit.test.ts",
+            "tests/web/report-web-unit.test.tsx",
             "tests/platform/reports/to-review-unit.test.ts",
             "tests/platform/reports/report-evidence-unit.test.ts",
             "tests/platform/reports/agent-report-html-unit.test.ts",

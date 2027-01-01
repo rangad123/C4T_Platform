@@ -7,11 +7,13 @@
  * A health check or screen review whose finding a person marked "not a bug" (candidate_findings) is dismissed: listed, never counted.
  * Each page shows its newest result; a run that could not check a page leaves its older result standing. Stopped runs count.
  */
+import { levelOf } from "../../engine/levels.js";
 import { HEALTH_ADVICE, HEALTH_CHECKS, HEALTH_FAILURE_PREFIX, healthCheckOf, type HealthCheck } from "../../engine/health/checks.js";
 import { VISION_FAILURE_PREFIX, VISION_UNAVAILABLE_PREFIX } from "../../engine/vision/verdict.js";
-import type { JobRow } from "../repo.js";
-import { countsLine, dismissedTests, newestPerPage, notAuditedOf, notCheckedNote } from "./accessibility.js";
-import type { AgentOutcomeCtx, AgentOutcomeModule } from "./types.js";
+import type { JobRow, TestRow } from "../repo.js";
+import { dismissedTests, newestPerPage, notAuditedOf, notCheckedNote } from "./accessibility.js";
+import { counted, type AgentOutcomeCtx, type AgentOutcomeModule } from "./types.js";
+import { issuesOf, unlistedOf, type UxIssue } from "./ux-issues.js";
 
 export interface UxProblem {
     /** As the check tagged it; null for a "...and n more" line. */
@@ -59,6 +61,14 @@ export interface UxOutcome {
     notAudited?: string[];
 }
 
+/** What the agent's page shows: the pages, and their problems one per thing to fix (ux-issues.ts). */
+export interface UxAnswer extends UxOutcome {
+    issues: UxIssue[];
+    unlisted: { count: number; pages: string[] };
+    /** The newest run was not at Everything: a higher level opens more of the pages found. */
+    canOpenMore: boolean;
+}
+
 /** "- [medium] detail" lines; "- ...and 2 more" keeps no severity. */
 const problemOf = (line: string): UxProblem => {
     const m = /^- \[(critical|high|medium|low)\] (.*)$/.exec(line);
@@ -85,11 +95,14 @@ function checksOf(reason: string): UxCheck[] {
     return out.sort((a, b) => ORDER.indexOf(a.check) - ORDER.indexOf(b.check));
 }
 
+/** Why there is no result. A check stopped by something else (a captcha on the page) is kept for review too: it says nothing of the page's health. */
+const noResult = (test: TestRow) => (test.validationStatus === "NEEDS_REVIEW" && test.validationReason ? `Could not be checked: ${test.validationReason.split("\n")[0]!.slice(0, 300)}` : notCheckedNote(test));
+
 const STATE_ORDER = { problems: 0, "not-checked": 1, dismissed: 2, healthy: 3 } as const;
 /** The screen review's unsure notes a passing review keeps as its reason (vision/judge.ts): shown, never a finding. */
 const UNSURE = "AI judgement note";
 
-async function build(ctx: AgentOutcomeCtx, runs: readonly JobRow[]): Promise<UxOutcome> {
+async function build(ctx: AgentOutcomeCtx, runs: readonly JobRow[]): Promise<UxAnswer> {
     const dismissed = await dismissedTests(ctx);
     const visual = new Map<string, UxVisual>();
     for (const { path, test, run, jobId } of newestPerPage(ctx, runs, "vision")) {
@@ -103,7 +116,7 @@ async function build(ctx: AgentOutcomeCtx, runs: readonly JobRow[]): Promise<UxO
             : test.validationStatus === "NEEDS_REVIEW" && reason.includes(VISION_FAILURE_PREFIX)
               ? { ...base, notes: reason.split(/^how to check:/im)[0]!.split("\n").filter((l) => l.startsWith("- ")).map(problemOf), ...(dismissed.has(test.id) ? { state: "dismissed", note: dismissed.get(test.id)! } : { state: "please-look" }) }
             : reason.includes(VISION_UNAVAILABLE_PREFIX) ? { ...base, state: "could-not-run", note: reason.split("\n")[0]!.slice(0, 300) }
-            : { ...base, state: "not-checked", note: notCheckedNote(test) };
+            : { ...base, state: "not-checked", note: noResult(test) };
         visual.set(path, v);
     }
     const health = newestPerPage(ctx, runs, "health");
@@ -111,23 +124,29 @@ async function build(ctx: AgentOutcomeCtx, runs: readonly JobRow[]): Promise<UxO
         const base = { path, run, jobId, testId: test.id, checks: [] as UxCheck[], note: null as string | null, visual: visual.get(path) ?? null };
         if (test.validationStatus === "VALIDATED") return { ...base, state: "healthy" };
         if (test.validationStatus === "NEEDS_REVIEW") {
-            const checks = checksOf(test.validationReason ?? "");
-            return dismissed.has(test.id) ? { ...base, checks, state: "dismissed", note: dismissed.get(test.id)! } : { ...base, checks, state: "problems" };
+            const reason = test.validationReason ?? "";
+            const checks = checksOf(reason);
+            if (dismissed.has(test.id)) return { ...base, checks, state: "dismissed", note: dismissed.get(test.id)! };
+            if (reason.includes(HEALTH_FAILURE_PREFIX)) return { ...base, checks, state: "problems" };
         }
-        return { ...base, state: "not-checked", note: notCheckedNote(test) };
+        return { ...base, state: "not-checked", note: noResult(test) };
     });
     // A page only the screen review looked at (it looks at fewer pages than the health check).
     for (const [path, v] of visual) if (!health.some((h) => h.path === path)) pages.push({ path, state: "not-checked", checks: [], note: "No page health check of this page yet.", run: v.run, jobId: v.jobId, visual: v });
     pages.sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || a.path.localeCompare(b.path));
     const count = (s: UxPage["state"]) => pages.filter((p) => p.state === s).length;
-    return { runs: runs.length, pages, counts: { problems: count("problems"), healthy: count("healthy"), notChecked: count("not-checked"), dismissed: count("dismissed") }, visualReview: visual.size > 0, ...notAuditedOf(ctx, runs, pages) };
+    return { runs: runs.length, pages, counts: { problems: count("problems"), healthy: count("healthy"), notChecked: count("not-checked"), dismissed: count("dismissed") }, visualReview: visual.size > 0, ...notAuditedOf(ctx, runs, pages), issues: issuesOf(pages), unlisted: unlistedOf(pages), canOpenMore: levelOf(runs[0]?.options) !== "everything" };
 }
 
-export const outcome: AgentOutcomeModule<UxOutcome> = {
+export const outcome: AgentOutcomeModule<UxAnswer> = {
     outcome: (ctx) => build(ctx, ctx.runs),
     runOutcome: async (ctx, jobId) => {
         const job = ctx.runs.find((r) => r.id === jobId);
         return job && build(ctx, [job]);
     },
-    headline: (o) => countsLine([[o.counts.problems, "with problems"], [o.counts.healthy, "healthy"], [o.counts.notChecked, "not checked"], [o.counts.dismissed, "dismissed"]]),
+    headline: (o) => {
+        const issues = issuesOf(o.pages).length;
+        const found = issues ? `${counted(issues, "thing")} to fix on ${counted(o.counts.problems, "page")}` : o.counts.healthy ? `Nothing to fix on ${counted(o.counts.healthy, "page")}` : "";
+        return [found, o.counts.notChecked && `${counted(o.counts.notChecked, "page")} not checked`, o.counts.dismissed && `${counted(o.counts.dismissed, "page")} marked not a bug`].filter(Boolean).join(", ") || null;
+    },
 };

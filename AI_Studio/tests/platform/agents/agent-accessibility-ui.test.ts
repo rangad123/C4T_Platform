@@ -1,7 +1,7 @@
 /**
  * The Accessibility Testing Agent's page in a real browser (Agent Workspace W2b, .scratch/agent-workspace/SPEC.md §3):
- * - Outcome: the counts of pages with issues, clean and not checked; the rules broken, worst first; each page with its issues by rule and
- *   severity and the run it is from. No health checks, no other agent's run, no test scripts.
+ * - Outcome: what to fix in one sentence, one row per problem in plain words, worst first; folded: smaller issues, what a person has to look
+ *   at, the pages not checked, with no problems and marked not a bug. No health checks, no other agent's run, no test scripts.
  * - Runs: the agent's runs only (the default list); a run opens that run's part only, a stopped run's too.
  * - Setup: the agent's inputs only, with where each is kept.
  * - A project not run yet offers Run; the Workspace card carries the headline; axe passes in light and dark; nothing scrolls sideways at 375 px.
@@ -149,36 +149,45 @@ async function narrow(agent: string, name: string) {
 const tab = (agent: string, name: string) => page.getByRole("navigation", { name: `${agent} sections` }).getByRole("link", { name });
 
 describe("the Accessibility Testing Agent's page", () => {
-    it("Outcome: the issues on each page by rule and severity, and the pages clean and with issues; nothing of another agent", async () => {
+    it("Outcome: one sentence, one row per problem in plain words, the rest folded; nothing of another agent", async () => {
         await visit(routes.projectAgent(pid, "accessibility"));
         const out = page.getByTestId("accessibility-outcome");
-        await pwExpect(out.locator(".metric")).toHaveText(["3Pages with issues", "1Clean pages", "1Not checked", "5Rules broken", "1Needs a person’s check"]);
-        await pwExpect(page.getByTestId("a11y-rules").locator("li")).toHaveText([/Critical\s*image-alt\s*Images must have alternate text\s*1 page · 3 elements/, /Serious\s*color-contrast\s*.*1 page · 5 elements/, /Serious\s*label/, /Moderate\s*html-xml-lang-mismatch/, /Minor\s*server-side-image-map/]);
-        const pages = page.getByTestId("a11y-page");
-        await pwExpect(pages).toHaveCount(6);
-        await pwExpect(pages.filter({ hasText: "/levels" })).toContainText("html-xml-lang-mismatch: Help for html-xml-lang-mismatch. 1 element: html");
-        const review = pages.filter({ hasText: "/levels" }).getByTestId("a11y-review");
-        await pwExpect(review).toContainText("Needs a person’s check: axe could not decide these by itself. They are not counted as issues.");
-        await pwExpect(review).toContainText("frame-tested: Help for frame-tested. 1 element: html");
-        await pwExpect(page.getByTestId("a11y-rules")).not.toContainText("frame-tested");
-        const promo = pages.filter({ hasText: "/promo" });
-        await pwExpect(promo.locator(".badge").first()).toHaveText("Not a bug");
-        await pwExpect(promo).toContainText("A person marked this not a bug: The banner is decorative.");
-        await pwExpect(page.getByTestId("a11y-scope")).toContainText("a finding needs no replay to verify it");
-        // A page behind a sign-in is checked signed in or said not checked (a11y/specs.ts stayedStep), never judged by its sign-in page.
-        await pwExpect(page.getByTestId("a11y-scope")).toContainText("walked through with the Tab key for keyboard traps");
-        await pwExpect(page.getByTestId("a11y-scope")).not.toContainText("often its sign-in page");
-        await pwExpect(page.getByTestId("a11y-scope")).toContainText("1 page a person marked not a bug is listed below and left out of these counts.");
-        await pwExpect(pages.nth(0)).toContainText("/");
-        await pwExpect(pages.nth(0)).toContainText("image-alt: Images must have alternate text. 3 elements: main > img:nth-child(1)");
-        await pwExpect(pages.nth(0).getByRole("link", { name: "Run 1" })).toHaveAttribute("href", routes.projectAgentRun(pid, "accessibility", ids.a1));
-        await pwExpect(pages.filter({ hasText: "/cart" })).toContainText("Could not be checked: Could not open /cart");
-        await pwExpect(pages.filter({ hasText: "/about" }).locator(".badge")).toHaveText("Clean");
-        const text = (await out.textContent()) ?? "";
-        expect(text).not.toMatch(/\/admin|Broken links|Script errors|WEB-\d|Passing|Failing/);
-        await axe("accessibility outcome");
+        await pwExpect(out.getByRole("heading", { name: "3 things to fix on 2 pages" })).toBeVisible();
+        await pwExpect(page.getByTestId("a11y-checked")).toHaveText("Checked: 5 of the 6 pages found.");
+        await pwExpect(page.getByTestId("a11y-incomplete")).toContainText("1 page was not checked");
+        const rows = page.getByTestId("a11y-problem");
+        await pwExpect(rows.locator("> details > summary")).toHaveText([/^An image has no description\/Critical$/, /^Some text is too faint to read easily\/Serious$/, /^A field has no label\/products\/travel-mug-with-a-very-long-name-that-wrapsSerious$/]);
+        // A rule's id and elements are two folds away, and the run it was found in.
+        await pwExpect(rows.nth(0).getByText("image-alt", { exact: true })).toBeHidden();
+        await axe("accessibility outcome, closed");
         await shot("accessibility", "outcome.png");
         await narrow("accessibility", "outcome-375.png");
+        await rows.nth(0).locator("> details > summary").click();
+        await pwExpect(rows.nth(0)).toContainText("People using a screen reader do not know what the image shows.");
+        await pwExpect(rows.nth(0)).toContainText("What to do: Add an alt text");
+        await rows.nth(0).getByText("Technical details").click();
+        await pwExpect(rows.nth(0)).toContainText("3 elements, main > img:nth-child(1)");
+        await pwExpect(rows.nth(0)).toContainText("1.1.1 Non-text Content (level A)");
+        await pwExpect(rows.nth(0).getByRole("link", { name: "Run 1" })).toHaveAttribute("href", routes.projectAgentRun(pid, "accessibility", ids.a1));
+        // Every fold opens to as many rows as its label counts.
+        const open = async (testId: string, label: string) => {
+            const fold = page.getByTestId(testId);
+            await fold.getByText(label, { exact: true }).click();
+            return fold;
+        };
+        await pwExpect((await open("a11y-consider", "Smaller things to consider (2)")).getByTestId("a11y-smaller")).toHaveCount(2);
+        await pwExpect((await open("a11y-review", "For a person to look at (1)")).getByTestId("a11y-unsure")).toHaveText([/Possible: help for frame-tested/]);
+        await pwExpect(await open("a11y-not-checked", "Pages not checked (1)")).toContainText("/cart Could not be checked: Could not open /cart");
+        await pwExpect((await open("a11y-clean", "Pages with no problems (1)")).locator("li")).toHaveText(/^\/about/);
+        const promo = await open("a11y-dismissed", "Pages marked not a bug (1)");
+        await promo.locator("li > details > summary").click();
+        await pwExpect(promo).toContainText("A person marked this not a bug: The banner is decorative.");
+        await open("a11y-scope", "How the pages were checked");
+        const text = (await out.textContent()) ?? "";
+        expect(text).not.toMatch(/\/admin|Broken links|Script errors|WEB-\d|Passing|Failing/);
+        await axe("accessibility outcome, open");
+        await shot("accessibility", "outcome-open.png");
+        await narrow("accessibility", "outcome-open-375.png");
     });
 
     it("Runs: its runs only; a run opens that run's part, a stopped run's too", async () => {
@@ -188,8 +197,9 @@ describe("the Accessibility Testing Agent's page", () => {
         await page.waitForURL(`**${routes.projectAgentRun(pid, "accessibility", ids.a2)}`);
         const out = page.getByTestId("accessibility-outcome");
         await pwExpect(out.locator("h3").first()).toHaveText("Run 2");
-        await pwExpect(page.getByTestId("a11y-page")).toHaveCount(1);
-        await pwExpect(page.getByTestId("a11y-page")).toContainText("label: Form elements must have labels");
+        await pwExpect(out.getByRole("heading", { name: "1 thing to fix on 1 page" })).toBeVisible();
+        await pwExpect(page.getByTestId("a11y-problem")).toHaveCount(1);
+        await pwExpect(page.getByTestId("a11y-problem")).toContainText("A field has no label");
         await axe("accessibility run");
         await shot("accessibility", "run.png");
         await narrow("accessibility", "run-375.png");
@@ -213,7 +223,7 @@ describe("before a run", () => {
         await pwExpect(page.getByTestId("accessibility-outcome").getByRole("link", { name: "Run the agent" })).toHaveAttribute("href", routes.newProject({ project: fresh, agent: "accessibility" }));
         await shot("accessibility", "not-run.png");
         await visit(routes.project(pid));
-        await pwExpect(page.locator('.ws-card[data-agent="accessibility"]').getByTestId("agent-headline")).toHaveText("3 pages with issues, 1 clean, 1 not checked, 1 dismissed, 1 needing a person's check");
+        await pwExpect(page.locator('.ws-card[data-agent="accessibility"]').getByTestId("agent-headline")).toHaveText("3 things to fix on 2 pages, 5 pages checked, 1 page not checked, 1 page to look at by hand, 1 page marked not a bug");
         await shot("accessibility", "workspace.png");
         expect(consoleErrors).toEqual([]);
     });

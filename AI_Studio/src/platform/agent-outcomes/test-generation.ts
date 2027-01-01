@@ -1,9 +1,9 @@
 import { jobBelongsTo } from "../testing-agents/workspace.js";
 import { AppIntelStore } from "../knowledge/app-intel-store.js";
 import { caseOutcomeOf, type AppModelReader } from "../cases/outcome.js";
-import { outcomeCounts, type CaseOutcome } from "../cases/outcome-types.js";
+import { casesLine, outcomeCounts, type CaseOutcome } from "../cases/outcome-types.js";
 import { caseRunOutcomeOf } from "../cases/run-outcome.js";
-import { counted, type AgentOutcomeCtx, type AgentOutcomeModule } from "./types.js";
+import { type AgentOutcomeCtx, type AgentOutcomeModule } from "./types.js";
 
 /**
  * The newest application model that is not another agent's: each exploration ends by updating the model from what it saw
@@ -24,9 +24,5 @@ const caseAppModel =
 export const outcome: AgentOutcomeModule<CaseOutcome> = {
     outcome: (ctx) => caseOutcomeOf(ctx.p, ctx.projectId, caseAppModel(ctx)),
     runOutcome: (ctx, jobId) => caseRunOutcomeOf(ctx.p, ctx.projectId, jobId),
-    headline: (o) => {
-        if (!o.runs.length) return null;
-        const c = outcomeCounts(o);
-        return `${counted(c.pages, "page")}, ${counted(c.cases, "test case")}`;
-    },
+    headline: (o) => (o.runs.length ? casesLine(outcomeCounts(o)) : null),
 };

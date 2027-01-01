@@ -1,13 +1,14 @@
 import { ChevronLeft, ChevronRight, Folder, FolderPlus, LayoutDashboard, List, Search } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NewProjectLink } from "../components/NewProjectLink";
-import { PLATFORM_WORDS, api, projectKind, projectShape, type Platform, type ProjectKind, type ProjectPage, type ProjectRow } from "../api";
+import { PLATFORM_WORDS, api, projectKind, projectShape, type ListedRun, type Platform, type ProjectKind, type ProjectPage, type ProjectRow } from "../api";
 import { Badge, Button, Callout, ErrorState, JobBadge, LinkButton, ListSkeleton, PageHeader, Ribbon, jobKey, type Tick } from "../components/ui";
 import { BadgeKey } from "../components/Tooltip";
 import { jobHelp } from "../lib/help";
 import { usePage } from "../components/Shell";
 import { hostOf, plural, relativeTime } from "../lib/format";
-import { friendlyError, isActive } from "../lib/labels";
+import { friendlyError, isActive, jobLabel, type Tone } from "../lib/labels";
+import { isPagesCheckedNote, pagesNotChecked } from "../../../src/platform/testing-agents/rule-based.js";
 import { useDocumentTitle, useFetch } from "../lib/hooks";
 import { routes, useRoute } from "../lib/router";
 import { useCan } from "../features/auth/permissions";
@@ -183,7 +184,7 @@ export function Home() {
                         <BadgeKey
                             label="the project statuses"
                             entries={rows.map((p) => {
-                                const st = pendingOf(p) ? null : rowStatus(p, outcomes.get(p.id) ?? undefined);
+                                const st = pendingOf(p) ? null : rowStatus(p, outcomes.get(p.id) ?? undefined, agentsOf.get(p.id), agentNames);
                                 return !st ? null : "job" in st ? jobKey([st.job])[0] : { word: st.word, text: st.tip };
                             })}
                         />
@@ -330,28 +331,83 @@ function rowsOf(d: ProjectPage | ProjectRow[] | undefined): ProjectRow[] {
     return Array.isArray(d) ? d : (d?.projects ?? []);
 }
 
-type RowStatus = { job: Parameters<typeof JobBadge>[0]["job"] } | { word: string; tip: string; tone?: "info" };
+/** `line`: what the word stands for, under the project's name. */
+type RowStatus = { job: Parameters<typeof JobBadge>[0]["job"]; line?: string } | { word: string; tip: string; tone?: Tone; line?: string };
+
+const LAST_RUN_FAILED = { word: "Last run failed", tip: "The newest run stopped with a problem before it finished; the reason is on its page. Results saved before that are kept.", tone: "danger" } as const;
+/** A run that stopped with a problem: not one a person stopped, one that did not start, or one of drafts only. */
+const wentWrong = (r: { status: ListedRun["status"]; error: string | null }) => r.status === "FAILED" && jobLabel(r).tone === "danger";
+
+/** One agent's newest run: a word for the project's badge, and what it found. */
+function agentResult(r: ListedRun): { word: string; tip: string; tone: Tone; found?: string } {
+    const notPassed = r.checks ? r.checks.found + r.checks.unclear : 0;
+    const found = notPassed ? `${notPassed} of ${plural(r.checks!.total, "check")} did not pass` : undefined;
+    if (wentWrong(r)) return { ...LAST_RUN_FAILED, found: found ?? (r.saved ? "some results were saved" : undefined) };
+    const job = { status: r.status, error: r.error, agentId: r.agentId ?? undefined, caseAgent: r.agentId === "test-generation" };
+    if (r.status === "FAILED" || job.caseAgent) return { word: jobLabel(job).label, tip: jobHelp(job), tone: jobLabel(job).tone };
+    if (r.status === "COMPLETED") return { word: "Nothing to fix", tip: "The newest run finished and found no problem.", tone: "success", found: r.checks ? `${plural(r.checks.total, "check")} passed` : undefined };
+    if (r.checks?.found || isPagesCheckedNote(r.error)) return { word: "Problems found", tip: "The newest run finished and found something to look at; it is listed in the project.", tone: "warning", found: found ?? /\d+ findings? to review/.exec(r.error ?? "")?.[0] };
+    const missed = pagesNotChecked(r.error);
+    return { word: "Needs a look", tip: "The newest run finished, but part of it gave no clear result; the project says which.", tone: "warning", found: missed ? `${plural(missed, "page")} not checked` : found };
+}
+
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** What the agents' newest runs say together: what went wrong first, each agent with something to do named. */
+function agentsStatus(p: ProjectRow, runs: ListedRun[], agents: number, names: Map<AgentId, string>): RowStatus {
+    const going = runs.find((r) => isActive(r.status));
+    if (going) return { job: { status: going.status, error: null, agentId: going.agentId ?? undefined, caseAgent: going.agentId === "test-generation" } };
+    const results = runs.map((r) => ({ ...agentResult(r), name: names.get(r.agentId as AgentId) ?? r.agentId! }));
+    const failed = results.filter((r) => r.tone === "danger");
+    const todo = [...failed, ...results.filter((r) => r.tone === "warning")];
+    const worst = todo[0] ?? results[0]!;
+    // A test left from an earlier run that does not pass: the newest run alone does not make the project clean.
+    const left = p.test_count - p.validated_count;
+    if (!todo.length && left > 0 && worst.word === "Nothing to fix") return { word: "Last run passed", tip: "The newest run found no problem, but some checks of earlier runs have not passed.", tone: "neutral", line: `${left} of ${plural(p.test_count, "check")} from all runs not passing` };
+    if (agents > 1) {
+        const line = todo.map((r) => `${r.name}: ${r.found && r.tone !== "danger" ? r.found : [r.word.toLowerCase(), r.found].filter(Boolean).join(", ")}`).join(" · ");
+        const never = agents - runs.length;
+        if (!todo.length && never > 0) return { word: worst.word, tip: worst.tip, tone: worst.tone, line: `${never} of ${agents} agents not run yet` };
+        const word = failed.length ? `${failed.length} of ${agents} agents failed` : worst.word;
+        return { word, tip: worst.tip, tone: worst.tone, line: line || undefined };
+    }
+    return { word: worst.word, tip: worst.tip, tone: worst.tone, line: worst.found && capital(worst.found) };
+}
 
 /** A row's status badge (and its entry in the badge key); null for a Bug Triage project, which has no runs. */
-export function rowStatus(p: ProjectRow, outcome: CaseOutcomeCounts | undefined): RowStatus | null {
+export function rowStatus(p: ProjectRow, outcome: CaseOutcomeCounts | undefined, agents: readonly AgentId[] = [], names: Map<AgentId, string> = new Map()): RowStatus | null {
     const kind = projectKind(p);
     if (kind === "triage") return null;
+    // Runs of the agents the project has now; a Test Case Generation agent alone has its own counts (`outcome`).
+    const runs = (p.latest_runs ?? []).filter((r) => r.agentId && (!agents.length || agents.includes(r.agentId as AgentId)));
+    if (kind === "agent" && runs.length && !(outcome && agents.length < 2)) return agentsStatus(p, runs, Math.max(agents.length, runs.length), names);
+    const newest = { status: p.last_job_status!, error: p.latest_runs?.[0]?.error ?? null };
+    if (p.last_job_status && wentWrong(newest) && p.last_job_mode !== "agent" && !(outcome && outcome.runs[0]?.status === "stopped")) return LAST_RUN_FAILED;
     if (outcome) return p.last_job_status ? { job: caseJob(p, outcome) } : { word: "Not explored yet", tip: CASES_NOT_EXPLORED };
     // A code project is never explored: it says what its test scripts have, not "Not explored yet".
-    if (kind === "code") return p.test_count === 0 ? { word: "No test scripts yet", tip: NO_SCRIPTS } : p.last_job_status ? { job: { status: p.last_job_status, error: null } } : { word: "Not run yet", tip: NOT_RUN };
+    if (kind === "code") return p.test_count === 0 ? { word: "No test scripts yet", tip: NO_SCRIPTS } : p.last_job_status ? finished(p, newest) : { word: "Not run yet", tip: NOT_RUN };
     if (!p.last_job_status) return { word: "Not explored yet", tip: NOT_EXPLORED };
     // An agent's run (Agent Workspace) makes no tests: it says how the run went, never "Plan ready".
     if (p.last_job_mode === "agent") return { job: { status: p.last_job_status, error: null, mode: "agent" } };
     // A project with a finished exploration and no test has only a plan so far: it says so rather than "ready".
     if (p.test_count === 0 && (p.last_job_status === "COMPLETED" || p.last_job_status === "PARTIALLY_COMPLETED")) return { word: "Plan ready", tip: jobHelp({ status: p.last_job_status, planOnly: true }), tone: "info" };
-    return { job: { status: p.last_job_status, error: null } };
+    return finished(p, newest);
+}
+
+/** A project of test scripts after a run, by what its tests say now. */
+function finished(p: ProjectRow, newest: { status: ListedRun["status"]; error: string | null }): RowStatus {
+    if (newest.status === "COMPLETED") return p.validated_count === p.test_count ? { word: "All tests pass", tip: "Every test of the project passed its latest run.", tone: "success" } : { word: "Last run passed", tip: "Every test of the newest run passed; others of the project have not.", tone: "neutral" };
+    if (newest.status === "PARTIALLY_COMPLETED") return { word: "Some tests need a look", tip: "The newest run finished; some tests did not pass, or part of it could not run.", tone: "warning" };
+    return { job: newest };
 }
 
 function ProjectItem({ p, agents, names, outcome, pending }: { p: ProjectRow; agents: AgentId[] | undefined; names: Map<AgentId, string>; /** A Test Case Generation project's outcome. */ outcome?: CaseOutcomeCounts; /** Its state is not known yet: nothing is said about it. */ pending?: boolean }): ReactNode {
     const kind: ProjectKind = projectKind(p);
     const tagAgents: TagAgent[] | undefined = agents?.map((id) => ({ id, name: names.get(id) ?? id }));
     const cases = outcome ? { counts: caseCounts(outcome) } : null;
-    const status = pending ? null : rowStatus(p, outcome);
+    const status = pending ? null : rowStatus(p, outcome, agents, names);
+    // A check agent's test that does not pass is a finding: its row says what the runs found, never "20 of 28 tests passing".
+    const byAgents = kind === "agent" && !pending && !cases && (p.latest_runs ?? []).some((r) => r.agentId);
     return (
         <li>
             <a className="list-row" href={routes.project(p.id)} data-kind={kind}>
@@ -364,7 +420,12 @@ function ProjectItem({ p, agents, names, outcome, pending }: { p: ProjectRow; ag
                         {relativeTime(p.created_at)}
                     </span>
                     {/* The count sits under the name, so the row's kind, platform and agents leave the name room. */}
-                    {pending ? null : cases ? (
+                    {status?.line && (
+                        <span className="meta" data-testid="row-result">
+                            {status.line}
+                        </span>
+                    )}
+                    {pending || byAgents ? null : cases ? (
                         cases.counts && (
                             <span className="meta truncate" data-testid="row-cases">
                                 {cases.counts}
@@ -381,7 +442,7 @@ function ProjectItem({ p, agents, names, outcome, pending }: { p: ProjectRow; ag
                 <span className="pk-facts">
                     <ProjectTags kind={kind} platforms={projectShape(p).platforms} agents={tagAgents} row />
                 </span>
-                <span className="pk-ribbon">{!pending && !cases && p.test_count > 0 && <Ribbon small ticks={projectTicks(p.validated_count, p.test_count)} label={`${p.validated_count} of ${p.test_count} tests passing`} />}</span>
+                <span className="pk-ribbon">{!pending && !byAgents && !cases && p.test_count > 0 && <Ribbon small ticks={projectTicks(p.validated_count, p.test_count)} label={`${p.validated_count} of ${p.test_count} tests passing`} />}</span>
                 <span className="tail">
                     {p.archived_at && <Badge>Archived</Badge>}
                     {status && ("job" in status ? <JobBadge job={status.job} /> : <Badge tone={status.tone} tip={status.tip}>{status.word}</Badge>)}

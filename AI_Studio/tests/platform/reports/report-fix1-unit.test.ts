@@ -53,7 +53,7 @@ function index(): EvidenceIndex {
 
 describe("Security: a rule-based check keeps its stored finding's verification", () => {
     const check = (testId: string, finding: SecurityOutcome["checks"][number]["finding"]) =>
-        ({ testId, testKey: testId.toUpperCase(), title: `Check ${testId}`, area: "exposure", layer: "api", result: "problem", reason: "Security check failed", finding, severity: "critical", problems: [{ severity: "critical", text: "/.env can be downloaded by anyone." }], requested: ["GET /.env"], jobId: RUN, dismissed: null }) as SecurityOutcome["checks"][number];
+        ({ testId, testKey: testId.toUpperCase(), title: `Check ${testId}`, area: "exposure", layer: "api", result: "problem", reason: "Security check failed", finding, severity: "critical", problems: [{ severity: "critical", title: "Anyone can download /.env", where: ["/.env"], text: "/.env can be downloaded by anyone." }], problemTitle: null, where: [], notAgain: null, requested: ["GET /.env"], jobId: RUN, dismissed: null }) as SecurityOutcome["checks"][number];
     const o: SecurityOutcome = {
         runs: 1,
         checks: [
@@ -89,7 +89,7 @@ describe("Responsive UI: a layout issue shows the stored severity", () => {
     } as unknown as ResponsiveOutcome;
     it("the desktop change has its finding's severity; the size-only failure, with no finding, has none", () => {
         const found = REPORT_SECTIONS["responsive-ui"]!.findings(o, index());
-        expect(Object.fromEntries(found.map((f) => [f.id, f.severity]))).toEqual({ f9: "high", "layout:WEB-2:phone-375": null });
+        expect(Object.fromEntries(found.map((f) => [f.id, f.severity]))).toEqual({ f9: "high", "layout:WEB-2": null });
         expect(found.find((f) => f.id === "f9")!.severityBasis).toBe("the stored finding's severity");
     });
 });

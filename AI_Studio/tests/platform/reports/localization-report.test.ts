@@ -84,7 +84,7 @@ describe("the Localization report", () => {
         expect(r.findings.map((f) => f.affected)).toEqual([["/de/about", "/de/", "de", "html"]]);
         expect(r.findings[0]!.claims.map((c) => c.text)).toContain("Seen on 2 pages: /de/about and /de/.");
         expect(r.findings[0]!.severityBasis).toBe("Set by the localization check Page language");
-        expect(r.recommendations.map((c) => c.text)).toEqual(["Set <html lang> to the BCP 47 tag of the locale actually rendered (for “The <html> element has no lang attribute.”)."]);
+        expect(r.recommendations.map((c) => c.text)).toEqual(["Set <html lang> to the BCP 47 tag of the locale actually rendered."]);
         expect(r.recommendations[0]!.findingIds).toHaveLength(1);
     });
 
@@ -97,7 +97,8 @@ describe("the Localization report", () => {
         const { pid, runs } = await seedL10nReports(platform, "fr not opened", [partial]);
         const r = await report(runs[0]!, pid);
         expect(r.summary.verdict).toBe("incomplete");
-        expect(r.summary.headline).toBe("No problem was found, but part of the result could not be judged (Nothing to review, 2 pages in 2 languages): see the limitations.");
+        expect(r.summary.headline).toBe("No problem was found, but part of the result could not be judged.");
+        expect(r.summary.claims.map((c) => c.text)).toEqual(["Nothing to review, 2 pages in 2 languages."]);
         expect(r.sections.find((x) => x.id === "scope")!.claims[0]!.text).toContain("checked 2 pages in 2 languages (en and de)");
         expect(r.sections.find((x) => x.id === "l10n-coverage")!.claims[0]!.text).toBe("2 pages checked in 2 languages: en and de. en is the baseline the others are compared with.");
         expect(r.metrics.locales).toBe(2);
@@ -121,7 +122,8 @@ describe("the Localization report", () => {
         const { pid, runs } = await seedL10nReports(platform, "Only unsure findings", [unsure]);
         const r = await report(runs[0]!, pid);
         expect(r.summary.verdict).toBe("no-problems-found");
-        expect(r.summary.headline).toMatch(/^1 Minor issue to consider; start with “The text of nav a.cta/);
+        expect(r.summary.headline).toBe("1 minor issue to consider.");
+        expect(r.findings[0]!.title).toMatch(/^The text of nav a.cta/);
     });
 
     it("an older run's note no longer makes the report incomplete once a newer run checked everything", async () => {

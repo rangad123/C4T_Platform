@@ -22,27 +22,16 @@
 
 /* Dashboard. */
 .tri-head-actions { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
-.tri-tiles { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--space-3); margin-bottom: var(--space-4); }
-.tri-tile { display: grid; gap: var(--space-1); padding: var(--space-4); min-width: 0; }
-.tri-tile .metric { padding: 0; }
-.tri-tile .metric .num { font-size: var(--type-heading-md-size); line-height: var(--type-heading-md-line); }
-.tri-tile .metric .lbl { font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-.tri-tile.tri-danger { background: var(--status-error-bg); border-color: var(--status-error-line); }
-.tri-brand .tri-tile-icon, .tri-insight-icon.tri-brand { color: var(--text-brand); }
-.tri-danger .tri-tile-icon, .tri-insight-icon.tri-danger { color: var(--status-error-fg); }
-.tri-warning .tri-tile-icon, .tri-insight-icon.tri-warning { color: var(--status-warning-fg); }
-.tri-success .tri-tile-icon, .tri-insight-icon.tri-success { color: var(--status-success-fg); }
-.tri-info .tri-tile-icon, .tri-insight-icon.tri-info { color: var(--status-info-fg); }
-.tri-neutral .tri-tile-icon, .tri-insight-icon.tri-neutral { color: var(--text-secondary); }
-
-
-/* The page is capped in width, so the eight table columns need all of it: insights and actions sit above the list, side by side. */
-.tri-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
-.tri-layout > .tri-side { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); align-items: start; }
+.tri-next { list-style: none; margin: 0; padding: 0; }
+.tri-next li { display: flex; align-items: center; flex-wrap: wrap; column-gap: var(--space-3); min-height: 44px; padding: var(--space-2) 0; border-top: 1px solid var(--border-subtle); }
+.tri-next a { font-weight: var(--fw-medium); }
+.tri-next a, .tri-later a { color: var(--text-link); text-decoration: underline; text-underline-offset: 3px; }
+.tri-later { margin: 0; }
 .tri-tabs { display: flex; gap: var(--space-6); padding: 0 var(--space-4); border-bottom: 1px solid var(--border-default); overflow-x: auto; overflow-y: hidden; }
-.tri-filters { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-4); }
+.tri-filters { display: grid; padding: var(--space-4) var(--space-4) 0; }
+.tri-filter-row { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .tri-filters .input { min-height: 40px; padding-top: 8px; padding-bottom: 8px; font-size: var(--type-body-sm-size); width: auto; flex: 0 1 auto; }
-.tri-search { position: relative; flex: 1 1 240px; display: flex; align-items: center; }
+.tri-search { position: relative; display: flex; align-items: center; }
 .tri-search > svg { position: absolute; left: 12px; color: var(--text-muted); pointer-events: none; }
 .tri-search .input { width: 100%; flex: 1; padding-left: 36px; }
 .tri-note { padding: 0 var(--space-4) var(--space-4); margin: 0; }
@@ -61,21 +50,16 @@
 .tri-avatar { display: inline-grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: var(--radius-full); background: var(--surface-brand-subtle); color: var(--text-brand); font-size: var(--type-caption-size); font-weight: var(--fw-semibold); }
 .tri-pager { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; padding: var(--space-3) var(--space-4); }
 
-.tri-insights { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
-.tri-insights li { display: flex; align-items: flex-start; gap: var(--space-3); font-size: var(--type-body-sm-size); }
-.tri-insight-icon { display: inline-grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: var(--radius-sm); background: var(--surface-sunken); }
-.tri-side .btn { width: 100%; justify-content: flex-start; }
-.tri-side .triage-run .btn { justify-content: center; }
-
 .tri-form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); }
 
-@media (max-width: 1100px) {
-    .tri-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-}
 @media (max-width: 640px) {
-    .tri-layout > .tri-side { grid-template-columns: minmax(0, 1fr); }
     .tri-type-grid, .tri-source-grid, .tri-option-grid, .tri-form-grid { grid-template-columns: minmax(0, 1fr); }
-    .tri-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .tri-filters .input { flex: 1 1 140px; }
+    /* On a phone each bug is its title with its values under it, so severity and status are seen without scrolling sideways. */
+    .tri-list .tri-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .tri-list .tri-table tbody tr { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border-default); }
+    .tri-list .tri-table tbody td { padding: 0; border: 0; }
+    .tri-list .tri-table .tri-title { order: -1; flex: 1 0 100%; min-width: 0; }
+    .tri-list .tri-table .tri-empty { display: none; }
 }
 .tri-list { scroll-margin-top: var(--space-4); }

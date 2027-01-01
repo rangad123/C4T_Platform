@@ -61,6 +61,8 @@ const THEME_RULES: Array<[Exclude<Theme, "rule">, RegExp]> = [
 export function themesOf(f: ReportFinding): Theme[] {
     const words = wordsOf(f);
     const out = THEME_RULES.filter(([, re]) => re.test(words)).map(([t]) => t);
+    // A call answered without credentials is open to anyone, not a wrong input that was accepted.
+    if (/\bwithout credentials\b/i.test(f.title)) return out.filter((t) => t !== "validation");
     // "Refused" in an access, session, concurrency or stored-data check is that check's own expectation, not an input rule; a role check
     // is an access check of a function, not of one record.
     const own = out.includes("role") ? out.filter((t) => t !== "access") : out;

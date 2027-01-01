@@ -11,7 +11,8 @@
  *
  * Runs are merged oldest first (SPEC R10): a page is one node however many runs saw it (keyed by its path), and a later run's non-empty
  * title, address and purpose win; a test case is one row however many runs planned it (keyed by its normalised title and its own start page, so a later run's pages never renumber it) and keeps
- * the TC number of its first appearance. A run's `addedPages` and `addedCases` count what it was first to find. Only each requirement's
+ * the TC number of its first appearance. One that says much the same in other words is a case of its own (owner 2027-01-01): both stay,
+ * and each names the other as `maybeSame`. A run's `addedPages` and `addedCases` count what it was first to find. Only each requirement's
  * latest cases are shown (owner item 30): a case written from a requirement alone stays only when the latest run that wrote cases for that
  * requirement wrote it, and a case citing only requirements that are no longer active (retired or deleted) is left out.
  *
@@ -27,7 +28,7 @@
 import type { Platform } from "../bootstrap.js";
 import type { CaseOutcome, CaseOutcomeCase, CaseOutcomePage, CaseOutcomePriority, CaseOutcomeRun, CaseOutcomeRunStatus, CaseOutcomeTreeNode } from "./outcome-types.js";
 import { caseDataOf } from "../../engine/spec/schema.js";
-import { caseSimilarity, SAME_PAGE_MATCH } from "../../engine/manual/case-similarity.js";
+import { likeness, mayBeSame, SAME_PAGE_MATCH, wordsOfCase, type CaseWords } from "../../engine/manual/case-similarity.js";
 import { isCaseAgentProject } from "./agent.js";
 import { loadStoredPlan } from "../explore/plan-store.js";
 import type { JobRow } from "../repo.js";
@@ -59,6 +60,7 @@ export interface MergedRuns {
     /** `unchecked`: written from its requirement alone, which matched no screen (planner.ts writeUnmappedRequirements). */
     cases: Array<CaseOutcomeCase & { unchecked?: boolean }>;
     notOpened: number;
+    notOpenedPaths: string[];
     /** By job id: how many distinct test cases the run wrote (new or already known). */
     written: Map<string, number>;
     /** By job id: what the run found, new or already known: its pages (node paths), its test cases (TC ids) and the paths it could not open. */
@@ -76,6 +78,24 @@ const bare = (path: string): string => path.split(/[?#]/)[0] || "/";
 const placeOf = (key: string): string => key.slice(key.indexOf("\u0000") + 1);
 const titleKey = (s: string): string => s.toLowerCase().replace(/\s+/g, " ").replace(/[.!?\s]+$/, "").trim();
 const priorityOf = (v: unknown): CaseOutcomePriority => (PRIORITIES.includes(v as CaseOutcomePriority) ? (v as CaseOutcomePriority) : "medium");
+
+/** What a site puts before its own name in a title: "Cart — Practice Store", "Cart | Practice Store". */
+const SITE_NAME = /^(.*\S)\s+[—–|·-]\s+(\S.*)$/;
+
+/** The pages with the site's name taken off their titles, when most titles end with the same one: it tells no page from another. */
+export function withoutSiteName<P extends { title: string }>(pages: P[]): P[] {
+    const ends = new Map<string, number>();
+    for (const { title } of pages) {
+        const end = SITE_NAME.exec(title)?.[2];
+        if (end) ends.set(end, (ends.get(end) ?? 0) + 1);
+    }
+    const [name, n] = [...ends].sort((a, b) => b[1] - a[1])[0] ?? ["", 0];
+    if (n < 3 || n * 2 <= pages.filter((pg) => pg.title).length) return pages;
+    return pages.map((pg) => {
+        const m = SITE_NAME.exec(pg.title);
+        return m?.[2] === name ? { ...pg, title: m[1]! } : pg;
+    });
+}
 
 /** The path the crawler gives a page (path + query; crawler.ts pagePath, without the hash route), or undefined for a bad address. */
 export function pathOfAddress(address: string): string | undefined {
@@ -98,6 +118,49 @@ export function runStatusOf(job: Pick<JobRow, "status" | "error" | "cancelReques
 export function isCaseRun(job: Pick<JobRow, "options">): boolean {
     const o = job.options;
     return (o.mode ?? "generate") === "generate" && o.planOnly === true && !o.fromPlan;
+}
+
+/** The same case written again: a later run's non-empty facts win, everything else stays. */
+const later = <C extends Omit<CaseOutcomeCase, "id">>(had: C, c: Omit<CaseOutcomeCase, "id">, title: string): C => ({
+    ...had,
+    title,
+    type: c.type,
+    priority: c.priority,
+    preconditions: c.preconditions.length ? c.preconditions : had.preconditions,
+    steps: c.steps.length ? c.steps : had.steps,
+    testData: c.testData?.length ? c.testData : had.testData,
+    expected: c.expected.length ? c.expected : had.expected,
+    requirement: c.requirement || had.requirement,
+});
+
+/**
+ * Marks the cases that may be the same as another of their page (or area), on both. Best pairs first; a case points back to one earlier
+ * case, and only one case of a run points to the same one: a run does not write one check twice in two wordings as a rule.
+ */
+function markAlike(cases: ReadonlyMap<string, CaseOutcomeCase>, runsOf: ReadonlyMap<string, readonly number[]>): void {
+    const byPlace = new Map<string, Array<{ c: CaseOutcomeCase; runs: readonly number[]; words: CaseWords }>>();
+    for (const [key, c] of cases) {
+        const place = placeOf(key);
+        byPlace.set(place, [...(byPlace.get(place) ?? []), { c, runs: runsOf.get(key) ?? [], words: wordsOfCase({ ...c, page: place }) }]);
+    }
+    for (const list of byPlace.values()) {
+        const pairs = list.flatMap((b, j) =>
+            list.slice(0, j).flatMap((a) => {
+                const score = mayBeSame(a.words, b.words, a.runs.some((r) => b.runs.includes(r)));
+                return score ? [{ score, a, b }] : [];
+            }),
+        );
+        const placed = new Set<unknown>();
+        const pointedAt = new Map<unknown, Set<number>>();
+        for (const { a, b } of pairs.sort((x, y) => y.score - x.score)) {
+            const from = pointedAt.get(a) ?? new Set();
+            if (placed.has(b) || b.runs.some((r) => from.has(r))) continue;
+            placed.add(b);
+            pointedAt.set(a, new Set([...from, ...b.runs]));
+            b.c.maybeSame = [a.c.id, ...(b.c.maybeSame ?? [])];
+            a.c.maybeSame = [...(a.c.maybeSame ?? []), b.c.id];
+        }
+    }
 }
 
 /**
@@ -158,6 +221,8 @@ export function mergeCaseRuns(inputs: readonly CaseRunInput[], activeRefs?: Read
 
     // ── test cases: one per normalised title and start page; TC numbers by first appearance ──
     const cases = new Map<string, CaseOutcomeCase & { unchecked?: boolean }>();
+    /** By case key: a TC number, how many cases carry it, and the latest words of the case it was given to. */
+    const numbers = new Map<string, { id: string; used: number; latest: Omit<CaseOutcomeCase, "id">; words: CaseWords }>();
     /** By case key: the requirement area a case written from the requirements alone hangs on. */
     const areaOf = new Map<string, string>();
     const runs: CaseOutcomeRun[] = [];
@@ -176,72 +241,73 @@ export function mergeCaseRuns(inputs: readonly CaseRunInput[], activeRefs?: Read
         // Keyed on the case's own start page (or its requirement area), not its node: a later run's pages move nodes, never TC numbers (F3 M3).
         const prepared = part.cases.flatMap(({ area, ...c }) => {
             const title = c.title.trim();
-            return title ? [{ area, c, title, key: `${titleKey(title)}\u0000${area ? `\u0000${area}` : c.page || "/"}` }] : [];
+            const key = `${titleKey(title)}\u0000${area ? `\u0000${area}` : c.page || "/"}`;
+            return title ? [{ area, c, title, key, words: wordsOfCase({ ...c, title, page: placeOf(key) }) }] : [];
         });
-        // Merge by meaning (owner 2026-11-29): a case with no earlier one of its exact title takes the number of an earlier case of the
-        // same start page (or area) and requirement that says the same in other words (case-similarity.ts), best match first, one each.
-        const earlier = [...cases.keys()];
-        const taken = new Set(prepared.map((x) => x.key).filter((k) => cases.has(k)));
+        // Numbers: until 2027-01-01 a case that says the same as an earlier one of its page (or area) and requirement in other words
+        // (case-similarity.ts, best match first, one each) took that one's place and number. Who would have is still worked out, so every
+        // number given since stays: such a case is now a case of its own, numbered after the other one (TC-003, then TC-003-2). A number
+        // the old rule gave to a case that already has one is left unused.
+        const earlier = [...numbers.keys()];
+        const taken = new Set(prepared.map((x) => x.key).filter((k) => numbers.has(k)));
         const pairs = prepared.flatMap((x) =>
-            cases.has(x.key)
+            numbers.has(x.key)
                 ? []
                 : earlier.flatMap((k) => {
-                      const place = placeOf(k);
-                      const had = cases.get(k)!;
-                      if (taken.has(k) || place !== placeOf(x.key) || refsOf(had.requirement).sort().join() !== refsOf(x.c.requirement).sort().join()) return [];
-                      const score = caseSimilarity({ ...x.c, title: x.title, page: place }, { ...had, page: place });
+                      const had = numbers.get(k)!;
+                      if (taken.has(k) || placeOf(k) !== placeOf(x.key) || refsOf(had.latest.requirement).sort().join() !== refsOf(x.c.requirement).sort().join()) return [];
+                      const score = likeness(x.words, had.words);
                       return score >= SAME_PAGE_MATCH ? [{ score, x, k }] : [];
                   }),
         );
-        const matched = new Set<object>();
+        const alike = new Map<object, string>();
         for (const { x, k } of pairs.sort((a, b) => b.score - a.score)) {
-            if (matched.has(x) || taken.has(k)) continue;
-            x.key = k;
-            matched.add(x);
+            if (alike.has(x) || taken.has(k)) continue;
+            alike.set(x, k);
             taken.add(k);
         }
-        for (const { area, c, title, key } of prepared) {
+        for (const x of prepared) {
+            const { area, c, title } = x;
+            const numberKey = alike.get(x) ?? x.key;
+            const was = numbers.get(numberKey);
+            const latest = was ? later(was.latest, c, title) : { ...c, title };
+            const number = { id: was?.id ?? `TC-${String(numbers.size + 1).padStart(3, "0")}`, used: was?.used ?? 0, latest, words: was ? wordsOfCase({ ...latest, page: placeOf(numberKey) }) : x.words };
+            numbers.set(numberKey, number);
+            // A case written from its requirement alone hands its number on: the older one goes anyway (each requirement's latest cases, below).
+            const key = area && refsOf(c.requirement).length ? numberKey : x.key;
             const page = area ? "" : nodeOf(c.page);
             mine.add(key);
             if (area) areaOf.set(key, area);
             const had = cases.get(key);
-            if (!had) {
-                addedCases++;
-                cases.set(key, { ...c, title, page, ...(area ? { area } : {}), ...(!area && c.page && c.page !== page ? { start: c.page } : {}), id: `TC-${String(cases.size + 1).padStart(3, "0")}` });
+            if (had) {
+                cases.set(key, later(had, c, title));
                 continue;
             }
-            // A later run's non-empty facts win; the number stays.
-            cases.set(key, {
-                ...had,
-                title,
-                type: c.type,
-                priority: c.priority,
-                preconditions: c.preconditions.length ? c.preconditions : had.preconditions,
-                steps: c.steps.length ? c.steps : had.steps,
-                testData: c.testData?.length ? c.testData : had.testData,
-                expected: c.expected.length ? c.expected : had.expected,
-                requirement: c.requirement || had.requirement,
-            });
+            addedCases++;
+            number.used++;
+            cases.set(key, { ...c, title, page, ...(area ? { area } : {}), ...(!area && c.page && c.page !== page ? { start: c.page } : {}), id: number.used === 1 ? number.id : `${number.id}-${number.used}` });
         }
         written.set(run.jobId, mine.size);
         keysOf.set(run.jobId, mine);
         runs.push({ ...run, addedPages, addedCases });
     }
     // Each requirement's latest cases only (owner item 30): a case written from its requirement alone (it has an area) stays only when
-    // the latest run that wrote cases citing that requirement wrote it, so an edited requirement's old cases go; TC numbers stay as given.
-    const lastRunOf = new Map<string, number>();
+    // the latest completed run that wrote cases citing that requirement wrote it, or a later one did, so an edited requirement's old cases
+    // go; a run that is going, stopped or failed takes nothing away. TC numbers stay as given.
+    const runsOf = new Map<string, number[]>();
     const latestFor = new Map<string, number>();
     inputs.forEach(({ run }, i) => {
         for (const k of keysOf.get(run.jobId) ?? []) {
-            lastRunOf.set(k, i);
-            for (const ref of refsOf(cases.get(k)!.requirement)) latestFor.set(ref, i);
+            runsOf.set(k, [...(runsOf.get(k) ?? []), i]);
+            if (run.status === "completed") for (const ref of refsOf(cases.get(k)!.requirement)) latestFor.set(ref, i);
         }
     });
     for (const [k, c] of cases) {
         const refs = refsOf(c.requirement);
         const retired = activeRefs && refs.length && !refs.some((r) => activeRefs.has(r));
-        if (retired || (c.area && refs.some((r) => latestFor.get(r) !== lastRunOf.get(k)))) cases.delete(k);
+        if (retired || (c.area && refs.some((r) => (latestFor.get(r) ?? -1) > (runsOf.get(k)?.at(-1) ?? -1)))) cases.delete(k);
     }
+    markAlike(cases, runsOf);
 
     const byRun = new Map<string, { pages: string[]; cases: string[]; failed: string[] }>();
     for (const { run, part } of inputs) {
@@ -254,13 +320,15 @@ export function mergeCaseRuns(inputs: readonly CaseRunInput[], activeRefs?: Read
     // The requirement areas are nodes of their own, after the pages: no page, no parent (SPEC R16).
     const areas = new Map<string, number>();
     for (const [k, a] of areaOf) if (cases.has(k)) areas.set(a, (areas.get(a) ?? 0) + 1);
-    const list = [...pages.values()];
+    const list = withoutSiteName([...pages.values()]);
+    const notOpenedPaths = [...failed].filter((f) => !nodes.has(f));
     return {
         runs: runs.reverse(),
         pages: list,
         tree: [...list.map((pg) => ({ node: pg.path, parent: parent.get(pg.path) ?? null, page: pg.path, title: pg.title, cases: count.get(pg.path) ?? 0 })), ...[...areas].map(([a, n]) => ({ node: a, parent: null, page: "", title: a, cases: n }))],
         cases: [...cases.values()],
-        notOpened: [...failed].filter((f) => !nodes.has(f)).length,
+        notOpened: notOpenedPaths.length,
+        notOpenedPaths,
         written,
         byRun,
     };

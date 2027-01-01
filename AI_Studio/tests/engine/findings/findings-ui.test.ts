@@ -441,7 +441,7 @@ describe("a finished exploration with findings", () => {
         fake.refusal = { status: 403, json: { error: "You no longer have access to this project's findings." } };
         try {
             await visit(run);
-            await pwExpect(section().getByRole("alert")).toHaveText("You no longer have access to this project's findings.");
+            await pwExpect(section().getByRole("alert")).toHaveText("You no longer have access to this project's findings.Try again");
             await pwExpect(findings()).toHaveCount(0);
         } finally {
             fake.refusal = null;
@@ -571,7 +571,10 @@ describe("an agent project's findings are on the agent that found them (fresh re
         await page.goto("about:blank");
         await page.goto(`${BASE}/#/projects/${p2}/agents/security`);
         const mine = page.getByTestId("run-findings");
-        await pwExpect(mine.getByRole("heading", { name: "Findings to check (1)" })).toBeVisible();
+        // Folded below the results; opened from the keyboard.
+        await pwExpect(mine.getByTestId("finding-observed")).toBeHidden();
+        await tabTo(mine.getByText("Confirm, dismiss or file these problems (1)"));
+        await page.keyboard.press("Enter");
         await pwExpect(mine.getByTestId("finding-observed")).toHaveText("The orders page answered something else.");
         await pwExpect(mine.getByRole("button", { name: "Not a bug" })).toBeVisible();
         await shot("agent-outcome-findings");
@@ -597,8 +600,8 @@ describe("an agent project's findings are on the agent that found them (fresh re
         await page.goto("about:blank");
         await page.goto(`${BASE}/#/projects/${p3}/agents/security`);
         const mine = page.getByTestId("run-findings");
+        await mine.getByText("Confirm, dismiss or file these problems (1)").click();
         await pwExpect(mine.getByTestId("finding-steps")).toHaveCount(1);
-        await pwExpect(mine).toContainText("Each lists the steps of its test.");
         await pwExpect(mine.getByRole("link", { name: /Open the saved test/ })).toHaveCount(0);
         await pwExpect(mine.getByRole("button", { name: "Check the fix" })).toBeVisible();
     }, 60_000);

@@ -51,7 +51,7 @@ run fails that test, or finds the bug again, the finding goes back to Verificati
 
 ## The quality card
 
-The project dashboard shows a **Quality** card once the project has run history, confirmed bugs or pull requests
+The project dashboard shows a **Quality** card once the project has run history, confirmed bugs or pull requests; zeros and empty lists are left out
 (`web/src/features/dashboard/QualityCard.tsx`). `GET /api/projects/:id/quality` returns the card and the history behind it
 (`platform/quality/dashboard.ts projectQuality`, `platform/quality/trends.ts qualityHistory`). It only reads stored rows, so it starts no job and calls
 no AI.

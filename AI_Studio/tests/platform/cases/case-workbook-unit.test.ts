@@ -222,6 +222,11 @@ describe("buildCaseWorkbook: numbered steps on every row (sheet item 32)", () =>
         expect(cases!.rows[1]![10]).toBe("No execution steps\nNot linked to a requirement");
     });
 
+    it("two cases that may be the same are two rows, each naming the other in the Check column", () => {
+        const [cases] = sheets(buildCaseWorkbook(outcome({ cases: [tc(1, { maybeSame: ["TC-001-2"] }), tc(2, { id: "TC-001-2", flags: ["No execution steps"], maybeSame: ["TC-001"] })] })));
+        expect(cases!.rows.slice(1).map((x) => [x[0], x[10]])).toEqual([["TC-001", "May be the same as TC-001-2"], ["TC-001-2", "No execution steps\nMay be the same as TC-001"]]);
+    });
+
     it("a line break inside a step does not split it into two steps", () => {
         const o = outcome({ cases: [tc(1, { type: "manual", steps: [{ action: "Type\nthe name", expected: "It is\r\nshown" }] })] });
         const [cases] = sheets(buildCaseWorkbook(o));

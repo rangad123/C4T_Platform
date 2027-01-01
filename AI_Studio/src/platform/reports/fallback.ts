@@ -12,8 +12,10 @@ import { checkedLocales, type LocalizationOutcome } from "../agent-outcomes/loca
 import type { PerformanceOutcome } from "../agent-outcomes/performance.js";
 import { testedPages, testedSizes, type ResponsiveOutcome } from "../agent-outcomes/responsive-ui.js";
 import { isStateful, type SecurityOutcome } from "../agent-outcomes/security.js";
-import type { UxCheck, UxOutcome, UxPage } from "../agent-outcomes/ux.js";
-import { KIND as UX_KIND } from "./sections/ux.js";
+import type { UxOutcome } from "../agent-outcomes/ux.js";
+import { issuesOf } from "../agent-outcomes/ux-issues.js";
+import { stoppedTestId } from "./sections/responsive-ui.js";
+import { uxFindingId } from "./sections/ux.js";
 import type { AgentId } from "../testing-agents/agents.js";
 import { SEVERITIES } from "../../engine/validation/severity.js";
 import { claim, hash, type Claim, type EvidenceRef, type ReportFinding, type Severity } from "./agent-report.js";
@@ -78,9 +80,11 @@ export function fallbackFindings(agentId: AgentId, outcome: unknown, runIds: rea
                 );
             }
             const withFinding = new Set(arr(a.findings).map((f) => f.testId));
+            // The failures of one cause are one problem: its verified finding, else the first of its tests.
+            const same = new Set(arr(a.problems).flatMap((p) => (p.findingIds.length ? p.testIds : p.testIds.slice(1))));
             for (const t of arr(a.tests)) {
                 // A test to review is listed apart by the section builder, never as a problem.
-                if (t.result !== "fail" || t.couldNotValidate || t.toReview || withFinding.has(t.testId)) continue;
+                if (t.result !== "fail" || t.couldNotValidate || t.toReview || t.dismissed || withFinding.has(t.testId) || same.has(t.testId)) continue;
                 const where = `${t.method} ${t.path}`.trim();
                 const ev = book.add({ id: `test:${t.testId}:${t.jobId}`, kind: "response", jobId: t.jobId, testId: t.testId, label: `${where} answered ${arr(t.answered).join(", ") || "nothing recorded"}${run(t.jobId)}`, excerpt: t.evidence ? plainWords(t.evidence.response.reason, 300) : undefined });
                 const claims: Claim[] = [];
@@ -144,38 +148,31 @@ export function fallbackFindings(agentId: AgentId, outcome: unknown, runIds: rea
         case "responsive-ui": {
             const r = o as unknown as ResponsiveOutcome;
             const label = (id: string) => arr(r.viewports).find((v) => v.id === id)?.label ?? id;
+            // A test that stops at several sizes is one finding, with the section builder's id (sections/responsive-ui.ts).
+            const stopped = new Set<string>();
             arr(r.issues).forEach((i) => {
+                if (i.kind === "fails" && !i.finding && stopped.size === stopped.add(i.testKey).size) return;
                 const jobId = only;
                 const ev = arr(i.shots).flatMap((shot) => book.add({ id: `art:${shot}`, kind: i.kind === "changed" ? "visual-diff" : "screenshot", jobId, artifactId: shot, label: `Screenshot of ${i.path} at ${label(i.viewport)}${run(jobId)}` }));
                 const what = i.kind === "changed" ? `${i.path} at ${label(i.viewport)} looks different from its approved picture.` : `${i.path} at ${label(i.viewport)} failed its layout check.`;
                 const claims = [claim("observation", what, ev), ...(i.reason ? [claim("observation", sentence(plainWords(i.reason, 300)), ev)] : [])];
-                findings.push(base({ id: i.finding?.id ?? `layout:${i.testKey}:${i.viewport}`, findingId: i.finding?.id, title: what.replace(/\.$/, ""), stateLabel: i.finding?.label ?? null, affected: [i.path, label(i.viewport)], claims, evidence: ev }));
+                findings.push(base({ id: i.finding?.id ?? stoppedTestId(i), findingId: i.finding?.id, title: what.replace(/\.$/, ""), stateLabel: i.finding?.label ?? null, affected: [i.path, label(i.viewport)], claims, evidence: ev }));
             });
             break;
         }
         case "ux": {
             const u = o as unknown as UxOutcome;
-            // One finding per kind of problem across pages, with the section builder's id (sections/ux.ts), so the two never list it twice.
-            const byCheck = new Map<UxCheck["check"], Array<{ p: UxPage; c: UxCheck; ev: string[] }>>();
-            for (const p of arr(u.pages)) {
-                if (p.state !== "problems") continue;
-                for (const c of arr(p.checks)) {
-                    if (!arr(c.problems).length) continue;
-                    const ev = book.add({ id: `check:${p.jobId}:${hash(`${p.path}|${c.check}`)}`, kind: "check", jobId: p.jobId, label: `${c.summary} on ${p.path}${run(p.jobId)}` });
-                    byCheck.set(c.check, [...(byCheck.get(c.check) ?? []), { p, c, ev }]);
-                }
-            }
-            for (const [check, hits] of byCheck) {
-                const ev = hits.flatMap((h) => h.ev);
-                const advice = hits.find((h) => h.c.advice)?.c.advice;
+            // One finding per problem across pages, with the section builder's id (sections/ux.ts), so the two never list it twice.
+            for (const i of issuesOf(arr(u.pages).map((p) => ({ ...p, checks: arr(p.checks).filter((c) => arr(c.problems).length) })))) {
+                const ev = i.pages.flatMap((p) => book.add({ id: `check:${p.jobId}:${hash(`${p.path}|${i.id}`)}`, kind: "check", jobId: p.jobId, label: `${i.title} on ${p.path}${run(p.jobId)}` }));
                 findings.push(
                     base({
-                        id: `ux:${check}`,
-                        title: `${UX_KIND[check].title} on ${listWords(hits.map((h) => h.p.path))}`,
-                        severity: worst(hits.flatMap((h) => arr(h.c.problems).map((x) => x.severity))),
-                        affected: hits.map((h) => h.p.path),
-                        claims: hits.flatMap((h) => arr(h.c.problems).map((x) => claim("observation", sentence(`${h.p.path}: ${plainWords(x.text, 300)}`), h.ev))),
-                        recommendation: advice ? claim("recommendation", sentence(advice), ev) : null,
+                        id: uxFindingId(i),
+                        title: i.title,
+                        severity: sev(i.severity),
+                        affected: i.pages.map((p) => p.path),
+                        claims: i.seen.map((text) => claim("observation", sentence(plainWords(text, 300)), ev)),
+                        recommendation: claim("recommendation", i.fix, ev),
                         evidence: ev,
                     }),
                 );
@@ -188,6 +185,7 @@ export function fallbackFindings(agentId: AgentId, outcome: unknown, runIds: rea
                         base({
                             id: `ux-visual:${p.path}`,
                             title: `${p.path}: the AI screen review asks a person to look`,
+                            toConsider: true,
                             severity: worst(arr(v.notes).map((x) => x.severity)),
                             confidence: "low",
                             confidenceBasis: "An AI model's reading of one screenshot; not checked by rules.",

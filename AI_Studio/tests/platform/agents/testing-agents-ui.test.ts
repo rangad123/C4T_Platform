@@ -54,7 +54,7 @@ const axeClean = async (page: Page) => {
 describe("testing agents in the web app", () => {
     let page: Page;
 
-    it("shows Agents in the left panel, with the seven agents AI Studio has (Chatbot, not built yet, is left out)", async () => {
+    it("shows Agents in the left panel, with the eight agents AI Studio has (Chatbot, not built yet, is left out)", async () => {
         page = await (await browser.newContext()).newPage();
         await page.goto(BASE);
         await page.getByLabel("Email").fill("olga@example.com");
@@ -69,7 +69,7 @@ describe("testing agents in the web app", () => {
         const labels = await nav.getByRole("link").allTextContents();
         expect(labels.indexOf("Agents")).toBe(labels.indexOf("Projects") + 1);
         const cards = page.getByRole("list", { name: "Testing agents" }).getByRole("listitem");
-        await pwExpect(cards).toHaveCount(7);
+        await pwExpect(cards).toHaveCount(8);
         await pwExpect(page.getByTestId("agent-card-chatbot")).toHaveCount(0);
         await pwExpect(page.getByText("Not available yet")).toHaveCount(0);
         await pwExpect(page.getByTestId("agent-card-accessibility")).toContainText("1 project uses it");

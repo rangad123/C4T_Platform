@@ -95,6 +95,7 @@ function mergeInto(into: ReportFinding, from: ReportFinding) {
     for (const e of from.evidence) if (!into.evidence.includes(e)) into.evidence.push(e);
     into.claims.push(...from.claims);
     into.testId ??= from.testId;
+    if (from.testIds) into.testIds = [...new Set([...(into.testIds ?? []), ...from.testIds])];
     into.findingId ??= from.findingId;
 }
 

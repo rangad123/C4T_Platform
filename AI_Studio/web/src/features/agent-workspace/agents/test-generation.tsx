@@ -5,7 +5,7 @@ import { JobProgress } from "../../../components/JobProgress";
 import { Callout, ErrorState, ListSkeleton } from "../../../components/ui";
 import { isActive } from "../../../lib/labels";
 import { useFetch, useOnFinish } from "../../../lib/hooks";
-import { routes } from "../../../lib/router";
+import { routes, useRoute } from "../../../lib/router";
 import { useCan } from "../../auth/permissions";
 import { CaseOutcome } from "../../outcome/CaseOutcome";
 import type { CaseOutcome as Outcome } from "../../outcome/outcome";
@@ -26,6 +26,7 @@ function useNewestRun(projectId: string) {
 /** The tree and its test cases, with the workbook download (founder 2026-11-19; what the project's Dashboard showed before the Workspace). */
 function Outcome({ projectId }: { projectId: string }) {
     const can = useCan();
+    const find = useRoute().query.get("find") ?? "";
     const project = useFetch<ProjectDetail>(`/projects/${projectId}`);
     const runs = useNewestRun(projectId);
     const job = runs.data?.[0];
@@ -55,6 +56,8 @@ function Outcome({ projectId }: { projectId: string }) {
             ) : (
                 <CaseOutcome
                     outcome={outcome.data}
+                    projectId={projectId}
+                    find={find}
                     downloadHref={can("ai_studio.reports.export") ? `/api/projects/${projectId}/outcome/workbook` : null}
                     onDownload={() => void download()}
                     emptyActions={

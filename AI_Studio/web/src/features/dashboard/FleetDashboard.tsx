@@ -133,8 +133,9 @@ export function FleetDashboard({ fallback }: { fallback: ReactNode }) {
     );
 }
 
-function scheduleText(s: FleetProject["schedule"]): string {
-    if (!s.exists) return "No schedule";
+/** Nothing for a project with no schedule. */
+function scheduleText(s: FleetProject["schedule"]): string | null {
+    if (!s.exists) return null;
     if (s.enabled === 0) return "Schedule paused";
     if (s.lastRunOk === false) return "Last scheduled run failed";
     if (s.lastRunOk === true) return "Scheduled, last run worked";
@@ -151,6 +152,8 @@ function ProjectRow({ p }: { p: FleetProject }) {
     const trendLabel = p.trend.length
         ? `Pass rate of the last ${plural(p.trend.length, "run")}: ${p.trend.map((t) => (t.passRate === null ? "no tests ran" : `${t.passRate}%`)).join(", ")}`
         : "No runs yet";
+    // The last run says the same as the project's own count when it ran every test: said once.
+    const lastRun = p.latestRun && (rate === null ? "No tests ran last time" : p.latestRun.total === p.tests.total && p.latestRun.validated === p.tests.validated ? null : p.latestRun.sentence ? `Last run: ${p.latestRun.sentence.replace(/.$/, "")} (${rate}%).` : `${rate}% of the tests that ran passed in the last run`);
     const needAttention = p.tests.needsAttention + p.tests.couldNotValidate;
 
     return (
@@ -169,15 +172,13 @@ function ProjectRow({ p }: { p: FleetProject }) {
                     <span className="dot-sep" />
                     {p.analysis?.active ? "Running now" : p.lastRunAt ? `Last run ${relativeTime(p.lastRunAt)}` : "Never run"}
                 </div>
-                {top.length > 0 ? (
+                {top.length > 0 && (
                     <ul className="dash-reasons" aria-label={`Why ${p.name} is ${STATE_LABEL[state].toLowerCase()}`}>
                         {top.map((r) => (
                             <li key={r.code}>{plainWords(r.text)}</li>
                         ))}
                         {more > 0 && <li className="t-meta">and {more} more</li>}
                     </ul>
-                ) : (
-                    <p className="t-meta dash-clear">Nothing needs attention.</p>
                 )}
                 <div className="dash-links">
                     {needAttention > 0 && (
@@ -191,7 +192,7 @@ function ProjectRow({ p }: { p: FleetProject }) {
             </div>
 
             <div className="dash-figs">
-                {ticks.length > 0 ? (
+                {ticks.length > 0 && (
                     <div className="dash-fig">
                         <Ribbon
                             small
@@ -202,15 +203,11 @@ function ProjectRow({ p }: { p: FleetProject }) {
                             {p.tests.validated} of {plural(p.tests.total, "test")} passing
                         </span>
                     </div>
-                ) : (
-                    <div className="dash-fig">
-                        <span className="t-meta">No tests yet</span>
-                    </div>
                 )}
                 <div className="dash-fig">
                     {/* One run is a dot, not a trend: the sparkline needs at least two. */}
                     {p.trend.length > 1 ? <Sparkline points={p.trend} label={trendLabel} /> : null}
-                    <span className="t-meta">{rate === null ? (p.latestRun ? "No tests ran last time" : "No runs yet") : p.latestRun?.sentence ? `Last run: ${p.latestRun.sentence.replace(/.$/, "")} (${rate}%).` : `${rate}% of the tests that ran passed in the last run`}</span>
+                    {lastRun && <span className="t-meta">{lastRun}</span>}
                     {rate !== null && p.latestRun?.others ? <span className="t-meta">{p.latestRun.others}</span> : null}
                 </div>
                 <div className="t-meta">{scheduleText(p.schedule)}</div>

@@ -1,7 +1,8 @@
 /**
- * Test Case Generation, owner 2026-11-29: a re-run adds only the cases that are really new ("merge by meaning"), and one run plans a
- * shared part (header search, discount code) once, not once per page. The cases are the MM-LIVE practice store's own, as the AI wrote
- * them in two runs of one project (tests/fixtures/tcg-reworded-runs.json): the second run reworded nearly every title.
+ * Test Case Generation, owner 2027-01-01: a re-run never replaces a case with a reworded one; both stay and alike ones are marked "May be
+ * the same" (this reverses "merge by meaning" of 2026-11-29, whose numbers stay as given). One run still plans a shared part (header
+ * search, discount code) once, not once per page. The cases are the MM-LIVE practice store's own, as the AI wrote them in two runs of
+ * one project (tests/fixtures/tcg-reworded-runs.json): the second run reworded nearly every title.
  * No AI, no browser.
  *
  *   npx vitest run -c vitest.fast.config.ts tests/engine/authoring/tcg-merge-by-meaning-unit.test.ts
@@ -24,32 +25,61 @@ const run = (jobId: string, cases: Live[], requirement = ""): CaseRunInput => ({
 });
 const byTitle = (title: string) => [...live.run1, ...live.run2].find((c) => c.title === title)!;
 
-describe("a re-run merges by meaning", () => {
+describe("a re-run keeps the earlier cases", () => {
     const merged = mergeCaseRuns([run("job-1", live.run1), run("job-2", live.run2)]);
     const idOf = (title: string) => merged.byRun.get("job-2")!.cases[live.run2.findIndex((c) => c.title === title)];
     const firstId = (title: string) => `TC-${String(live.run1.findIndex((c) => c.title === title) + 1).padStart(3, "0")}`;
+    const alike = (id: string | undefined) => merged.cases.find((c) => c.id === id)!.maybeSame ?? [];
 
-    it("gives a reworded case the number of the earlier one on the same page", () => {
-        expect(idOf("Login fails with an incorrect password")).toBe(firstId("Login fails with an incorrect password or unknown email"));
-        expect(idOf("Login rejects an invalid email format and empty required fields")).toBe(firstId("Sign in with an empty email and password is rejected"));
-        expect(idOf("Home page shows welcome copy, featured products and prices")).toBe(firstId("Home page shows welcome copy, featured products and search boxes"));
-        expect(idOf("Shop dropdown lists all six product categories")).toBe(firstId("Shop dropdown opens and lists all product categories"));
-        expect(idOf("Create a new account and sign in with it")).toBe(firstId("Create a new account with valid data and keep the session across a reload"));
-        expect(idOf("Sign-up creates an account with valid details")).toBe(firstId("Sign up with a valid form creates an account and signs the user in"));
-        expect(idOf("Sign-up rejects missing, malformed and mismatched fields")).toBe(firstId("Sign-up rejects a mismatched password confirmation"));
-        expect(idOf("Apply a discount code to the cart and remove it again")).toBe(firstId("Cart applies a discount code and updates the totals"));
-    });
-
-    it("adds only what is new, so the count is honest: 13 written, 5 new (was 13 new)", () => {
+    it("loses none: every case of both runs is listed with its own title and steps", () => {
+        expect(merged.cases.map((c) => c.title).sort()).toEqual([...live.run1, ...live.run2].map((c) => c.title).sort());
+        for (const c of live.run1) expect(merged.cases.find((m) => m.id === firstId(c.title))).toMatchObject({ title: c.title, steps: c.steps });
         const second = merged.runs.find((r) => r.jobId === "job-2")!;
-        expect(merged.written.get("job-2")).toBe(13);
-        expect(second.addedCases).toBe(5);
-        const added = merged.cases.slice(live.run1.length).map((c) => c.title);
-        expect(added).toEqual(["Complete two-step sign-in with the emailed code", "Remove an item from the cart", "Search from an order detail page returns catalogue results", "Search from the live updates page returns catalogue results", "Apply, verify and remove a discount code in the cart"]);
-        expect(merged.cases).toHaveLength(live.run1.length + 5);
+        expect([merged.written.get("job-2"), second.addedCases]).toEqual([13, 13]);
     });
 
-    it("never matches across pages, across requirements, or a failure case with a success case", () => {
+    it("a different check in like words does not take an earlier case's place (an empty title, then one of 121 characters)", () => {
+        const edit = (title: string, text: string): Live => ({ title, page: "/notes/4", steps: [{ action: "Open the note and choose Edit", expected: "The form shows" }, { action: text, expected: "The note is refused and not saved" }], expected: ["The note keeps its title"] }) as Live;
+        const o = mergeCaseRuns([run("job-1", [edit("Editing a note with an empty title is refused", "Clear the title and save")]), run("job-2", [edit("Editing a note to a 121-character title is refused", "Type a title of 121 characters and save")])]);
+        expect(o.cases.map((c) => [c.id, c.title])).toEqual([["TC-001", "Editing a note with an empty title is refused"], ["TC-001-2", "Editing a note to a 121-character title is refused"]]);
+    });
+
+    it("moves no number given before: a reworded case is numbered after the earlier one, a new one takes the next number", () => {
+        expect(idOf("Login fails with an incorrect password")).toBe(`${firstId("Login fails with an incorrect password or unknown email")}-2`);
+        expect(idOf("Apply a discount code to the cart and remove it again")).toBe(`${firstId("Cart applies a discount code and updates the totals")}-2`);
+        // The five that had new numbers under the old rule keep exactly those.
+        expect(merged.cases.filter((c) => /^TC-0(13|14|15|16|17)$/.test(c.id)).map((c) => c.title)).toEqual(["Complete two-step sign-in with the emailed code", "Remove an item from the cart", "Search from an order detail page returns catalogue results", "Search from the live updates page returns catalogue results", "Apply, verify and remove a discount code in the cart"]);
+    });
+
+    it("the same case written again is one case, also when it was the reworded one, and a third run adds its own wording", () => {
+        const third = mergeCaseRuns([run("job-1", live.run1), run("job-2", live.run2), run("job-3", live.run2)]);
+        expect(third.runs[0]!.addedCases).toBe(0);
+        expect(third.cases.map((c) => c.id)).toEqual(merged.cases.map((c) => c.id));
+        const again = { ...byTitle("Shop dropdown lists all six product categories"), title: "Shop dropdown shows the six product categories" };
+        expect(mergeCaseRuns([run("job-1", live.run1), run("job-2", live.run2), run("job-3", [again])]).cases.at(-1)).toMatchObject({ id: "TC-006-3", title: again.title });
+    });
+
+    it("marks both of two alike cases, each with the other's number, and not a pair that only shares a page", () => {
+        const pair = (a: string, b: string) => {
+            expect(alike(firstId(a))).toEqual([idOf(b)]);
+            expect(alike(idOf(b))).toEqual([firstId(a)]);
+        };
+        pair("Home page shows welcome copy, featured products and search boxes", "Home page shows welcome copy, featured products and prices");
+        pair("Shop dropdown opens and lists all product categories", "Shop dropdown lists all six product categories");
+        pair("Sign up with a valid form creates an account and signs the user in", "Sign-up creates an account with valid details");
+        expect(alike(idOf("Complete two-step sign-in with the emailed code"))).toEqual([]);
+        expect(alike(idOf("Remove an item from the cart"))).toEqual([]);
+    });
+
+    it("marks two near-copies of one run, but not two that differ by a word on both sides (Alice and Bob)", () => {
+        const one = (title: string, who = "the customer"): Live => ({ title, page: "/login", steps: [{ action: `Sign in as ${who} and open the order history`, expected: "The order history of that person shows" }, { action: "Read every order number", expected: "Only their own orders are listed" }], expected: ["No order of another person is listed"] }) as Live;
+        const marks = (...cases: Live[]) => mergeCaseRuns([run("job-1", cases)]).cases.map((c) => c.maybeSame ?? []);
+        expect(marks(one("Order history lists a customer's own orders"), one("Order history lists only a customer's own orders"))).toEqual([["TC-002"], ["TC-001"]]);
+        expect(marks(one("Alice's order history does not list Bob's order", "Alice"), one("Bob's order history does not list Alice's order", "Bob"))).toEqual([[], []]);
+        expect(marks(one("Sign in with a wrong password is refused"), one("Sign in with an unknown email is refused"))).toEqual([[], []]);
+    });
+
+    it("never numbers or marks across pages, or a failure case with a success case", () => {
         const signIn = byTitle("Sign in with email and password");
         const wrong = byTitle("Sign in with a wrong password shows an error message");
         // The same words, but one is about a failure.
@@ -59,9 +89,9 @@ describe("a re-run merges by meaning", () => {
         const idea = (title: string) => ({ title, steps: [], expected: [], page: "/" });
         expect(caseSimilarity(idea("Search for a product"), idea("Browse the products"))).toBe(0);
         const other = mergeCaseRuns([run("job-1", [byTitle("Cart applies a discount code and updates the totals")], "REQ-1"), run("job-2", [byTitle("Apply a discount code to the cart and remove it again")], "REQ-2")]);
-        expect(other.cases).toHaveLength(2);
+        expect(other.cases.map((c) => c.id)).toEqual(["TC-001", "TC-002"]);
         const moved = mergeCaseRuns([run("job-1", [byTitle("Cart applies a discount code and updates the totals")]), run("job-2", [{ ...byTitle("Apply a discount code to the cart and remove it again"), page: "/checkout" }])]);
-        expect(moved.cases).toHaveLength(2);
+        expect(moved.cases.map((c) => [c.id, c.maybeSame])).toEqual([["TC-001", undefined], ["TC-002", undefined]]);
     });
 
     it("words are stemmed as the requirement index stems them, so another ending is the same word (P2-#8)", () => {
