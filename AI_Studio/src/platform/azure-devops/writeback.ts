@@ -184,15 +184,15 @@ export interface FieldSet {
 }
 
 /**
- * The Severity and Priority the AI sets, when the connection allows it: only a suggestion at AI_SET_MIN_CONFIDENCE or more, only a value
+ * The Severity and Priority the AI sets, when the connection allows it: only a value the AI's own view gave at AI_SET_MIN_CONFIDENCE or more, only one
  * that differs, only a field the work item has, and never a field a person changed since the AI read the work item. State is never set.
  */
 export function fieldSets(input: PlanInput): FieldSet[] {
     if (!input.setFields) return [];
     const { analysis, item, analysedItem } = input;
     const wanted = [
-        { name: "Severity" as const, field: SEVERITY, to: analysis.severity ? ADO_SEVERITY[analysis.severity] : null, confidence: rec(analysis, "severity")?.confidence },
-        { name: "Priority" as const, field: PRIORITY, to: analysis.priority ? ADO_PRIORITY[analysis.priority] : null, confidence: rec(analysis, "priority")?.confidence },
+        { name: "Severity" as const, field: SEVERITY, to: analysis.severity ? ADO_SEVERITY[analysis.severity] : null, by: rec(analysis, "severity") },
+        { name: "Priority" as const, field: PRIORITY, to: analysis.priority ? ADO_PRIORITY[analysis.priority] : null, by: rec(analysis, "priority") },
     ];
     const out: FieldSet[] = [];
     for (const w of wanted) {
@@ -203,10 +203,11 @@ export function fieldSets(input: PlanInput): FieldSet[] {
             out.push(before);
             continue;
         }
-        if ((w.confidence ?? 0) < AI_SET_MIN_CONFIDENCE) continue;
+        // A value the triage rules decided (no model) is a suggestion only, however sure.
+        if (!w.by?.model || (w.by.confidence ?? 0) < AI_SET_MIN_CONFIDENCE) continue;
         if (String(current).trim() === String(w.to)) continue;
         if (analysedItem && String(analysedItem.fields[w.field] ?? "") !== String(current)) continue;
-        out.push({ name: w.name, field: w.field, from: String(current).trim(), to: w.to, confidence: w.confidence! });
+        out.push({ name: w.name, field: w.field, from: String(current).trim(), to: w.to, confidence: w.by.confidence! });
     }
     return out;
 }

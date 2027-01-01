@@ -590,6 +590,8 @@ export const hasConcreteOutcome = (s: { expectedResults: string[] }) => s.expect
 /** Title and intent, for removing duplicates: the same words in any order, from the same start page. */
 const STOP = new Set(["a", "an", "the", "is", "are", "to", "of", "on", "in", "with", "and", "for", "from", "be", "can", "user", "users"]);
 const asCaseText = (s: Planned) => ({ title: s.title, steps: s.caseSteps ?? [], expected: s.expectedResults, page: bare(s.startPath) });
+const alikeElsewhere = (a: Planned, b: Planned) =>
+    bare(a.startPath) !== bare(b.startPath) && [...a.requirements].sort().join() === [...b.requirements].sort().join() && caseSimilarity(asCaseText(a), asCaseText(b)) >= OTHER_PAGE_MATCH;
 const intentKey = (s: Planned) =>
     `${bare(s.startPath)}|${[...new Set(s.title.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((w) => w && !STOP.has(w)).map((w) => w.replace(/s$/, "")))].sort().join(" ")}`;
 
@@ -695,6 +697,9 @@ export async function planScenarios(ctx: EngineContext, crawled: AppModel, opts:
     }
 
     const kept: Planned[] = [];
+    /** Written cases much like a kept one that starts on another page (a header search, a sign-in). They may be another check, so they are
+     * written too and marked "May be the same" (owner 2027-01-01), but after the others: they take no other idea's place. */
+    const repeats: Planned[] = [];
     const titles = new Set<string>();
     const intents = new Set<string>();
     let vague = 0;
@@ -713,9 +718,6 @@ export async function planScenarios(ctx: EngineContext, crawled: AppModel, opts:
             const t = s.title.trim().toLowerCase();
             const k = intentKey(s);
             if (titles.has(t) || intents.has(k)) continue;
-            // A written case (test case agent) planned again from another page for a shared part (header search, sign-in, a discount
-            // code) is one case (owner 2026-11-29): the first is kept.
-            if (opts.writtenCases && kept.some((o) => bare(o.startPath) !== bare(s.startPath) && [...o.requirements].sort().join() === s.requirements.filter((id) => knownIds.has(id)).sort().join() && caseSimilarity(asCaseText(o), asCaseText(s)) >= OTHER_PAGE_MATCH)) continue;
             if (!hasConcreteOutcome(s)) {
                 vague++;
                 continue;
@@ -724,7 +726,12 @@ export async function planScenarios(ctx: EngineContext, crawled: AppModel, opts:
             intents.add(k);
             // Keep only requirement ids that exist, so coverage can't be inflated by invented ids.
             // The vague results beside a concrete one are dropped too: the writer would assert whatever is visible for them.
-            kept.push({ ...s, expectedResults: s.expectedResults.filter((r) => !isVague(r)), requirements: s.requirements.filter((id) => knownIds.has(id)) });
+            const plan: Planned = { ...s, expectedResults: s.expectedResults.filter((r) => !isVague(r)), requirements: s.requirements.filter((id) => knownIds.has(id)) };
+            if (opts.writtenCases && kept.some((o) => alikeElsewhere(o, plan))) {
+                repeats.push(plan);
+                continue;
+            }
+            kept.push(plan);
             added++;
         }
         return added;
@@ -838,7 +845,7 @@ export async function planScenarios(ctx: EngineContext, crawled: AppModel, opts:
     if (vague) ctx.emit({ stage: "planning", kind: "scenarios_vague", level: "warn", message: `${vague} test idea(s) were left out: they had no concrete expected outcome (only "the page loads" or alike).` });
 
     // Scenarios that verify a requirement come first, so the cap never cuts one of them for another idea.
-    const ordered = [...kept.filter((s) => s.requirements.length), ...kept.filter((s) => !s.requirements.length)].slice(0, max);
+    const ordered = [...kept.filter((s) => s.requirements.length), ...kept.filter((s) => !s.requirements.length), ...repeats].slice(0, max);
     const scenarios: Scenario[] = ordered.map((s, i) => ({ ...s, scenarioId: `S-${String(i + 1).padStart(3, "0")}` }));
     const coverage = planCoverage(model, scenarios);
     if (coverage.total) ctx.emit({ stage: "planning", kind: "plan_coverage", message: `Coverage: ${coverage.covered} of ${coverage.total} pages and forms have a test`, data: { covered: coverage.covered, total: coverage.total } });

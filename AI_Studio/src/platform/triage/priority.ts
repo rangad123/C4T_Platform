@@ -31,6 +31,7 @@ export const AI_MIN_CONFIDENCE = 50;
 /** An AI impact flag, or an AI security label, makes a bug Critical only at this confidence or above (owner). */
 export const AI_CRITICAL_CONFIDENCE = 80;
 
+/** Where the confidence starts when the AI said nothing. */
 export const CONFIDENCE_START = 50;
 export const CONFIDENCE_MISSING_EACH = -10;
 
@@ -49,7 +50,7 @@ export interface PriorityFacts {
     aiSeverity: { severity: Severity; confidence: number } | null;
     aiPriority: { priority: Priority; confidence: number } | null;
     aiCategory: { category: Category; confidence: number } | null;
-    /** Confidences of the AI recommendations (for the confidence average). */
+    /** Confidences of the AI recommendations: the assessment's own confidence starts at their mean. */
     aiConfidences: number[];
     /** Values a person set; they always win. */
     human: { severity: Severity | null; priority: Priority | null; category: Category | null };
@@ -294,17 +295,14 @@ function categoryOf(f: PriorityFacts): Category | null {
 }
 
 function confidenceOf(f: PriorityFacts): PriorityAssessment["confidence"] {
-    const reasons: string[] = [`Starts at ${CONFIDENCE_START}.`];
-    let v = CONFIDENCE_START;
+    const ai = f.aiConfidences;
+    // Nothing in a report raises the fixed start, so averaging the AI's view with it could never say more than 75 (owner 2027-01-01).
+    let v = ai.length ? Math.round(ai.reduce((s, x) => s + x, 0) / ai.length) : CONFIDENCE_START;
+    const reasons: string[] = [ai.length ? `Starts at the mean confidence of the AI's recommendations (${v}).` : `Starts at ${CONFIDENCE_START}.`];
     for (const code of ["steps", "actual", "expected"] as const) {
         if (!f.missingInfo.includes(code)) continue;
         v += CONFIDENCE_MISSING_EACH;
         reasons.push(`${CONFIDENCE_MISSING_EACH}: ${code === "steps" ? "steps to reproduce" : `${code} result`} missing.`);
-    }
-    if (f.aiConfidences.length) {
-        const mean = f.aiConfidences.reduce((s, x) => s + x, 0) / f.aiConfidences.length;
-        v = Math.round((v + mean) / 2);
-        reasons.push(`Averaged with the AI recommendations' mean confidence (${Math.round(mean)}).`);
     }
     return { value: Math.max(0, Math.min(100, v)), reasons };
 }

@@ -174,9 +174,15 @@ describe("a person wins", () => {
 });
 
 describe("confidence", () => {
-    it("starts at 50, takes 10 per missing steps/actual/expected, and averages with the AI", () => {
+    it("starts at 50 without the AI, and takes 10 per missing steps/actual/expected", () => {
         expect(assessPriority(facts()).confidence.value).toBe(50);
         expect(assessPriority(facts({ missingInfo: ["steps", "actual", "expected", "environment"] })).confidence.value).toBe(20);
-        expect(assessPriority(facts({ aiConfidences: [90, 70] })).confidence.value).toBe(65);
+    });
+
+    it("starts at the AI's mean, so a complete report the AI is sure of is not held at 75, and each missing part lowers it", () => {
+        const conf = (over: Parameters<typeof facts>[0]) => assessPriority(facts(over)).confidence.value;
+        expect(conf({ missingInfo: [], aiConfidences: [90, 96] })).toBe(93);
+        expect(conf({ missingInfo: ["steps", "actual"], aiConfidences: [90, 96] })).toBe(73);
+        expect(conf({ missingInfo: [], aiConfidences: [20] })).toBe(20);
     });
 });

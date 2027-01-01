@@ -1,7 +1,7 @@
 /**
  * Test Case Generation, owner 2027-01-01: a re-run never replaces a case with a reworded one; both stay and alike ones are marked "May be
- * the same" (this reverses "merge by meaning" of 2026-11-29, whose numbers stay as given). One run still plans a shared part (header
- * search, discount code) once, not once per page. The cases are the MM-LIVE practice store's own, as the AI wrote them in two runs of
+ * the same" (this reverses "merge by meaning" of 2026-11-29, whose numbers stay as given). One run that plans a shared part (header
+ * search, discount code) again from another page keeps both as well, the repeat last. The cases are the MM-LIVE practice store's own, as the AI wrote them in two runs of
  * one project (tests/fixtures/tcg-reworded-runs.json): the second run reworded nearly every title.
  * No AI, no browser.
  *
@@ -79,7 +79,16 @@ describe("a re-run keeps the earlier cases", () => {
         expect(marks(one("Sign in with a wrong password is refused"), one("Sign in with an unknown email is refused"))).toEqual([[], []]);
     });
 
-    it("never numbers or marks across pages, or a failure case with a success case", () => {
+    it("marks what one run wrote again from another page, each repeat with the first, and only for the same requirement", () => {
+        const search = (page: string): Live => ({ ...byTitle("Search from the live updates page returns catalogue results"), title: `Search from ${page} returns catalogue results`, page });
+        const pages = [search("/orders"), search("/live"), search("/cart")];
+        expect(mergeCaseRuns([run("job-1", pages)]).cases.map((c) => c.maybeSame)).toEqual([["TC-002", "TC-003"], ["TC-001"], ["TC-001"]]);
+        const two = run("job-1", [search("/orders")], "REQ-1");
+        two.part.cases.push(...run("job-1", [search("/live")], "REQ-2").part.cases);
+        expect(mergeCaseRuns([two]).cases.map((c) => c.maybeSame)).toEqual([undefined, undefined]);
+    });
+
+    it("never numbers or marks across pages of two runs, or a failure case with a success case", () => {
         const signIn = byTitle("Sign in with email and password");
         const wrong = byTitle("Sign in with a wrong password shows an error message");
         // The same words, but one is about a failure.
@@ -109,7 +118,7 @@ describe("a re-run keeps the earlier cases", () => {
     });
 });
 
-describe("one run plans a shared part once (planner, written cases only)", () => {
+describe("one run plans a shared part again from another page (planner, written cases only)", () => {
     const model: AppModel = {
         url: "https://shop.test", origin: "https://shop.test", siteType: "ecommerce", purpose: "Shop", features: ["cart"],
         pages: [{ url: "https://shop.test/cart", path: "/cart", title: "Cart", type: "content", depth: 1, status: 200, headings: [], forms: [], components: [], links: [], aria: "", text: "", apiCalls: [], revealed: [], consoleErrors: [] }],
@@ -120,14 +129,20 @@ describe("one run plans a shared part once (planner, written cases only)", () =>
         const c = byTitle(t);
         return { title: c.title, description: c.title, category: "Shop", startPath: c.page, expectedResults: c.expected, caseSteps: c.steps };
     });
-    const plan = async (writtenCases: boolean) => {
+    const plan = async (writtenCases: boolean, maxScenarios = 10) => {
         const llm = { modelName: "scripted", model: {} as never, usage: { inputTokens: 0, outputTokens: 0 }, text: async () => "", object: (async () => PlanSchema.parse({ scenarios: ideas })) as LlmClient["object"] } as LlmClient;
         const ctx: EngineContext = { config: loadConfig({}), llm, emit: () => {} };
-        return (await planScenarios(ctx, model, { maxScenarios: 10, hasCredentials: true, writtenCases })).map((s) => s.title);
+        return (await planScenarios(ctx, model, { maxScenarios, hasCredentials: true, writtenCases })).map((s) => s.title);
     };
 
-    it("keeps the first of the header search and of the discount code planned from two pages", async () => {
-        expect(await plan(true)).toEqual(["Search from an order detail page returns catalogue results", "Apply a discount code to the cart and remove it again", "Remove an item from the cart"]);
+    const firsts = ["Search from an order detail page returns catalogue results", "Apply a discount code to the cart and remove it again", "Remove an item from the cart"];
+
+    it("keeps the header search and the discount code of both pages, the repeats after every other idea", async () => {
+        expect(await plan(true)).toEqual([...firsts, "Search from the live updates page returns catalogue results", "Apply, verify and remove a discount code in the cart"]);
+    });
+
+    it("a repeat takes no other idea's place when the plan is full", async () => {
+        expect(await plan(true, 3)).toEqual(firsts);
     });
 
     it("an ordinary exploration keeps them all (its tests run per page)", async () => {

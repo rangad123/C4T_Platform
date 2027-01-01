@@ -151,7 +151,9 @@ The priority model (`priority.ts`) is a port of Crowd4Test's, with fixed weights
 * **AI confidence:**
   * the AI's own severity, priority and category count at 50% confidence or more;
   * its impact flags count at 80% or more;
-  * its security label makes a bug filed without a category Critical only at 80% or more.
+  * its security label makes a bug filed without a category Critical only at 80% or more;
+  * the confidence shown for a value the triage rules decided starts at the mean of the AI's confidences (50% without the AI) and loses
+    10 points each for missing steps, actual and expected result.
 
   A category a person set or accepted counts as filed, at any confidence.
 
