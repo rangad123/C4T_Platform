@@ -28,7 +28,7 @@ import type { ApiEndpointModel } from "../understanding/app-model.js";
 import type { ScriptRun } from "../validation/runner.js";
 import { reasonSeverity, stepFinding } from "../check-finding.js";
 import { streamingReason } from "../api/documented-status.js";
-import { budgetValueSource } from "./budgets.js";
+import { budgetValueSource, timeTextSource } from "./budgets.js";
 
 /** First words of every load failure; the finding classifier keys on it. */
 export const LOAD_FAILURE_PREFIX = "Load check failed:";
@@ -39,12 +39,15 @@ export const LOAD_MAX_SECONDS = 10;
 export const LOAD_MAX_ENDPOINTS = 3;
 export const LOAD_DEFAULT_P95_MS = 1000;
 export const LOAD_DEFAULT_ERROR_PERCENT = 1;
+/** The notes of a load check that passed without judging the endpoint (skipped, stopped by a rate limit, or its problems left unconfirmed). */
+export const LOAD_NOT_MEASURED = /^(?:Load check skipped:|The endpoint limits how often it can be called \(HTTP 429\)|The confirmation run was stopped by an HTTP 429)/m;
 
 /** The plain reason shown for a load test that production skipped. */
 export const LOAD_PRODUCTION_SKIP_REASON = "load checks don't run on production, so this test was not run here.";
 
 export const LOAD_HELPER_SOURCE = String.raw`const LOAD_PREFIX = ${JSON.stringify(LOAD_FAILURE_PREFIX)};
 ${budgetValueSource("loadValue")}
+${timeTextSource("loadTime")}
 const LOAD_MAX_USERS = ${LOAD_MAX_USERS};
 const LOAD_MAX_REQUESTS = ${LOAD_MAX_REQUESTS};
 const LOAD_MAX_SECONDS = ${LOAD_MAX_SECONDS};
@@ -72,7 +75,6 @@ function loadParse(spec) {
 function loadPercentile(sorted, p) {
     return sorted.length === 0 ? 0 : sorted[Math.max(0, Math.ceil((p / 100) * sorted.length) - 1)];
 }
-function loadTime(ms) { return ms >= 1000 ? (ms / 1000).toFixed(1) + " s" : Math.round(ms) + " ms"; }
 function loadPlural(n, one, many) { return n + " " + (n === 1 ? one : many); }
 const loadRealEnv = { now: () => Date.now(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)) };
 
@@ -132,7 +134,7 @@ async function loadStage(send, users, cap, seconds, env) {
 function loadProblems(b, st) {
     const out = [];
     if (st.stop === "errors") out.push({ kind: "stopped", severity: "medium", text: "Stopped to protect the application: more than " + Math.round(LOAD_STOP_ERROR_RATE * 100) + "% of the requests failed (" + st.errors + " of " + st.done + ")" });
-    if (st.times.length > 0 && st.p95 > b.p95) out.push({ kind: "p95", severity: "medium", text: "95% of responses arrive within " + loadTime(st.p95) + " (budget " + loadTime(b.p95) + "); typically " + loadTime(st.p50) + ", slowest " + loadTime(st.max) });
+    if (st.times.length > 0 && st.p95 > b.p95) out.push({ kind: "p95", severity: "medium", text: "95% of responses arrive within " + loadTime(st.p95, b.p95) + " (budget " + loadTime(b.p95, st.p95) + "); typically " + loadTime(st.p50) + ", slowest " + loadTime(st.max) });
     if (st.stop !== "errors" && st.errors >= 2 && st.errorPercent > b.errors) {
         out.push({ kind: "errors", severity: st.errorPercent > 5 ? "medium" : "low", text: st.errorPercent.toFixed(1) + "% of requests failed (budget " + b.errors + "%): " + loadPlural(st.s5xx, "server error", "server errors") + ", " + loadPlural(st.net, "network failure", "network failures") });
     }

@@ -12,7 +12,7 @@ import { Button } from '@/components/ds/core/Button'
 import { SubmitButton } from '@/components/ds/core/SubmitButton'
 import { EmptyState } from '@/components/ds/admin/EmptyState'
 import { CountryLabel } from '@/components/admin/CountryFlag'
-import { requirePermission } from '@/lib/auth/session'
+import { hasPermission, requirePermission } from '@/lib/auth/session'
 import { AiStudioAccessPanel } from '@/components/admin/AiStudioAccessPanel'
 import { serverFetch, serverFetchOrNull } from '@/lib/api/server'
 import { ApiError } from '@/lib/api/types'
@@ -131,6 +131,8 @@ export default async function ManagerDetailPage({
   const projects = projectsResult ?? []
   const projectsFailed = projectsResult === null
   const candidates = candidatesResult ?? []
+  // The API refuses assign and unassign without manager.write.
+  const canAssign = hasPermission(viewer, 'manager.write')
 
   const columns: readonly TableColumn<ManagerProject>[] = [
     {
@@ -160,24 +162,31 @@ export default async function ManagerDetailPage({
       align: 'right',
       render: (row) => row.project._count.bugs,
     },
-    {
-      key: 'unassign',
-      header: '',
-      align: 'right',
-      render: (row) => (
-        <form action={unassignProjectAction}>
-          <input type="hidden" name="managerId" value={id} />
-          <input type="hidden" name="projectId" value={row.project.id} />
-          <SubmitButton variant="ghost" iconLeft="x" size="sm" pendingLabel="Unassigning…">
-            Unassign
-          </SubmitButton>
-        </form>
-      ),
-    },
+    ...(canAssign
+      ? [
+          {
+            key: 'unassign',
+            header: '',
+            align: 'right' as const,
+            render: (row: ManagerProject) => (
+              <form action={unassignProjectAction}>
+                <input type="hidden" name="managerId" value={id} />
+                <input type="hidden" name="projectId" value={row.project.id} />
+                <SubmitButton variant="ghost" iconLeft="x" size="sm" pendingLabel="Unassigning…">
+                  Unassign
+                </SubmitButton>
+              </form>
+            ),
+          },
+        ]
+      : []),
   ]
 
   const candidatesFailed = candidatesResult === null
-  const candidateOptions = candidates.slice(0, 50).map((p) => ({
+  // Every project the API returned (it sends the newest 100). Only the first 50
+  // were offered, and the hint sent the reader to the Projects page, which
+  // cannot assign a manager.
+  const candidateOptions = candidates.map((p) => ({
     value: p.id,
     label: `${p.reference} — ${p.title}`,
   }))
@@ -286,14 +295,24 @@ export default async function ManagerDetailPage({
         description={
           projectsFailed
             ? 'The project list could not be loaded. The assignments still exist in the database — try refresh.'
-            : `${projects.length} ${projects.length === 1 ? 'project' : 'projects'}. Unassigning removes the manager from the project without affecting the project itself.`
+            : `${projects.length} ${projects.length === 1 ? 'project' : 'projects'}.${canAssign ? ' Unassigning removes the manager from the project without affecting the project itself.' : ''}`
         }
       >
-        {projects.length === 0 ? (
+        {projectsFailed ? (
+          <EmptyState
+            icon="alert-triangle"
+            title="Projects could not be loaded"
+            description="Refresh in a moment."
+          />
+        ) : projects.length === 0 ? (
           <EmptyState
             icon="briefcase"
             title="No projects yet"
-            description="Assign a project below to start this manager overseeing it."
+            description={
+              canAssign
+                ? 'Assign a project below to start this manager overseeing it.'
+                : 'This manager is not overseeing any project.'
+            }
           />
         ) : (
           <Table<ManagerProject>
@@ -305,51 +324,57 @@ export default async function ManagerDetailPage({
         )}
       </Panel>
 
-      <Panel
-        title="Assign a project"
-        description="Pick a project to add this manager to it. The list is filtered to projects they are not already on."
-      >
-        {candidatesFailed ? (
-          <EmptyState
-            icon="alert-triangle"
-            title="Project list unavailable"
-            description="The project search is unreachable. Try again in a moment."
-          />
-        ) : candidates.length === 0 ? (
-          <EmptyState
-            icon="briefcase"
-            title="No more projects to assign"
-            description="This manager is already overseeing every project on the platform. Create a new project to assign it."
-            action={
-              <Button href="/app/admin/projects/new" variant="secondary" iconLeft="plus">
-                New project
-              </Button>
-            }
-          />
-        ) : (
-          <form action={assignProjectAction} style={formStyle}>
-            <Field
-              label="Project"
-              htmlFor="projectId"
-              hint={`Showing the first ${Math.min(50, candidates.length)} of ${candidates.length} eligible projects. Use the Projects page to find more.`}
-            >
-              <Select
-                id="projectId"
-                name="projectId"
-                defaultValue=""
-                placeholder="Pick a project"
-                options={candidateOptions}
-              />
-            </Field>
-            <input type="hidden" name="managerId" value={id} />
-            <div>
-              <SubmitButton variant="primary" iconLeft="check" pendingLabel="Assigning…">
-                Assign
-              </SubmitButton>
-            </div>
-          </form>
-        )}
-      </Panel>
+      {canAssign ? (
+        <Panel
+          title="Assign a project"
+          description="Pick a project to add this manager to it. The list is filtered to projects they are not already on."
+        >
+          {candidatesFailed ? (
+            <EmptyState
+              icon="alert-triangle"
+              title="Project list unavailable"
+              description="The project search is unreachable. Try again in a moment."
+            />
+          ) : candidates.length === 0 ? (
+            <EmptyState
+              icon="briefcase"
+              title="No more projects to assign"
+              description="This manager is already overseeing every project on the platform. Create a new project to assign it."
+              action={
+                <Button href="/app/admin/projects/new" variant="secondary" iconLeft="plus">
+                  New project
+                </Button>
+              }
+            />
+          ) : (
+            <form action={assignProjectAction} style={formStyle}>
+              <Field
+                label="Project"
+                htmlFor="projectId"
+                hint={
+                  candidates.length >= 100
+                    ? 'The 100 newest projects this manager is not on.'
+                    : `${candidates.length} ${candidates.length === 1 ? 'project' : 'projects'} this manager is not on.`
+                }
+              >
+                <Select
+                  id="projectId"
+                  name="projectId"
+                  defaultValue=""
+                  placeholder="Pick a project"
+                  options={candidateOptions}
+                />
+              </Field>
+              <input type="hidden" name="managerId" value={id} />
+              <div>
+                <SubmitButton variant="primary" iconLeft="check" pendingLabel="Assigning…">
+                  Assign
+                </SubmitButton>
+              </div>
+            </form>
+          )}
+        </Panel>
+      ) : null}
     </DetailShell>
   )
 }

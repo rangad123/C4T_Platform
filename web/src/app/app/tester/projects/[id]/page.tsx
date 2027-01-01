@@ -12,6 +12,7 @@ import { DescriptionList } from '@/components/admin/DescriptionList'
 import { StatusBadge, SeverityBadge } from '@/components/admin/StatusBadge'
 import { Table, type TableColumn } from '@/components/ds/admin/Table'
 import { EmptyState } from '@/components/ds/admin/EmptyState'
+import { Pagination } from '@/components/ds/admin/Pagination'
 import { Badge } from '@/components/ds/core/Badge'
 import { Button } from '@/components/ds/core/Button'
 import { SubmitButton } from '@/components/ds/core/SubmitButton'
@@ -21,7 +22,7 @@ import { Input } from '@/components/ds/forms/Input'
 import { Select } from '@/components/ds/forms/Select'
 import { Textarea } from '@/components/ds/forms/Textarea'
 import { serverFetch, serverFetchOrNull } from '@/lib/api/server'
-import { loadList } from '@/lib/admin/list'
+import { loadList, parsePage, type ListResult } from '@/lib/admin/list'
 import { requireRole } from '@/lib/auth/session'
 import { ApiError } from '@/lib/api/types'
 import { formatDate, formatDateTime, formatMoney, personName, titleCase } from '@/lib/admin/format'
@@ -35,7 +36,7 @@ import {
   lastEditedColumn,
 } from '@/components/bug-tracker/ProjectBugFilters'
 import { DownloadLink } from '@/components/admin/DownloadLink'
-import { workflowNotices } from '@/lib/testing/workflow'
+import { CASE_PAGE_SIZE, casePageHref, workflowNotices } from '@/lib/testing/workflow'
 import { reportTestResult, respondToInvitation } from './actions'
 import type {
   AnnouncementRow,
@@ -139,6 +140,8 @@ export default async function TesterProjectWorkspacePage({
     detail?: string
     announcement?: string
     buildId?: string
+    /** Page of the Test reports tab's cases. */
+    casePage?: string
     /** The Bugs tabs' filters — see `ProjectBugFilters`. */
     bugSearch?: string
     bugStatus?: string
@@ -148,6 +151,8 @@ export default async function TesterProjectWorkspacePage({
     bugTo?: string
     bugSort?: string
     bugOrder?: string
+    /** Which page of the Bugs tab; the filters above reset it. */
+    bugPage?: string
   }>
 }) {
   const user = await requireRole(['TESTER'])
@@ -161,6 +166,8 @@ export default async function TesterProjectWorkspacePage({
     buildId: requestedBuildId,
   } = resolvedSearchParams
   const bugFilters = parseProjectBugFilters(resolvedSearchParams)
+  const bugPage = parsePage(resolvedSearchParams.bugPage)
+  const casePage = parsePage(resolvedSearchParams.casePage)
 
   let project: ProjectDetail | null = null
   let loadError: 'forbidden' | 'unknown' | null = null
@@ -238,20 +245,22 @@ export default async function TesterProjectWorkspacePage({
   ] as const
   const section = resolveSection(SECTIONS, rawSection)
   const detailPath = `${LIST_PATH}/${project.id}`
-  /** This Bugs tab's address, filters included — where a bug's breadcrumb comes back to. */
-  const bugListHref = (filters = bugFilters): string => {
+  /** This Bugs tab's address, filters and page included — where a bug's breadcrumb comes back to. */
+  const bugListHref = (filters = bugFilters, page = bugPage): string => {
     const sp = new URLSearchParams({ section })
     if (requestedBuildId) sp.set('buildId', requestedBuildId)
     setProjectBugParams(sp, filters)
+    if (page > 1) sp.set('bugPage', String(page))
     return `${detailPath}?${sp.toString()}`
   }
   const bugsFiltered = projectBugsFiltered(bugFilters)
+  const bugPageHref = (page: number): string => bugListHref(bugFilters, page)
   const bugFilterStrip = (
     <div style={{ padding: 'var(--space-4) var(--space-6)' }}>
       <ProjectBugFilters
         action={detailPath}
         hidden={{ section, buildId: requestedBuildId }}
-        clearHref={bugListHref({})}
+        clearHref={bugListHref({}, 1)}
         values={bugFilters}
       />
     </div>
@@ -271,23 +280,28 @@ export default async function TesterProjectWorkspacePage({
             query: { buildId: activeBuildId },
           })
         : Promise.resolve(null),
+      // A page at a time, through `loadList` so the total comes back: this read
+      // the newest 50 and stopped, and the Bugs tab is the only list of a
+      // tester's own reports, so the 51st on a build could not be reached.
       !isInvited && section === 'bugs'
-        ? serverFetchOrNull<readonly BugRow[]>('bugs', {
+        ? loadList<BugRow>('bugs', {
+            page: bugPage,
+            limit: BUG_PAGE_SIZE,
             query: {
               buildId: activeBuildId,
               reportedById: user.id,
-              limit: BUG_PAGE_SIZE,
               // Newest first unless the tester picks a sort.
               ...projectBugApiQuery(bugFilters),
             },
           })
         : Promise.resolve(null),
       !isInvited && section === 'bugs-others'
-        ? serverFetchOrNull<readonly BugRow[]>('bugs', {
+        ? loadList<BugRow>('bugs', {
+            page: bugPage,
+            limit: BUG_PAGE_SIZE,
             query: {
               buildId: activeBuildId,
               excludeReportedById: user.id,
-              limit: BUG_PAGE_SIZE,
               // Newest first unless the tester picks a sort.
               ...projectBugApiQuery(bugFilters),
             },
@@ -318,8 +332,8 @@ export default async function TesterProjectWorkspacePage({
        */
       !isInvited && section === 'testing'
         ? loadList<TestCaseRow>('test-cases', {
-            page: 1,
-            limit: 50,
+            page: casePage,
+            limit: CASE_PAGE_SIZE,
             query: { buildId: activeBuildId },
           })
         : Promise.resolve({ error: 'forbidden' as const }),
@@ -730,7 +744,7 @@ export default async function TesterProjectWorkspacePage({
           flush
         >
           {bugFilterStrip}
-          {!myBugs ? (
+          {!myBugs || 'error' in myBugs ? (
             <div style={{ padding: 'var(--space-6)' }}>
               <Muted>The bugs service is unreachable. Refresh in a moment.</Muted>
             </div>
@@ -738,7 +752,7 @@ export default async function TesterProjectWorkspacePage({
             <Table
               ariaLabel="Your bugs on this build"
               columns={bugColumns}
-              rows={myBugs}
+              rows={myBugs.items}
               rowKey={(row) => row.id}
               rowHref={(row) => bugHref(`/app/tester/bugs/${row.id}`, bugListHref())}
               style={bareTableStyle}
@@ -755,6 +769,7 @@ export default async function TesterProjectWorkspacePage({
           )}
         </Panel>
       ) : null}
+      {!isInvited && section === 'bugs' ? <BugPager list={myBugs} hrefFor={bugPageHref} /> : null}
 
       {/* ── Everyone else's bugs, when the project allows it ─────────── */}
       {!isInvited && section === 'bugs-others' ? (
@@ -764,7 +779,7 @@ export default async function TesterProjectWorkspacePage({
           flush
         >
           {bugFilterStrip}
-          {!otherBugs ? (
+          {!otherBugs || 'error' in otherBugs ? (
             <div style={{ padding: 'var(--space-6)' }}>
               <Muted>The bugs service is unreachable. Refresh in a moment.</Muted>
             </div>
@@ -772,7 +787,7 @@ export default async function TesterProjectWorkspacePage({
             <Table
               ariaLabel="Bugs reported by other testers"
               columns={otherBugColumns}
-              rows={otherBugs}
+              rows={otherBugs.items}
               rowKey={(row) => row.id}
               rowHref={(row) => bugHref(`/app/tester/bugs/${row.id}`, bugListHref())}
               style={bareTableStyle}
@@ -788,6 +803,9 @@ export default async function TesterProjectWorkspacePage({
             />
           )}
         </Panel>
+      ) : null}
+      {!isInvited && section === 'bugs-others' ? (
+        <BugPager list={otherBugs} hrefFor={bugPageHref} />
       ) : null}
 
       {/* ── Announcements ────────────────────────────────────────────── */}
@@ -904,6 +922,7 @@ export default async function TesterProjectWorkspacePage({
                         <input type="hidden" name="id" value={project.id} />
                         <input type="hidden" name="buildId" value={activeBuildId} />
                         <input type="hidden" name="testCaseId" value={tc.id} />
+                        <input type="hidden" name="casePage" value={casePage} />
                         <Field label="Result" htmlFor={`result-${tc.id}`} required>
                           <Select
                             id={`result-${tc.id}`}
@@ -940,6 +959,15 @@ export default async function TesterProjectWorkspacePage({
                 )
               })}
             </ul>
+          )}
+          {'error' in testCases || testCases.meta.totalPages <= 1 ? null : (
+            <Pagination
+              page={testCases.meta.page}
+              totalPages={testCases.meta.totalPages}
+              total={testCases.meta.total}
+              limit={testCases.meta.limit}
+              hrefFor={(target) => casePageHref(detailPath, activeBuildId, target)}
+            />
           )}
         </Panel>
       ) : null}
@@ -1021,6 +1049,26 @@ const rowStyle = {
 }
 
 const bareTableStyle = { border: 'none', borderRadius: 0, background: 'transparent' }
+
+/** The Bugs tabs' pages; nothing while the list is loading or failed. */
+function BugPager({
+  list,
+  hrefFor,
+}: {
+  list: ListResult<BugRow> | null
+  hrefFor: (page: number) => string
+}) {
+  if (!list || 'error' in list) return null
+  return (
+    <Pagination
+      page={list.meta.page}
+      totalPages={Math.max(1, list.meta.totalPages)}
+      total={list.meta.total}
+      limit={list.meta.limit}
+      hrefFor={hrefFor}
+    />
+  )
+}
 
 function Muted({ children }: { children: ReactNode }) {
   return (

@@ -9,6 +9,7 @@ import { authorize, can } from '../../lib/access/policy.js'
 import { authenticate } from '../../middleware/authenticate.js'
 import { validate, validatedQuery } from '../../middleware/validate.js'
 import { resolveBuildId } from '../projects/projects.service.js'
+import { briefBuilds, ON_THE_BUILD } from '../../lib/access/build-brief.js'
 
 /**
  * Automation modules and reports, per build (legacy `automation_modules` /
@@ -94,9 +95,29 @@ automationRouter.get(
   validate({ params: z.object({ projectId: id }), query: z.object({ buildId: id.optional() }) }),
   async (req, res) => {
     const projectId = param(req, 'projectId')
-    const relations = await access(req.user!, projectId)
+    const user = req.user!
+    const relations = await access(user, projectId)
     const { buildId: requested } = validatedQuery<{ buildId?: string }>(res)
-    const buildId = await resolveBuildId(projectId, requested)
+    let buildId = await resolveBuildId(projectId, requested)
+    // Per build, like the brief: a tester reads the automation of the builds
+    // they are on (owner decision, round 9). Asked for another build, 404; with
+    // none asked for, their own build rather than the project's default.
+    const reads = await briefBuilds(user, projectId, relations)
+    if (!reads(buildId)) {
+      const own = requested
+        ? null
+        : await prisma.build.findFirst({
+            where: {
+              projectId,
+              deletedAt: null,
+              assignments: { some: { testerId: user.id, status: { in: ON_THE_BUILD } } },
+            },
+            orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
+            select: { id: true },
+          })
+      if (!own) throw new NotFoundError('Build')
+      buildId = own.id
+    }
 
     const [modules, reports] = await Promise.all([
       prisma.automationModule.findMany({
@@ -132,7 +153,7 @@ automationRouter.get(
     res.json({
       data: {
         buildId,
-        canManage: can(req.user!, 'project.manage_materials', relations),
+        canManage: can(user, 'project.manage_materials', relations),
         modules,
         reports,
       },

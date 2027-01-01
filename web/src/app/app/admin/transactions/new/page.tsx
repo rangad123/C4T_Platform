@@ -212,6 +212,10 @@ async function recordTransaction(formData: FormData): Promise<void> {
   } catch (err) {
     if (err instanceof ApiError) {
       failure = firstDetail(err.details) ?? err.message
+      // The key already recorded a different payout. Echoed back, it was
+      // refused again on every retry and on a reload of the same address; the
+      // form comes back with a fresh one, and the message says to check first.
+      if (err.status === 409) delete echo.key
     } else {
       failure = 'The transactions service is unreachable. Try again in a moment.'
     }
@@ -311,7 +315,7 @@ export default async function NewTransactionPage({
    */
   const fixedTesterId = params.counterpartyId ?? ''
 
-  const [projects, testers, fixedTester] = await Promise.all([
+  const [projects, testers, fixedTester, fixedWallet] = await Promise.all([
     loadRows<ProjectRow>('projects', {
       limit: PICKER_LIMIT,
       sort: 'title',
@@ -341,7 +345,17 @@ export default async function NewTransactionPage({
           order: 'asc',
         }),
     fixedTesterId ? loadOne<TesterRow>(`users/${fixedTesterId}`) : Promise.resolve(null),
+    // The tester's payout currency, for a link that did not say (the Credit
+    // link on a project's assignments): a credit must match it, and the
+    // form's INR default was refused for every tester paid in dollars.
+    fixedTesterId && !params.currency
+      ? loadOne<{ currency: string; paymentType: string | null }>(
+          `transactions/payouts/${fixedTesterId}`,
+        )
+      : Promise.resolve(null),
   ])
+  const defaultCurrency =
+    params.currency ?? (fixedWallet?.paymentType ? fixedWallet.currency : 'INR')
 
   const projectOptions: SelectOption[] = projects.rows.map((project) => ({
     value: project.id,
@@ -520,7 +534,7 @@ export default async function NewTransactionPage({
               <Select
                 id="currency"
                 name="currency"
-                defaultValue={params.currency ?? 'INR'}
+                defaultValue={defaultCurrency}
                 options={CURRENCIES}
               />
             </Field>

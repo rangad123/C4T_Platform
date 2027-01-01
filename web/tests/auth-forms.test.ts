@@ -16,6 +16,8 @@ function stub(specifier: string, exports: Record<string, unknown>) {
 }
 stub('@/lib/auth/request-context', { currentAuthHeaders: async () => ({}) })
 stub('@/lib/auth/cookie-bridge', { bridgeApiCookies: async () => {}, clearSessionCookies() {} })
+// A successful reset deletes this browser's session cookies (the store the stub above receives).
+stub('next/headers', { cookies: async () => ({}) })
 
 let sent: { url: string; body: Record<string, unknown> }[] = []
 let reply: () => Response = () => Response.json({ data: {} })

@@ -625,6 +625,7 @@ async function requireOwnProfile(userId: string) {
 const CLEARABLE_PROFILE_FIELDS = [
   'headline',
   'bio',
+  'experienceYears',
   'city',
   'countryCode',
   'gender',
@@ -747,9 +748,20 @@ export async function changeTesterStatus(
   const actorId = actor.id
   const profile = await prisma.testerProfile.findUnique({
     where: { id: testerProfileId },
-    select: { id: true, status: true, userId: true, user: { select: { status: true } } },
+    select: {
+      id: true,
+      status: true,
+      userId: true,
+      user: { select: { status: true, role: true } },
+    },
   })
   if (!profile) throw new NotFoundError('Tester')
+  // A profile outlives a role change, and the roster still links to it.
+  // Suspending here suspends the account, so a customer who once tested was
+  // suspended and signed out from a page about a tester they no longer are.
+  if (profile.user.role !== Role.TESTER) {
+    throw new ConflictError('This person is no longer a tester. Their account is managed in Users.')
+  }
   // Bringing the profile back alone would leave a live tester on an account
   // that cannot sign in. A profile archived the old way, on its own, sits on
   // a live account with nothing to reinstate in Users, so it may move here.
@@ -1221,6 +1233,27 @@ export async function assertMayTakeWork(testerUserId: string): Promise<void> {
   if (!profile.ndaAcceptedAt) {
     throw new ForbiddenError('Accept the NDA on your profile, then accept the invitation.')
   }
+}
+
+/**
+ * Filing work (a bug, a test result) needs an ACTIVE tester profile, not only
+ * a live roster row: the row outlives the profile it was given to, so a tester
+ * an admin sent back to PENDING still holds it (owner decision, round 9
+ * question 18). One check, so filing a bug and filing a test result agree.
+ */
+export async function assertProfileMayFile(testerUserId: string, what: string): Promise<void> {
+  if (!(await profileMayFile(testerUserId))) {
+    throw new ForbiddenError(`Your tester profile is not active, so you cannot report ${what}.`)
+  }
+}
+
+/** The same answer, for a page deciding whether to offer the form. */
+export async function profileMayFile(testerUserId: string): Promise<boolean> {
+  const profile = await prisma.testerProfile.findUnique({
+    where: { userId: testerUserId },
+    select: { status: true },
+  })
+  return profile?.status === TesterStatus.ACTIVE
 }
 
 // ─── Crowdtester discovery, for the customer side (§44) ──────────────────────

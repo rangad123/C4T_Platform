@@ -20,6 +20,16 @@ export const budgetValueSource = (name: string) => String.raw`function ${name}(k
     return NaN;
 }`;
 
+/**
+ * Plain JavaScript, pasted the same way: a time in ms as people read it ("850 ms", "2.5 s"). Given `other` (the budget it is compared
+ * with, or the value for the budget), it falls back to whole milliseconds when one decimal would print both alike: "2540 ms (aim for
+ * under 2500 ms)", never "2.5 s (aim for under 2.5 s)" for a value over its budget.
+ */
+export const timeTextSource = (name: string) => String.raw`function ${name}(ms, other) {
+    const text = (x) => (x >= 1000 ? (x / 1000).toFixed(1) + " s" : Math.round(x) + " ms");
+    return other !== undefined && Math.round(ms) !== Math.round(other) && text(ms) === text(other) ? Math.round(ms) + " ms" : text(ms);
+}`;
+
 /** The same function, run here. */
 export const budgetValue = new Function(`${budgetValueSource("budgetValue")}\nreturn budgetValue;`)() as (key: string, raw: string) => number;
 

@@ -110,6 +110,7 @@ describe("r9-4: a required field of a novalidate form", () => {
         const loc: Record<string, unknown> = {
             nth: () => loc,
             first: () => loc,
+            waitFor: async () => undefined,
             locator: () => loc,
             count: async () => 1,
             isVisible: async () => true,

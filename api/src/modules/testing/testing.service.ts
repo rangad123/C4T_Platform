@@ -7,8 +7,9 @@ import {
 import { prisma } from '../../lib/prisma.js'
 import { NotFoundError, BadRequestError, ConflictError, ForbiddenError } from '../../lib/errors.js'
 import { buildMeta, buildOrderBy, toSkipTake } from '../../lib/pagination.js'
-import { bugRelations, projectRelations } from '../../lib/access/relations.js'
+import { bugRelations, projectRelations, STAFF_ACCOUNT } from '../../lib/access/relations.js'
 import { isProjectOpenForWork } from '../projects/projects.service.js'
+import { assertProfileMayFile } from '../testers/testers.service.js'
 import { authorize, can } from '../../lib/access/policy.js'
 import { isAdminSide } from '../../middleware/authorize.js'
 import type { RelationSet } from '../../lib/access/relations.js'
@@ -471,7 +472,7 @@ export async function createTestReport(
   }
   authorize(user, 'testreport.create', resolved.relations)
 
-  // The same two gates as filing a bug (`createBug`): the project is open for
+  // The same gates as filing a bug (`createBug`): the project is open for
   // work, and the tester is live on THIS build, not merely on some build of
   // the project. A tester removed from the build keeps the case assignment
   // row, so that row alone does not prove they may still report.
@@ -488,6 +489,8 @@ export async function createTestReport(
     select: { id: true },
   })
   if (!liveOnBuild) throw new ForbiddenError('You are not assigned to that build')
+  // And the profile is active, as for a bug: a tester sent back to pending keeps the row.
+  await assertProfileMayFile(user.id, 'test results')
 
   const assignment = await prisma.testCaseAssignment.findUnique({
     where: { testCaseId_testerId: { testCaseId, testerId: user.id } },
@@ -521,7 +524,7 @@ export async function createTestReport(
   // The managers review it. The customer sees only approved results, so they hear when it is
   // approved (`reviewExecution`), not now (owner decision, round 9 question 9).
   const managers = await prisma.managerAssignment.findMany({
-    where: { projectId },
+    where: { projectId, manager: STAFF_ACCOUNT },
     select: { managerId: true },
   })
   await createNotifications(

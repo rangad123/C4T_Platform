@@ -30,6 +30,19 @@ export const rangeEndDate = z.preprocess(
   z.coerce.date(),
 )
 
+/**
+ * Not yet in a terminal state: what every dashboard calls "open". A critical
+ * bug being fixed is still open, so IN_PROGRESS is in. The dashboards count
+ * these, and `open=true` on the bug list shows the same rows.
+ */
+export const OPEN_BUG_STATUSES = [
+  BugStatus.NEW,
+  BugStatus.TRIAGED,
+  BugStatus.CONFIRMED,
+  BugStatus.IN_PROGRESS,
+  BugStatus.REOPENED,
+]
+
 export const BUG_SORT_FIELDS = [
   'createdAt',
   'updatedAt',
@@ -59,6 +72,11 @@ export const listBugsQuery = paginationQuery.extend({
         : undefined,
     ),
   status: z.nativeEnum(BugStatus).optional(),
+  /** Only the `OPEN_BUG_STATUSES`, the list behind a dashboard's "open bugs". `status` wins when both are sent. */
+  open: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((v) => v === 'true'),
   severity: z.nativeEnum(BugSeverity).optional(),
   type: z.nativeEnum(BugType).optional(),
   featureId: z.string().cuid().optional(),
@@ -212,7 +230,11 @@ export const changeBugStatusSchema = z
     status: z.nativeEnum(BugStatus).optional(),
     /** Admin / project manager only — enforced in the service. */
     severity: z.nativeEnum(BugSeverity).optional(),
-    duplicateOfId: z.string().cuid().nullable().optional(),
+    /**
+     * The original's id, or its reference ("BUG-2026-00417"): the bug pages show the reference,
+     * not the id, so that is what a person types. Resolved in the service, on the same project.
+     */
+    duplicateOfId: z.string().trim().min(1).max(64).nullable().optional(),
     note: z.string().trim().max(2000).optional(),
   })
   .refine(

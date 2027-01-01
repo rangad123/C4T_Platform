@@ -85,6 +85,34 @@ export interface LeadState {
   message?: string
   /** True when the API accepted the lead; false when it was logged for manual recovery. */
   delivered?: boolean
+  /**
+   * What was typed, on a refusal. React empties a form once its action
+   * returns, so the form puts these back as its default values; without them
+   * one missing field cost the visitor everything they had written.
+   */
+  values?: Partial<Record<LeadField, string>>
+}
+
+const LEAD_FIELDS = [
+  'firstName',
+  'lastName',
+  'email',
+  'phoneDialCode',
+  'phoneNumber',
+  'company',
+  'size',
+  'heardAbout',
+  'message',
+] as const
+type LeadField = (typeof LEAD_FIELDS)[number]
+
+function typedValues(formData: FormData): Partial<Record<LeadField, string>> {
+  const values: Partial<Record<LeadField, string>> = {}
+  for (const field of LEAD_FIELDS) {
+    const value = formData.get(field)
+    if (typeof value === 'string' && value !== '') values[field] = value
+  }
+  return values
 }
 
 export async function submitLead(_prev: LeadState, formData: FormData): Promise<LeadState> {
@@ -111,7 +139,12 @@ export async function submitLead(_prev: LeadState, formData: FormData): Promise<
       return { status: 'success', delivered: false }
     }
 
-    return { status: 'error', errors, message: 'Check the highlighted fields.' }
+    return {
+      status: 'error',
+      errors,
+      message: 'Check the highlighted fields.',
+      values: typedValues(formData),
+    }
   }
 
   const lead = parsed.data
@@ -128,8 +161,8 @@ export async function submitLead(_prev: LeadState, formData: FormData): Promise<
   /** Set when the API refused for rate limiting, so the catch can say so. */
   let rateLimited = false
 
-  try {
-    const response = await fetch(new URL('/v1/leads', env.API_ORIGIN), {
+  const send = (heardAbout: string | undefined) =>
+    fetch(new URL('/v1/leads', env.API_ORIGIN), {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -151,7 +184,7 @@ export async function submitLead(_prev: LeadState, formData: FormData): Promise<
         company: lead.company,
         teamSize: lead.size,
         message: lead.message,
-        heardAbout: lead.heardAbout?.length ? lead.heardAbout : undefined,
+        heardAbout,
         // The checkbox submits the string "on" or nothing at all; the API wants
         // a boolean, and consent is the one field where "absent" must mean "no"
         // rather than "unknown".
@@ -163,6 +196,20 @@ export async function submitLead(_prev: LeadState, formData: FormData): Promise<
       // fallback below runs while they are still on the page.
       signal: AbortSignal.timeout(10_000),
     })
+
+  try {
+    let response = await send(lead.heardAbout?.length ? lead.heardAbout : undefined)
+
+    /*
+      The API takes only an answer on its current list. The list on the page
+      can be older (cached for five minutes, or the built-in one when the
+      list could not be read), so a retired answer came back 422, and the
+      visitor was told "thanks" while the enquiry reached only the log. The
+      enquiry matters more than how they heard of us: send it again without.
+    */
+    if (response.status === 422 && lead.heardAbout && (await refusesHeardAbout(response))) {
+      response = await send(undefined)
+    }
 
     if (!response.ok) {
       /**
@@ -227,4 +274,13 @@ export async function submitLead(_prev: LeadState, formData: FormData): Promise<
 
     return { status: 'success', delivered: false }
   }
+}
+
+/** Whether a 422 from `POST /v1/leads` is about the heard-about answer alone. */
+async function refusesHeardAbout(response: Response): Promise<boolean> {
+  const body = (await response.json().catch(() => null)) as {
+    error?: { details?: { path?: unknown }[] }
+  } | null
+  const details = body?.error?.details ?? []
+  return details.length > 0 && details.every((d) => d.path === 'heardAbout')
 }

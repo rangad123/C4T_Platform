@@ -14,8 +14,10 @@ import { updateEmailPreferenceAction } from './actions'
  *    unsubscribes someone, because link scanners, mail previews and corporate
  *    security proxies all fetch every URL in a message before a human sees it.
  *  - the mail client's own unsubscribe button POSTs to
- *    `/api/email/unsubscribe`, which does the work and redirects here with
- *    `state=off`. That one is a deliberate press, by definition.
+ *    `/api/email/unsubscribe`, which does the work and answers the mail client;
+ *    nobody is sent here. That one is a deliberate press, by definition.
+ *
+ * `state` comes from this page's own button (`actions.ts`).
  *
  * Noindex for the same reason as the password screens: it is only ever
  * reached from a link in a mail, and the URL carries a token.

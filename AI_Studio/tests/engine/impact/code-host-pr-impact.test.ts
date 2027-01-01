@@ -171,7 +171,7 @@ describe("a signed pull request delivery", () => {
         expect(msgs).toHaveLength(1);
         const m = JSON.parse(msgs[0]!.body);
         expect(m).toMatchObject({ event: "pr_selection_ready", project: { id: ids.On } });
-        expect(m.summary).toMatch(/^1 of 2 tests are proposed for pull request #7; a full run is recommended\.$|^2 of 2 tests are proposed for pull request #7; a full run is recommended\.$/);
+        expect(m.summary).toMatch(/^1 of 2 tests is proposed for pull request #7; a full run is recommended\.$|^2 of 2 tests are proposed for pull request #7; a full run is recommended\.$/);
         expect(JSON.stringify(received)).not.toContain("FAKECANARY");
         expect(received.filter((r) => r.url === "/runs-only")).toEqual([]);
         // The channel has the message before the log row is written, so wait for the row too.

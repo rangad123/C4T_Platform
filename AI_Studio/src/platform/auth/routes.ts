@@ -131,17 +131,18 @@ export function registerAuthRoutes(ctx: RouteCtx): void {
         if (wait) throw new HttpError(429, `Too many sign-in attempts from this computer. Wait ${wait} minute${wait === 1 ? "" : "s"} and try again.`);
         const lockedFor = limiter.locked(email);
         if (lockedFor) throw new HttpError(429, `Too many wrong passwords for this email. Wait ${lockedFor} minute${lockedFor === 1 ? "" : "s"} and try again, or ask an owner for a reset link.`);
+        // Counted as wrong before the check, which takes a moment: guesses sent all at once would otherwise all pass the lock above.
+        const lockedNow = limiter.failed(email);
         const person = users.byEmail(email);
         // The hash is always computed (also for an unknown email) so the answer time says nothing about which emails exist.
         const ok = await verifyPassword(body.password, person?.passwordHash);
         if (!ok || !person || person.status !== "active") {
-            const lockedNow = limiter.failed(email);
             event({ kind: "user", id: person?.id ?? null, name: email.slice(0, 120) }, "sign-in failed", lockedNow ? "Locked for 15 minutes after repeated wrong passwords" : undefined);
             throw new HttpError(401, WRONG_SIGN_IN);
         }
+        limiter.succeeded(email);
         // A password left from before the account was linked opens nothing: a suspension on Crowd4Test must hold here too.
         if (person.crowd4testLinked) throw new HttpError(403, C4T_OWN_SIGN_IN);
-        limiter.succeeded(email);
         const me = signIn(req, reply, person, "password");
         event({ kind: "user", id: person.id, name: me.name }, "sign-in");
         return { me };
@@ -277,9 +278,11 @@ export function registerAuthRoutes(ctx: RouteCtx): void {
         const email = normEmail(person.email);
         const lockedFor = limiter.locked(email);
         if (lockedFor) throw new HttpError(429, `Too many wrong passwords for this account. Wait ${lockedFor} minute${lockedFor === 1 ? "" : "s"} and try again.`);
-        if (person.passwordHash && !(await verifyPassword(body.current ?? "", person.passwordHash))) {
+        if (person.passwordHash) {
+            // Counted before the check, as when signing in, so tries sent all at once cannot pass the lock.
             limiter.failed(email);
-            throw new HttpError(400, "The current password is not right.");
+            if (!(await verifyPassword(body.current ?? "", person.passwordHash))) throw new HttpError(400, "The current password is not right.");
+            limiter.succeeded(email);
         }
         const problem = passwordProblem(body.next, person.email);
         if (problem) throw new HttpError(400, problem);

@@ -49,9 +49,12 @@ export function buildPlan({ profile, recommendations, matches }: PlanParts): Bug
         nextSteps.push(m.kind === "related" ? `May share a cause with ${m.candidate.ref}${why}` : `May be the same bug as ${m.candidate.ref}${why}`);
     }
 
-    const missingInfo = (profile?.missingInfo ?? []).map((code) => `Missing: ${MISSING_LABEL[code]}.`);
+    const codes = profile?.missingInfo ?? [];
+    const missingInfo = codes.map((code) => `Missing: ${MISSING_LABEL[code]}.`);
+    // The AI often names a part the report lacks ("Steps to reproduce", "Environment"): that part is listed once.
+    const listed = new Set(codes.flatMap((code) => [norm(MISSING_LABEL[code]), norm(MISSING_LABEL[code].split(" (")[0]!)]));
     for (const item of (latest("missing_info") as { items?: string[] } | undefined)?.items ?? []) {
-        if (!missingInfo.some((m) => norm(m) === norm(item))) missingInfo.push(item);
+        if (!listed.has(norm(item)) && !missingInfo.some((m) => norm(m) === norm(item))) missingInfo.push(item);
     }
     return { missingInfo, nextSteps };
 }

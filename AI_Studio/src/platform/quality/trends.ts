@@ -120,7 +120,8 @@ export function collectResults(repo: Repo, job: JobRow, gate: QuarantineGate = N
             const sev = last?.status === "finding" ? assessSeverity(t.spec, "NEEDS_REVIEW", last.error)?.severity : undefined;
             if (last?.status === "finding") out.push({ ...base, s: "r", why: clip(last.error), ...(sev ? { sev } : {}) });
             else if (last) out.push({ ...base, s: "f", why: clip(last.error) });
-        } else if (t.validationStatus === "NEEDS_REVIEW") {
+        } else if (t.validationStatus === "NEEDS_REVIEW" && (last || !byTest.has(id))) {
+            // A test whose every run here skipped itself (a risky check without its gate) keeps an older run's status: not this run's result.
             const sev = assessSeverity(t.spec, t.validationStatus, t.validationReason)?.severity;
             out.push({ ...base, s: "r", why: clip(t.validationReason), ...(sev ? { sev } : {}) });
         } else if (last) {

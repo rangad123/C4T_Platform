@@ -185,6 +185,7 @@ describe("responsive engine: defect fixtures", () => {
         const { report } = await run("breakpoint.html", [...RESPONSIVE_VIEWPORT_IDS]);
         expect(report.breakpoints).toMatchObject({ source: "css", edges: [900] });
         expect(report.breakpoints!.probed).toEqual([900]);
+        expect(report.breakpoints!.pages).toEqual(["/breakpoint.html"]);
         expect(kinds(report)).toEqual(["breakpoint-transition"]);
         expect(report.findings[0]).toMatchObject({ viewport: { id: "edge-900", width: 900 }, selector: "#grid" });
     });

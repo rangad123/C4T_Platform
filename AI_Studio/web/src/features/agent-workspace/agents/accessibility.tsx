@@ -38,6 +38,8 @@ interface Outcome {
     pages: Page[];
     rules: Array<{ rule: string; severity: Severity; help: string; pages: number; elements: number }>;
     counts: { issues: number; clean: number; notChecked: number; dismissed: number; needsCheck: number };
+    /** The explored pages no audit looked at; absent when there are none. */
+    notAudited?: string[];
 }
 
 export const LIST: CSSProperties = { listStyle: "none", margin: 0, padding: 0 };
@@ -81,7 +83,7 @@ export function OutcomeFrame<T extends { runs: number }>(props: { projectId: str
                         icon={props.icon}
                         title="Not run yet"
                         actions={
-                            <RunAgentLink href={routes.newProject({ project: projectId, agent: agentId })} testId="outcome-run-blocked">
+                            <RunAgentLink projectId={projectId} href={routes.newProject({ project: projectId, agent: agentId })} testId="outcome-run-blocked">
                                 Run the agent
                             </RunAgentLink>
                         }
@@ -162,8 +164,9 @@ function Report({ o, projectId, inRun }: { o: Outcome; projectId: string; inRun:
                     <Metric value={o.counts.needsCheck} label="Needs a person’s check" />
                 </div>
                 <p className="section t-meta" style={{ margin: 0 }} data-testid="a11y-scope">
-                    Each key page is opened in a new browser that is not signed in and checked against the WCAG 2.1 A and AA rules (axe-core), so a page that needs signing in is checked as a visitor sees it, often its sign-in page. A page fails at serious or critical impact, and every issue found is listed with its severity. The rules are facts, not AI judgement, so a finding needs no replay to verify it. What axe cannot decide by itself is listed as “Needs a person’s check”: it is never counted as an issue and never fails a page.
+                    Each key page is checked against the WCAG 2.1 A and AA rules (axe-core), and walked through with the Tab key for keyboard traps and focus that cannot be seen. A page behind a sign-in is checked signed in when the run can sign in; otherwise it is listed as not checked, never judged by the sign-in page it led to. A page fails at serious or critical impact, and every issue found is listed with its severity. The rules are facts, not AI judgement, so a finding needs no replay to verify it. What axe cannot decide by itself is listed as “Needs a person’s check”: it is never counted as an issue and never fails a page.
                     {dismissedLine(o.counts.dismissed)}
+                    {o.notAudited?.length ? ` The exploration found ${counted(o.notAudited.length, "more page")} that no audit looked at: ${o.notAudited.slice(0, 10).join(", ")}${o.notAudited.length > 10 ? ` and ${o.notAudited.length - 10} more` : ""}.` : ""}
                 </p>
             </div>
             {o.rules.length > 0 && (
@@ -268,7 +271,7 @@ function Setup({ projectId }: { projectId: string }) {
             {(d) => (
                 <>
                     <p className="t-secondary" style={{ margin: 0 }}>
-                        It explores the application to find its key pages, then checks each one against the accessibility rules. Nothing is clicked or submitted.
+                        It explores the application to find its key pages, then checks each one against the accessibility rules. Nothing is clicked or submitted; only Tab and Shift+Tab are pressed.
                     </p>
                     <dl className="ws-inputs">
                         <dt>Application address</dt>
@@ -280,7 +283,7 @@ function Setup({ projectId }: { projectId: string }) {
                             To explore and find the pages; the checks themselves are rules · <a href={routes.aiKeys}>Settings → AI keys</a>
                         </dd>
                         <dt>Pages checked</dt>
-                        <dd>The key pages the exploration found, each opened without signing in: a page behind a sign-in is checked as a visitor sees it</dd>
+                        <dd>The key pages the exploration found: a page behind a sign-in is checked signed in when the run can sign in, else it is listed as not checked</dd>
                     </dl>
                 </>
             )}

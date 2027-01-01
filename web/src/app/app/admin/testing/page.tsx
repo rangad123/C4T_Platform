@@ -92,7 +92,7 @@ export default async function AdminTestingPage({
               heading={`${personName(row.tester)} · ${row.project.title} · ${row.build.name}`}
               meta={`${row.project.reference} · applied ${formatDate(row.createdAt)}`}
               body={row.message}
-              projectId={row.project.id}
+              href={projectLink(row.project.id, row.build.id, 'testers')}
             >
               <DecisionForm
                 action={decideApplication}
@@ -101,6 +101,7 @@ export default async function AdminTestingPage({
                 reject="DECLINED"
                 approveLabel="Accept"
                 rejectLabel="Decline"
+                noteRequired={false}
               />
             </Item>
           )}
@@ -116,7 +117,7 @@ export default async function AdminTestingPage({
               meta={`${row.build.project.reference} · ${row.build.name} · ${formatDate(row.createdAt)}`}
               body={row.notes}
               badge={<StatusBadge status={row.result} />}
-              projectId={row.build.project.id}
+              href={projectLink(row.build.project.id, row.build.id, 'testing')}
               extra={
                 row.linkedBug ? (
                   <Link href={`/app/admin/bugs/${row.linkedBug.id}`} style={linkStyle}>
@@ -146,7 +147,7 @@ export default async function AdminTestingPage({
               heading={`${personName(row.tester)} · ${formatMinutes(row.minutes)} on ${formatDate(row.workDate)}`}
               meta={`${row.project.reference} · ${row.project.title} · ${row.build.name}`}
               body={row.description}
-              projectId={row.project.id}
+              href={projectLink(row.project.id, row.build.id, 'testing')}
             >
               <DecisionForm
                 action={reviewTimesheet}
@@ -173,6 +174,15 @@ export default async function AdminTestingPage({
       ) : null}
     </DetailShell>
   )
+}
+
+/**
+ * The project page on the build the row is about: without the build it opened the default build,
+ * so a row from a second build led to the wrong roster and cases. An application is about
+ * staffing, so it opens Testers; an execution or a day's time opens Test reports.
+ */
+function projectLink(projectId: string, buildId: string, section: string): string {
+  return `/app/admin/projects/${projectId}?${new URLSearchParams({ section, buildId }).toString()}`
 }
 
 const linkStyle = {
@@ -226,7 +236,7 @@ function Item({
   body,
   badge,
   extra,
-  projectId,
+  href,
   children,
 }: {
   heading: string
@@ -234,7 +244,8 @@ function Item({
   body: string | null
   badge?: ReactNode
   extra?: ReactNode
-  projectId: string
+  /** The project page for this row (`projectLink`). */
+  href: string
   children: ReactNode
 }) {
   return (
@@ -256,7 +267,7 @@ function Item({
       </div>
       <span style={{ color: 'var(--text-muted)', fontSize: 'var(--type-body-sm-size)' }}>
         {meta} ·{' '}
-        <Link href={`/app/admin/projects/${projectId}?section=testing`} style={linkStyle}>
+        <Link href={href} style={linkStyle}>
           Open project
         </Link>
       </span>
@@ -275,6 +286,7 @@ function DecisionForm({
   approveLabel,
   rejectLabel,
   minutes,
+  noteRequired = true,
 }: {
   action: (formData: FormData) => Promise<void>
   id: string
@@ -284,6 +296,8 @@ function DecisionForm({
   rejectLabel: string
   /** Timesheets only: the minutes logged, which approval may cut. */
   minutes?: number
+  /** Whether the API needs a note to say no: it does for executions and time, not applications. */
+  noteRequired?: boolean
 }) {
   return (
     <form
@@ -300,7 +314,9 @@ function DecisionForm({
       <Input
         name="note"
         aria-label="Note"
-        placeholder={`Note (required to ${rejectLabel.toLowerCase()})`}
+        placeholder={
+          noteRequired ? `Note (required to ${rejectLabel.toLowerCase()})` : 'Note (optional)'
+        }
         maxLength={2000}
         style={{ flex: '1 1 16rem' }}
       />

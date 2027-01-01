@@ -120,7 +120,7 @@ export async function runnerCall<R extends RunnerResult>(
             const text = texts.map((c) => c.text ?? "").join("");
             const value = answerValid(call, text);
             if (value === undefined) cache.skip("unreadable");
-            else if (!cache.answeredByOwnModel(answered.model)) cache.skip("fallback");
+            else if (!cache.answeredByOwnModel(answered)) cache.skip("fallback");
             else if (!cache.clean(value)) cache.skip("masking");
             else await cache.keep(key, call, text, { input: result.usage.inputTokens.total ?? 0, output: result.usage.outputTokens.total ?? 0 });
         }

@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { param } from '../../../lib/http.js'
 import { validate, validatedQuery } from '../../../middleware/validate.js'
 import { hrAuthenticate, requireHrRole, HR_ADMIN_ROLES } from '../hr-auth.middleware.js'
+import { hrChangePasswordLimiter } from '../../../middleware/rateLimit.js'
 import { recordHrAudit } from '../../../lib/hrms/hr-audit.js'
 import * as service from './hr-employees.service.js'
 import { inviteEmployee } from '../auth/hr-auth.service.js'
@@ -138,6 +139,7 @@ hrEmployeesRouter.post(
 
 hrEmployeesRouter.post(
   '/:id/financial-details/reveal',
+  hrChangePasswordLimiter,
   validate({ params: employeeIdParam, body: revealFinancialDetailsSchema }),
   async (req, res) => {
     const { plain, fieldsRevealed } = await service.revealFinancialDetails(

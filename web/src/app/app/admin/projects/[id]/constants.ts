@@ -187,9 +187,25 @@ export interface ProjectDetail {
     canChangeStatus: boolean
     canAssignTesters: boolean
     canManageMaterials: boolean
+    /** Write test cases and scenarios and assign cases (`testcase.manage`), not staffing. */
+    canManageTestCases: boolean
     canReportBug: boolean
     myAssignmentStatus: string | null
   }
+}
+
+/**
+ * Who a test case can be handed to: someone accepted or active on this build who does not hold it
+ * yet. The API refuses anyone else ("Every tester must have an accepted or active assignment on
+ * this build"), so an invited, declined, removed or finished tester is not offered.
+ */
+export function testersToAssign<Row extends { status: string; tester: { id: string } }>(
+  roster: readonly Row[],
+  assignedTesterIds: ReadonlySet<string>,
+): Row[] {
+  return roster.filter(
+    (row) => ['ACCEPTED', 'ACTIVE'].includes(row.status) && !assignedTesterIds.has(row.tester.id),
+  )
 }
 
 /** A row from `GET /v1/testers?status=VERIFIED`. */

@@ -1,12 +1,7 @@
-import {
-  NotificationType,
-  OrgMemberRole,
-  TriageMatchKind,
-  TriageRunKind,
-  TriageRunStatus,
-} from '@prisma/client'
+import { NotificationType, TriageMatchKind, TriageRunKind, TriageRunStatus } from '@prisma/client'
 import { prisma } from '../../../lib/prisma.js'
 import { logger } from '../../../lib/logger.js'
+import { teamOwnerIds } from '../../../lib/access/team.js'
 import { createNotifications } from '../../notifications/notifications.service.js'
 import { assessOne } from '../recommend/read-model.js'
 // Called only inside deliverTriage, so the triage.service ↔ notify import cycle is harmless.
@@ -85,16 +80,13 @@ export async function deliverTriage(e: TriageEvent): Promise<Delivery> {
       where: { projectId: issue.projectId },
       select: { managerId: true },
     }),
-    prisma.organisationMember.findMany({
-      where: { organisationId: issue.project.organisationId, orgRole: OrgMemberRole.OWNER },
-      select: { userId: true },
-    }),
+    teamOwnerIds(issue.project.organisationId),
   ])
   const ids = [
     ...new Set(
       recipientsOf(e, {
         managers: managers.map((m) => m.managerId),
-        owners: owners.map((o) => o.userId),
+        owners,
         assigneeId: issue.assigneeId,
       }),
     ),

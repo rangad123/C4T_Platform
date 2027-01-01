@@ -134,6 +134,8 @@ export interface ReportTestCase {
     devices: string | null
     browsers: string | null
     createdAt: string
+    /** Only APPROVED ones reach the workbook (`loadTestCases`). */
+    reviewStatus: string
     tester: ReportPerson
     linkedBug: { reference: string } | null
   }[]
@@ -161,7 +163,20 @@ interface ProjectRead extends ReportProject {
   materials: ReportMaterial[]
 }
 
-/** Every page of the build's test cases (the API caps a page at 100). */
+/**
+ * Every page of the build's test cases (the API caps a page at 100), with the executions a reviewer
+ * approved. An execution counts only once it is approved, as in the build summary the workbook's
+ * totals come from; the admin read also carries pending and rejected ones, which listed a result the
+ * team had turned down as if it stood. The customer read is approved-only already, so both
+ * audiences now get the same results.
+ */
+export function approvedResults(testCases: readonly ReportTestCase[]): ReportTestCase[] {
+  return testCases.map((tc) => ({
+    ...tc,
+    reports: tc.reports.filter((r) => r.reviewStatus === 'APPROVED'),
+  }))
+}
+
 async function loadTestCases(buildId: string): Promise<ReportTestCase[] | null> {
   try {
     const all: ReportTestCase[] = []
@@ -172,7 +187,7 @@ async function loadTestCases(buildId: string): Promise<ReportTestCase[] | null> 
       all.push(...data)
       if (!meta?.hasNext) break
     }
-    return all
+    return approvedResults(all)
   } catch {
     return null
   }

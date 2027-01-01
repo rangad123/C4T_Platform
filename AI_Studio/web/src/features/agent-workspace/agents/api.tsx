@@ -178,7 +178,7 @@ function Body({ projectId, run, active }: { projectId: string; run?: string; act
     if (!o.data.runs)
         return (
             <div className="card">
-                <EmptyState icon={Network} title="No API tests yet" actions={<RunAgentLink href={routes.newProject({ project: projectId, agent: ID })} testId="outcome-run-blocked">Run the agent</RunAgentLink>}>
+                <EmptyState icon={Network} title="No API tests yet" actions={<RunAgentLink projectId={projectId} href={routes.newProject({ project: projectId, agent: ID })} testId="outcome-run-blocked">Run the agent</RunAgentLink>}>
                     Each run tests the API from its OpenAPI document and the calls found earlier, and says PASS or FAIL for each test.
                 </EmptyState>
             </div>
@@ -313,7 +313,7 @@ function Run({ projectId, jobId }: { projectId: string; jobId: string }) {
     const at = list.findIndex((j) => j.jobId === jobId);
     const job = list[at];
     if (runs.loading) return <ListSkeleton rows={4} />;
-    if (!job) return <ErrorState error={friendlyError(runs.error?.message ?? "This run is not one of this agent's runs.")} />;
+    if (!job) return <ErrorState error={friendlyError(runs.error?.message ?? "This run is not one of this agent's runs.")} onRetry={() => void runs.reload()} />;
     return (
         <div className="stack" data-testid="agent-run">
             <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>

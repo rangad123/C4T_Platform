@@ -337,6 +337,19 @@ describe("the map explorer on an in-memory phone", () => {
         expect(first("Help")).toBeLessThan(first("scroll"));
         expect(first("scroll")).toBeLessThan(first("Row"));
     });
+    it("on a screen whose only field is a search box, an Add button is tapped like any other: there is no form for it to send", async () => {
+        const app: AppDef = {
+            pkg: "com.example.contacts",
+            start: "home",
+            screens: {
+                home: { activity: "MainActivity", els: () => [title("Contacts"), { cls: "EditText", field: "q", text: "Search contacts", id: "search_box" }, { text: "Add", id: "add_button", tap: "add" }] },
+                add: { activity: "NewContactActivity", els: () => [title("New contact")] },
+            },
+        };
+        const { model, device } = await mapExplore(app);
+        expect(device.tapped).toContain("Add");
+        expect(byTitle(model, "New contact")).toBeDefined();
+    });
     it("stops on a plateau when nothing new appears, and says so in plain words", async () => {
         const app: AppDef = { pkg: "com.example.flat", start: "home", screens: { home: { activity: "MainActivity", els: () => [title("Home"), ...Array.from({ length: 80 }, (_, i) => ({ text: `Option ${i + 1}`, id: `option_${i + 1}`, tap: () => undefined }))] } } };
         const { model, ai } = await mapExplore(app, { limits: { plateauActions: 30, aiStallActions: 500 } });

@@ -13,6 +13,7 @@ import { Field } from '@/components/ds/forms/Field'
 import { Input } from '@/components/ds/forms/Input'
 import { PhoneNumberField } from '@/components/ds/forms/PhoneNumberField'
 import { Select } from '@/components/ds/forms/Select'
+import { TrackedForm } from '@/components/ds/forms/TrackedForm'
 import { serverFetchOrNull } from '@/lib/api/server'
 import { requireRole } from '@/lib/auth/session'
 import { CountryLabel } from '@/components/admin/CountryFlag'
@@ -75,7 +76,7 @@ interface OrganisationMember {
 
 interface OrganisationDetail {
   members: OrganisationMember[]
-  _count: { projects: number; transactions: number }
+  _count: { projects: number }
 }
 
 const NOTICES: Record<string, NoticeCopy> = {
@@ -383,8 +384,9 @@ export default async function CustomerOrganisationPage({
           <Panel title="Record" description="What the platform knows about your account.">
             <DescriptionList
               items={[
-                { label: 'Members', value: members.length },
-                { label: 'Owners', value: owners.length },
+                // A failed read is not an empty team: no number rather than a 0.
+                { label: 'Members', value: detail ? members.length : '—' },
+                { label: 'Owners', value: detail ? owners.length : '—' },
                 { label: 'Projects', value: detail?._count.projects ?? '—' },
               ]}
             />
@@ -399,8 +401,9 @@ export default async function CustomerOrganisationPage({
 
       {section === 'profile' && isOwner ? (
         <Modal open={profileModalOpen} closedHref={closedHref} title="Edit profile">
-          <form
+          <TrackedForm
             action={updateOrgProfileAction}
+            keepInputOnRefusal
             style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}
           >
             <input type="hidden" name="id" value={organisation.id} />
@@ -508,7 +511,7 @@ export default async function CustomerOrganisationPage({
                 Save profile
               </SubmitButton>
             </div>
-          </form>
+          </TrackedForm>
         </Modal>
       ) : null}
 
@@ -548,7 +551,7 @@ export default async function CustomerOrganisationPage({
                   fontSize: 'var(--type-body-sm-size)',
                 }}
               >
-                No members yet.
+                {detail ? 'No members yet.' : 'Members could not be loaded. Refresh in a moment.'}
               </p>
             )}
           </Panel>

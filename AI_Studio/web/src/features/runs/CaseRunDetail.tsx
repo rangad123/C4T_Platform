@@ -1,10 +1,10 @@
 import { ArrowLeft, Check, LoaderCircle, Minus, Network, OctagonPause, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { downloadFrom, type EventRow, type Job, type ProjectDetail } from "../../api";
+import { ApiError, downloadFrom, type EventRow, type Job, type ProjectDetail } from "../../api";
 import { usePage } from "../../components/Shell";
-import { Callout, EmptyState, ErrorState, JobBadge, ListSkeleton, PageHeader } from "../../components/ui";
+import { Button, Callout, EmptyState, ErrorState, JobBadge, ListSkeleton, PageHeader } from "../../components/ui";
 import { relativeTime } from "../../lib/format";
-import { friendlyError, friendlyJobErrors, isActive } from "../../lib/labels";
+import { describeApiError, friendlyError, friendlyJobErrors, isActive } from "../../lib/labels";
 import { useDocumentTitle, useFetch } from "../../lib/hooks";
 import { routes } from "../../lib/router";
 import { readEventsAfter, useJobEvents, type JobStream } from "../../lib/stream";
@@ -121,9 +121,14 @@ export function CaseRunDetail({ id, jobId, number }: { id: string; jobId: string
                     </Callout>
                 )}
                 {outcome.error ? (
-                    <Callout tone="info" title="Nothing from this run to show">
-                        {outcome.error.message}
-                    </Callout>
+                    // Only the server's "not one of this project's runs" (404) means there is nothing; any other failure is said, with Try again.
+                    outcome.error instanceof ApiError && outcome.error.status === 404 ? (
+                        <Callout tone="info" title="Nothing from this run to show">
+                            {outcome.error.message}
+                        </Callout>
+                    ) : (
+                        <ErrorState error={friendlyError(outcome.error.message)} onRetry={() => void outcome.reload()} />
+                    )
                 ) : !o ? (
                     <ListSkeleton rows={3} />
                 ) : nothing ? (
@@ -166,6 +171,13 @@ function ObjectivesFound({ projectId, jobId }: { projectId: string; jobId: strin
     const coverage = useCoverage(projectId, jobId, true);
     const explored = coverage.data?.available === true;
     const events = useJobEvents(explored ? jobId : null, null);
+    // Not read is not "did not explore so": say it, or the section would vanish as for a run without objectives.
+    if (coverage.error && !coverage.data)
+        return (
+            <Callout tone="warning" title="What exploring by objectives found could not be read" actions={<Button size="sm" onClick={() => void coverage.reload()}>Try again</Button>}>
+                {describeApiError(coverage.error)}
+            </Callout>
+        );
     if (!explored) return null;
     const found = events.data.filter((e) => e.kind === "possible_defect");
     return (

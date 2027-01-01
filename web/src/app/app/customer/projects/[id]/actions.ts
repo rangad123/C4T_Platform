@@ -173,6 +173,8 @@ export async function removeMaterial(formData: FormData): Promise<void> {
   const id = formTrimmed(formData, 'id')
   const materialId = formTrimmed(formData, 'materialId')
   if (!id || !materialId) return
+  // The build whose materials were open, so the list shown next is the one the material left.
+  const buildId = formTrimmed(formData, 'buildId')
 
   let notice = 'material-removed'
   try {
@@ -182,7 +184,12 @@ export async function removeMaterial(formData: FormData): Promise<void> {
   }
 
   revalidateProject(id)
-  redirect(`/app/customer/projects/${id}?section=materials&notice=${notice}`, 'replace')
+  redirect(
+    buildId
+      ? buildHref(id, buildId, notice, { section: 'materials' })
+      : `/app/customer/projects/${id}?section=materials&notice=${notice}`,
+    'replace',
+  )
 }
 
 export async function addFeature(formData: FormData): Promise<void> {
@@ -340,7 +347,11 @@ export async function renameBuild(formData: FormData): Promise<void> {
         'replace',
       )
     }
-    redirect(buildHref(id, buildId, 'build-rename-failed', { section }), 'replace')
+    // A 403 says why ("This project can no longer be edited"); "try again" never fixes it.
+    redirect(
+      withDetail(buildHref(id, buildId, 'build-rename-failed', { section }), error),
+      'replace',
+    )
   }
 
   revalidateProject(id)

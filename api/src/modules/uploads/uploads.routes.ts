@@ -252,16 +252,17 @@ async function assertCanDownload(
   /**
    * An automation run's report document (round 52). Keyed on the join, like
    * the test document above; readable by whoever may read the automation
-   * page itself (`project.read_brief`).
+   * page of its build (`briefBuilds`, as the page itself).
    */
-  const automationReport = await prisma.automationReport.findFirst({
+  const automationReports = await prisma.automationReport.findMany({
     where: { fileId: file.id },
-    select: { projectId: true },
+    select: { projectId: true, buildId: true },
   })
-  if (automationReport) {
-    const ctx = await projectRelations(user, automationReport.projectId)
-    if (!ctx) throw new NotFoundError('File')
-    authorize(user, 'project.read_brief', ctx.relations)
+  if (automationReports.length > 0) {
+    await assertReadsBriefOfAny(
+      user,
+      automationReports.map((r) => ({ id: r.buildId, projectId: r.projectId })),
+    )
     return
   }
 

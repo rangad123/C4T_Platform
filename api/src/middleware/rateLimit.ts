@@ -164,7 +164,9 @@ export const paymentRevealLimiter = rateLimit({
  * guesser must not be able to lock the owner out). Only a wrong password (401)
  * spends the budget; a change that goes through or a too-weak new password
  * does not. The HRMS change-password has the same budget, per employee (owner
- * decision, round 9 question 44).
+ * decision, round 9 question 44), and the two other HRMS password step-ups (an
+ * admin's PAN and bank reveal, an employee's own bank and PAN change) spend the
+ * same one: a live session guessing the password is the same threat there.
  */
 const wrongPasswordLimiter = (key: (req: Request) => string) =>
   rateLimit({

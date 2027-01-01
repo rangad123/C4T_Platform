@@ -69,16 +69,26 @@ export function withLowEffort<M>(model: M, provider: LlmProviderId, modelName: s
 /**
  * Tokens added to a call's answer limit for a model on Anthropic's Messages API that thinks without being asked, which counts the
  * thinking in that limit: a gateway model (MiniMax thought 1,000-9,700 tokens a call on the bench, so a 600-token review or an 8,000-token
- * rules answer was cut off) and Claude from 5 on (Haiku 5.5 at low effort can use up a 200-token defect verdict thinking).
- * A limit stays what the answer itself may use; the provider bills only the tokens used. Claude 3 and 4 and the other providers are
- * sent their limits unchanged.
+ * rules answer was cut off) and Claude from 5 on (Haiku 5.5 at low effort can use up a 200-token defect verdict thinking). OpenAI's
+ * reasoning models (its `max_output_tokens` counts the reasoning) and Gemini from 2.5 on (its thinking counts in `maxOutputTokens`, and a
+ * small limit comes back empty with MAX_TOKENS) need it the same way; both are the providers' default models.
+ * A limit stays what the answer itself may use; the provider bills only the tokens used. Claude 3 and 4, OpenAI's other models, older
+ * Gemini models and OpenAI-compatible endpoints are sent their limits unchanged.
  */
 export const THINKING_ROOM_TOKENS = 12_000;
 /** The highest answer limit the room may raise a call to (a model refuses a limit above its own). */
 const ROOM_CEILING = 64_000;
 
+/** OpenAI's reasoning models, by the SDK's own rule: the o-series, and GPT from 5 on except the chat models (gpt-5-chat-latest). */
+const isOpenAiReasoning = (m: string) => /^o\d+(?:-|$)/i.test(m) || (/^gpt-([5-9]|\d{2,})(?![0-9])/i.test(m) && !/^gpt-\d+-chat/i.test(m));
+/** Gemini from 2.5 on, which thinks by default. */
+const isGeminiThinking = (m: string) => /^(?:models\/)?gemini-(?:2\.5|[3-9])/i.test(m);
+
 export function thinkingRoom(provider: string, modelName: string): number {
-    return provider === "anthropic" && !isClaudeBefore5(modelName) ? THINKING_ROOM_TOKENS : 0;
+    if (provider === "anthropic") return isClaudeBefore5(modelName) ? 0 : THINKING_ROOM_TOKENS;
+    if (provider === "openai") return isOpenAiReasoning(modelName) ? THINKING_ROOM_TOKENS : 0;
+    if (provider === "google") return isGeminiThinking(modelName) ? THINKING_ROOM_TOKENS : 0;
+    return 0;
 }
 
 /** The limit a call with answer limit `limit` is sent with (thinkingRoom). */

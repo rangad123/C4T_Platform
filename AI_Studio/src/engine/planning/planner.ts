@@ -795,7 +795,7 @@ export async function planScenarios(ctx: EngineContext, crawled: AppModel, opts:
     for (let r = 0; r < GAP_ROUNDS && !stopped; r++) {
         throwIfAborted(ctx.signal);
         const full = kept.length >= max;
-        const transitionGaps: CoverageTarget[] = full ? [] : uncoveredTransitions(model.screenMap, kept, model.origin, model.journeys).map((g) => ({ kind: "transition" as const, ...g }));
+        const transitionGaps: CoverageTarget[] = full ? [] : uncoveredTransitions(model.screenMap, kept, model.origin, model.journeys).map((g) => ({ kind: "transition" as const, ...g, page: bare(g.page) }));
         const gaps = full ? [] : [...planCoverage(model, kept).untouched, ...transitionGaps];
         // Open as the plan's coverage counts it: a scenario that lists a requirement but checks nothing of it leaves it open (requirementsCoverage).
         const checked = new Set(requirementsCoverage(reqs, kept).covered);

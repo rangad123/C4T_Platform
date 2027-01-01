@@ -7,6 +7,8 @@
  * changes, no exploration of its own (the crawl's pages are the pages), Chromium only, no AI review. A browser that cannot start or a page that
  * does not open is an entry in the report's errors, never a finding about the application.
  */
+// First: it must patch Playwright's selector registration before @l10n/report loads (see the file).
+import "./name-safe-selectors.js";
 import dns from "node:dns/promises";
 import fs from "node:fs/promises";
 import net from "node:net";
@@ -22,7 +24,7 @@ import type { AppModel } from "../understanding/app-model.js";
 import { isPrivateHost } from "../../platform/http/net-guard.js";
 import { maskText } from "../../platform/secrets/redact-text.js";
 import type { StorageState } from "../auth/storage-state.js";
-import { checkLocalizationSettings, type LocalizationSettings } from "./settings.js";
+import { checkLocalizationSettings, isLanguageTag, sameProblemKey, type LocalizationSettings } from "./settings.js";
 
 export * from "./settings.js";
 
@@ -73,10 +75,16 @@ export async function allowPrivateFor(url: string): Promise<string[]> {
 
 /**
  * The engine adds the language to the address itself (/de/pricing, /pricing?lang=de): a crawled page that already has one (/en/pricing,
- * /pricing?lang=en) is given without it.
+ * /pricing?lang=en) is given without it. A path's language is also one in another spelling of a chosen language: the crawl of an en-US
+ * site records /en-US/pricing, and with en chosen the engine would otherwise open /de/en-US/pricing, which no site has.
  */
 function pagesFor(paths: readonly string[], s: LocalizationSettings): string[] {
+    const primary = (tag: string) => tag.split("-")[0]!.toLowerCase();
     const locales = new Set(s.locales.map((l) => l.toLowerCase()));
+    const chosen = new Set(s.locales.map(primary));
+    // Language, then an optional script and region (en-US, zh-Hant-TW, es-419): not a slug such as en-route.
+    const tagShape = /^[A-Za-z]{2,3}(-[A-Za-z]{4})?(-(?:[A-Za-z]{2}|\d{3}))?$/;
+    const ownLanguage = (seg: string) => locales.has(seg.toLowerCase()) || (tagShape.test(seg) && isLanguageTag(seg) && chosen.has(primary(seg)));
     const bare = paths.map((p) => {
         if (s.localeStrategy === "query") {
             const u = new URL(`http://x${p}`);
@@ -85,7 +93,7 @@ function pagesFor(paths: readonly string[], s: LocalizationSettings): string[] {
         }
         if (s.localeStrategy !== "path") return p;
         const m = /^\/([^/?#]+)(.*)$/.exec(p);
-        return m && locales.has(m[1]!.toLowerCase()) ? (m[2]!.startsWith("/") ? m[2]! : `/${m[2]!}`) : p;
+        return m && ownLanguage(m[1]!) ? (m[2]!.startsWith("/") ? m[2]! : `/${m[2]!}`) : p;
     });
     return bare.length ? [...new Set(bare)] : ["/"];
 }
@@ -214,12 +222,30 @@ async function keepPictures(deps: LocalizationDeps, report: ScanReport, outDir: 
     return kept;
 }
 
+/**
+ * Without the "text is cut off" findings about text kept for screen readers only (a "Skip to content" link in a 1x1 pixel box): cutting
+ * it off is how such a box hides it from sight.
+ */
+export function withoutScreenReaderText(report: ScanReport): ScanReport {
+    const tiny = (w: unknown, h: unknown) => typeof w === "number" && typeof h === "number" && w <= 1 && h <= 1;
+    const hidden = (f: ScanReport["findings"][number]) =>
+        f.evidence.some((e) => {
+            const d = (e.data ?? {}) as { clientWidth?: unknown; clientHeight?: unknown; clipRect?: { left: number; right: number; top: number; bottom: number } };
+            if (f.subcategory === "text-clipped") return tiny(d.clientWidth, d.clientHeight);
+            return f.subcategory === "clipped-by-ancestor" && !!d.clipRect && tiny(d.clipRect.right - d.clipRect.left, d.clipRect.bottom - d.clipRect.top);
+        });
+    return { ...report, findings: report.findings.filter((f) => !hidden(f)) };
+}
+
 /** The engine's own records about its coverage (a check that threw, content it could not enter): the outcome's notes, not findings. */
 const ABOUT_THE_SCAN = new Set(["check-error", "not-checked"]);
 
-/** The run log's last line: the findings to review as the Outcome tab counts them, and every problem the scan reported (not only pages that did not open). */
+/**
+ * The run log's last line: the findings to review as the Outcome tab counts them (the same problem on several pages or in several
+ * languages is one), and every problem the scan reported (not only pages that did not open).
+ */
 export function doneEvent(report: ScanReport, pictures: number): EngineEvent {
-    const findings = report.findings.filter((f) => !ABOUT_THE_SCAN.has(f.subcategory)).length;
+    const findings = new Set(report.findings.filter((f) => !ABOUT_THE_SCAN.has(f.subcategory)).map(sameProblemKey)).size;
     const errors = report.scan.errors.length;
     return {
         stage: "validation",
@@ -267,7 +293,7 @@ export async function runLocalizationChecks(ctx: EngineContext, deps: Localizati
             if (e instanceof ConfigError) throw new Error(`The localization checks could not start: ${e.problems.map((p) => maskText(p, deps.secrets ?? [])).join("; ").slice(0, 600)}`);
             throw e;
         }
-        const report = maskedReport(result.report, deps.secrets ?? []);
+        const report = withoutScreenReaderText(maskedReport(result.report, deps.secrets ?? []));
         const pictures = await keepPictures(deps, report, outDir);
         await deps.sink.saveTextArtifact(L10N_REPORT_KIND, L10N_REPORT_FILE, reportJson(report));
         ctx.emit(doneEvent(report, pictures));

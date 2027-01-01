@@ -414,6 +414,16 @@ function keptLines(kept: FindingReportInput["kept"], run: FindingReportInput["ru
 
 const where = (l: { file: string; line: number; function?: string; route?: string }) => `${l.file}:${l.line}${l.function ? ` in ${l.function}()` : ""}${l.route ? ` (${l.route})` : ""}`;
 
+/**
+ * How often the failure came back. `same` counts only repeats of one application failure (classify.ts reproduction), so attempts that
+ * all failed for another reason (a step that timed out, the runner) are said as failed, never as "0 of 3 failed the same way".
+ */
+function reproducedLine(rep: { same: number; of: number }, failed: number): string {
+    const of = `${rep.of} attempt${rep.of === 1 ? "" : "s"}`;
+    if (rep.same) return `${rep.same} of ${of} failed the same way.`;
+    return failed ? `${failed} of ${of} failed, not in a way that points at the application.` : `None of the ${of} failed.`;
+}
+
 /** The 13 fields from a finding group, every text masked for leaving AI Studio. */
 export function buildFindingReport(src: FindingReportInput): FindingReport {
     const f = src.members[0]!;
@@ -491,7 +501,7 @@ export function buildFindingReport(src: FindingReportInput): FindingReport {
         steps,
         expected: [`${line(readable(f.expected.text.replace(RAW_VALUE, "").replace(MULTILINE_VALUE, "")), 600, keep)}${source ? ` (source: ${line(source, 100)})` : ""}`],
         actual: [...actual, onPages].filter(Boolean),
-        reproduction: rep.of ? [`${rep.same} of ${rep.of} attempts failed the same way.`] : [],
+        reproduction: rep.of ? [reproducedLine(rep, f.attempts.filter((a) => a.outcome !== "passed").length)] : [],
         evidence: [...requests, ...answers, ...stack, ...recorded, ...rawLines, ...keptLines(src.kept, src.run, src.evidenceUrl, src.neverAttachedSaidOnce)],
         likelyCause: [...cause, ...(src.analysis?.text ? [`AI analysis (a reading of the evidence, not verified): ${line(src.analysis.text, 900)}`] : [])].filter(Boolean),
         nextStep: [line(next, 600)],

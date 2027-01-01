@@ -713,4 +713,32 @@ describe('recurrence and verification', () => {
       }),
     ).not.toBeNull()
   })
+
+  it('a report closed as a duplicate (or rejected) does not hold the issue back from verified', async () => {
+    // "Link as duplicate" leaves the report in the issue as DUPLICATE; nothing of it is re-tested.
+    const { issueId, bugIds } = await issueWith(TriageIssueStatus.RETESTING, [
+      BugStatus.FIXED,
+      BugStatus.DUPLICATE,
+      BugStatus.REJECTED,
+    ])
+    await tester.post(`/v1/bugs/${bugIds[0]}/status`, { status: 'VERIFIED' }).expect(200)
+    await waitFor(
+      'issue verified',
+      async () =>
+        (await prisma.triageIssue.findUniqueOrThrow({ where: { id: issueId } })).status ===
+        'VERIFIED',
+    )
+  })
+
+  it('a report still being fixed does hold it back', async () => {
+    const { issueId, bugIds } = await issueWith(TriageIssueStatus.RETESTING, [
+      BugStatus.FIXED,
+      BugStatus.IN_PROGRESS,
+    ])
+    await tester.post(`/v1/bugs/${bugIds[0]}/status`, { status: 'VERIFIED' }).expect(200)
+    await new Promise((r) => setTimeout(r, 400))
+    expect((await prisma.triageIssue.findUniqueOrThrow({ where: { id: issueId } })).status).toBe(
+      'RETESTING',
+    )
+  })
 })

@@ -596,7 +596,10 @@ export default async function TesterDetailPage({
     canVerify: hasPermission(viewer, 'tester.verify'),
     canSuspend: hasPermission(viewer, 'tester.suspend'),
   })
-  const canVerify = statusChoices.length > 0
+  // Not for someone whose role was changed away from tester: the API refuses,
+  // since suspending here suspends their account.
+  const stillTester = tester.user.role === 'TESTER'
+  const canVerify = statusChoices.length > 0 && stillTester
   // A sub-admin held to their assigned projects cannot reveal bank details (the API refuses).
   const scopedToProjects =
     viewer.role === 'SUB_ADMIN' && viewer.permissions.includes('project.scope_to_assigned')
@@ -798,7 +801,9 @@ export default async function TesterDetailPage({
                 <p style={{ margin: 0 }}>
                   {tester.status === 'ARCHIVED'
                     ? 'This account is archived. Reinstate it from Users first.'
-                    : 'Ask an administrator for the permission. tester.verify covers verifying a tester; tester.suspend covers suspending and reinstating one.'}
+                    : !stillTester
+                      ? 'This person is no longer a tester. Their account is managed in Users.'
+                      : 'Ask an administrator for the permission. tester.verify covers verifying a tester; tester.suspend covers suspending and reinstating one.'}
                 </p>
               </div>
             )}

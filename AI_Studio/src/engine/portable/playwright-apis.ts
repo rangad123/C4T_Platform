@@ -94,7 +94,7 @@ export const NOT_PLAYWRIGHT: ReadonlySet<string> = new Set([
     "split", "replace", "replaceAll", "trim", "trimStart", "trimEnd", "toLowerCase", "toUpperCase", "toPrecision", "startsWith", "endsWith", "padStart", "padEnd", "repeat", "charAt", "charCodeAt", "codePointAt", "localeCompare", "normalize", "match", "matchAll", "search", "substring", "toString", "toFixed", "toISOString", "valueOf", "at",
     "parse", "stringify", "assign", "create", "freeze", "fromEntries", "getOwnPropertyNames", "hasOwnProperty", "isFinite", "isInteger", "isSafeInteger", "isNaN", "parseInt", "parseFloat", "max", "min", "floor", "ceil", "round", "abs", "random", "pow", "sqrt", "trunc", "now",
     "then", "catch", "finally", "resolve", "reject", "race", "allSettled", "exec", "set", "has", "add", "call", "apply", "bind", "write", "writeBigUInt64BE", "readUInt32BE", "alloc", "for", "observe", "disconnect", "getEntries", "getEntriesByName", "getEntriesByType", "querySelector", "querySelectorAll", "closest", "matches", "getComputedStyle", "getBoundingClientRect", "getClientRects", "checkVisibility", "contains", "setAttribute", "removeAttribute", "hasAttribute",
-    "getElementById", "createElement", "appendChild", "scrollTo", "setItem",
+    "getElementById", "createElement", "appendChild", "scrollTo", "getItem", "setItem",
     "encodeURIComponent", "decodeURIComponent", "toJSON",
     // Node.js
     "createHmac", "update", "digest", "randomUUID", "randomBytes", "existsSync", "readFileSync", "writeFileSync", "mkdirSync", "rmSync", "renameSync", "statSync", "readdirSync", "unlinkSync", "mkdtempSync", "tmpdir", "isFile", "isDirectory", "basename", "dirname", "extname",

@@ -273,7 +273,7 @@ export function renderReportHtml(d: ProjectReportData): string {
             : d.ran === 0
               ? `${d.total === 1 ? "The test has not" : `None of the ${d.total} tests has`} run yet.`
               : d.counts.needsReview + d.counts.failed === 0
-                ? `All ${d.counts.validated} tests that ran passed.`
+                ? d.counts.validated === 1 ? "The 1 test that ran passed." : `All ${d.counts.validated} tests that ran passed.`
                 : `${d.findings.length ? `${d.findings.length} ${bugs ? "other " : ""}finding${d.findings.length === 1 ? "" : "s"}${sev ? ` (${sev})` : ""} need${d.findings.length === 1 ? "s" : ""}` : `no ${bugs ? "other " : ""}finding needs`} attention${andAlso(apart)}.${d.dismissed ? ` ${d.dismissed} ${d.dismissed === 1 ? "was" : "were"} marked not a bug by a person.` : ""}`;
     const headline = bugs ? `${bugs}${rest.charAt(0).toLowerCase()}${rest.slice(1)}` : cap(rest);
     const list = (items: string[]) => (items.length ? `<ul>${items.join("")}</ul>` : "");

@@ -195,6 +195,12 @@ export function fillPath(path: string, ep: ApiEndpointModel, override?: (name: s
     return ok ? out : null;
 }
 
+/**
+ * A text id no record has. A UUID one is shaped as a UUID: the framework refuses any other text as malformed (400 or 422) before the record
+ * is looked up, so the lookup (and a 404 the document gives for it, or a crash on a missing record) is never reached.
+ */
+const unknownText = (format?: string) => (format === "uuid" ? "00000000-0000-4000-8000-000000000000" : "does-not-exist-000");
+
 /** A valid made-up value for a text with a documented format: "test" is refused as a date. */
 const FORMATTED: Record<string, string> = { date: "2030-01-01", "date-time": "2030-01-01T00:00:00Z", uuid: "123e4567-e89b-12d3-a456-426614174000", email: "qa@example.com", uri: "https://example.com" };
 
@@ -313,8 +319,13 @@ function pathFromList(ep: ApiEndpointModel, endpoints: ApiEndpointModel[]): { pa
 export function violations(schema: Schema): Array<{ what: string; value: unknown }> {
     const out: Array<{ what: string; value: unknown }> = [];
     if (schema.type === "integer" || schema.type === "number") {
-        if (typeof schema.maximum === "number") out.push({ what: `above its maximum (${schema.maximum})`, value: schema.maximum + 1 });
-        if (typeof schema.minimum === "number") out.push({ what: `below its minimum (${schema.minimum})`, value: schema.minimum - 1 });
+        // An exclusive bound (3.1's number, or 3.0's flag on maximum / minimum) is itself outside the range: the bound is the case.
+        const exMax = typeof schema.exclusiveMaximum === "number" ? schema.exclusiveMaximum : schema.exclusiveMaximum === true ? schema.maximum : undefined;
+        const exMin = typeof schema.exclusiveMinimum === "number" ? schema.exclusiveMinimum : schema.exclusiveMinimum === true ? schema.minimum : undefined;
+        if (typeof exMax === "number") out.push({ what: `at its exclusive maximum (${exMax})`, value: exMax });
+        else if (typeof schema.maximum === "number") out.push({ what: `above its maximum (${schema.maximum})`, value: schema.maximum + 1 });
+        if (typeof exMin === "number") out.push({ what: `at its exclusive minimum (${exMin})`, value: exMin });
+        else if (typeof schema.minimum === "number") out.push({ what: `below its minimum (${schema.minimum})`, value: schema.minimum - 1 });
     }
     if (schema.type === "string" && !schema.enum) {
         if (typeof schema.minLength === "number" && schema.minLength > 0) out.push({ what: schema.minLength === 1 ? "empty" : `shorter than ${schema.minLength} characters`, value: "a".repeat(schema.minLength - 1) });
@@ -456,7 +467,7 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
         const happyPath = filledPath ?? listed?.path;
         const target = pathParams[0];
         const targetSpec = ep.spec?.parameters.find((p) => p.name === target);
-        const missing = target ? fillPath(ep.path, ep, (n) => (n === target ? (targetSpec?.type === "string" ? "does-not-exist-000" : "999999999") : undefined)) : null;
+        const missing = target ? fillPath(ep.path, ep, (n) => (n === target ? (targetSpec?.type === "string" ? unknownText(targetSpec.format) : "999999999") : undefined)) : null;
 
         // 1 ── Happy path. Not with a value discovery kept out of an observed body (a refresh token, a one-time code): "[redacted]" is refused.
         if (happyPath && !(origin === "network" && JSON.stringify(validBody ?? null).includes(JSON.stringify(REDACTED)))) {
@@ -715,7 +726,7 @@ export function generateApiSpecs(endpoints: ApiEndpointModel[], opts: ApiGenOpti
         const notFound = documentedStatus(ep, "404", "422");
         if (notFound) {
             for (const { field } of references.filter((r) => unresolved.every((u) => u === r.field))) {
-                documentedCases.push(documentedCase(`rejects an unknown "${field}"`, notFound, [req(ep, filledPath, { query: queryObj, body: { ...realBody, [field]: "does-not-exist-000" } }, `Use a ${field} that does not exist`)]));
+                documentedCases.push(documentedCase(`rejects an unknown "${field}"`, notFound, [req(ep, filledPath, { query: queryObj, body: { ...realBody, [field]: unknownText(props[field]?.format) } }, `Use a ${field} that does not exist`)]));
             }
         }
         // A write whose document says a repeat adds to what is there (the cart's "adds to the line") accepts the repeat: no duplicate case.

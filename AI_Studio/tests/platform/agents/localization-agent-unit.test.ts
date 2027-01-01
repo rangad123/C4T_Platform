@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { ConfigError, resolveConfig, runScan } from "@l10n/report";
-import { L10N_REPORT_KIND, allowPrivateFor, doneEvent, localizationConfig, localizationPaths, maskedReport, reportJson, runLocalizationChecks } from "../../../src/engine/localization/index.js";
+import { L10N_REPORT_KIND, allowPrivateFor, doneEvent, localizationConfig, localizationPaths, maskedReport, reportJson, runLocalizationChecks, withoutScreenReaderText } from "../../../src/engine/localization/index.js";
 import { BASELINE_NOT_CHOSEN, NEEDS_TWO_LOCALES, checkLocalizationSettings, type LocalizationSettings } from "../../../src/engine/localization/settings.js";
 import { AGENT_REQUIREMENTS } from "../../../src/platform/preflight/requirements.js";
 import { DEFAULT_JOB_OPTIONS } from "../../../src/platform/repo.js";
@@ -278,5 +278,20 @@ describe("round 8 (lane l10n)", () => {
         }), 0);
         expect(e.message).toBe("Localization checks: 1 finding(s) to review, 1 problem(s) the scan reported.");
         expect(e.data).toMatchObject({ findings: 1, errors: 1 });
+    });
+});
+
+describe("text kept for screen readers", () => {
+    it("is not reported as cut off, while visible cut-off text still is", () => {
+        const f = (id: string, subcategory: string, data: unknown) => ({ id, subcategory, evidence: [{ kind: "measurement", summary: "", data }] });
+        const report = {
+            findings: [
+                f("skip link", "text-clipped", { clientWidth: 1, clientHeight: 1 }),
+                f("in a hidden box", "clipped-by-ancestor", { clientWidth: 90, clientHeight: 20, clipRect: { left: 5, right: 6, top: 5, bottom: 6 } }),
+                f("menu item", "text-clipped", { clientWidth: 120, clientHeight: 20 }),
+                f("no measurement", "missing-translation", undefined),
+            ],
+        } as unknown as Parameters<typeof withoutScreenReaderText>[0];
+        expect(withoutScreenReaderText(report).findings.map((x) => x.id)).toEqual(["menu item", "no measurement"]);
     });
 });

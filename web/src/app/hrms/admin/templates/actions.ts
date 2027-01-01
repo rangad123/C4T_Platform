@@ -3,6 +3,7 @@
 import { revalidateHrms } from '@/lib/hrms/revalidate'
 import { requireHrRole } from '@/lib/hrms/hr-session'
 import { hrActionFetch } from '@/lib/hrms/hr-action-fetch'
+import { hrActionDelete } from '@/lib/hrms/hr-action-delete'
 
 const BASE = '/admin/templates'
 
@@ -23,6 +24,6 @@ export async function createTemplate(formData: FormData): Promise<void> {
 
 export async function deleteTemplate(id: string): Promise<void> {
   await requireHrRole(['ADMIN'])
-  await hrActionFetch(`hrms/templates/${id}`, { method: 'DELETE' })
+  await hrActionDelete(`hrms/templates/${id}`)
   revalidateHrms(BASE)
 }

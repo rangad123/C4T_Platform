@@ -2,19 +2,23 @@ import {
   type Prisma,
   BugStatus,
   type BugSeverity,
-  OrgMemberRole,
   AssignmentStatus,
   TestCaseResult,
-  TesterStatus,
   Role,
 } from '@prisma/client'
 import { prisma } from '../../lib/prisma.js'
 import { NotFoundError, ForbiddenError, BadRequestError, ConflictError } from '../../lib/errors.js'
 import { buildMeta, buildOrderBy, toSkipTake } from '../../lib/pagination.js'
 import { bugScope } from '../../lib/access/scopes.js'
+import { teamOwnerIds } from '../../lib/access/team.js'
 import { searchTerms } from '../../lib/search.js'
 import { isAdminSide } from '../../middleware/authorize.js'
-import { bugRelations, projectRelations, type RelationSet } from '../../lib/access/relations.js'
+import {
+  bugRelations,
+  projectRelations,
+  STAFF_ACCOUNT,
+  type RelationSet,
+} from '../../lib/access/relations.js'
 import {
   authorize,
   can,
@@ -26,12 +30,12 @@ import {
 } from '../../lib/access/policy.js'
 import { nextReference } from '../../lib/reference.js'
 import { createNotification, createNotifications } from '../notifications/notifications.service.js'
-import { refreshTesterAggregates } from '../testers/testers.service.js'
+import { assertProfileMayFile, refreshTesterAggregates } from '../testers/testers.service.js'
 import { createDownloadUrl } from '../../lib/storage.js'
 import { onBugStatusChanged } from '../triage/lifecycle/hooks.js'
 import { onTestReportCreated } from '../triage/regression/index.js'
 import { resolveBuildId, isProjectOpenForWork } from '../projects/projects.service.js'
-import { BUG_SORT_FIELDS, type ListBugsQuery } from './bugs.schema.js'
+import { BUG_SORT_FIELDS, OPEN_BUG_STATUSES, type ListBugsQuery } from './bugs.schema.js'
 
 const bugSelect = {
   /**
@@ -97,6 +101,20 @@ const bugSelect = {
   _count: { select: { attachments: true, comments: true } },
 } satisfies Prisma.BugSelect
 
+/**
+ * `bugSelect` with the comment count this reader may see. Internal notes are hidden from the
+ * customer and the tester, but the count still had them: a customer's list (and their report
+ * download's Comments column) said 3 where the bug showed 1.
+ */
+function bugSelectFor(seesInternal: boolean) {
+  return seesInternal
+    ? bugSelect
+    : {
+        ...bugSelect,
+        _count: { select: { attachments: true, comments: { where: { isInternal: false } } } },
+      }
+}
+
 /** True when the only thing granting access is having reported it. */
 function isReporterOnly(relations: RelationSet): boolean {
   return (
@@ -134,7 +152,11 @@ export async function listBugs(user: Express.AuthenticatedUser, query: ListBugsQ
     ...(query.projectId ? { projectId: query.projectId } : {}),
     ...(query.buildId ? { buildId: query.buildId } : {}),
     ...(query.buildIds?.length ? { buildId: { in: query.buildIds } } : {}),
-    ...(query.status ? { status: query.status } : {}),
+    ...(query.status
+      ? { status: query.status }
+      : query.open
+        ? { status: { in: OPEN_BUG_STATUSES } }
+        : {}),
     ...(query.severity ? { severity: query.severity } : {}),
     ...(query.type ? { type: query.type } : {}),
     ...(query.featureId ? { featureId: query.featureId } : {}),
@@ -183,8 +205,15 @@ export async function listBugs(user: Express.AuthenticatedUser, query: ListBugsQ
   const [items, total] = await Promise.all([
     prisma.bug.findMany({
       where,
-      select: bugSelect,
-      orderBy: buildOrderBy(query.sort, query.order, BUG_SORT_FIELDS, 'createdAt'),
+      // Only staff read internal notes (`bug.comment_internal`), so only they count them.
+      select: bugSelectFor(isAdminSide(user)),
+      // BugSeverity is declared CRITICAL first and Postgres sorts an enum in declared order, so
+      // "Severity, descending" (the pages' default order) listed Low bugs first. Descending
+      // severity means the most severe first.
+      orderBy:
+        query.sort === 'severity'
+          ? { severity: query.order === 'desc' ? 'asc' : 'desc' }
+          : buildOrderBy(query.sort, query.order, BUG_SORT_FIELDS, 'createdAt'),
       ...toSkipTake(query),
     }),
     prisma.bug.count({ where }),
@@ -206,7 +235,7 @@ export async function getBug(user: Express.AuthenticatedUser, id: string) {
   const bug = await prisma.bug.findFirst({
     where: { id, deletedAt: null },
     select: {
-      ...bugSelect,
+      ...bugSelectFor(seesInternal),
       attachments: {
         select: {
           id: true,
@@ -442,13 +471,7 @@ export async function createBug(
   // The roster row outlives the profile it was given to: a tester an admin
   // sent back to PENDING still holds it. Only an ACTIVE profile files bugs
   // (owner decision, round 9 question 18), as only one may accept work.
-  const profile = await prisma.testerProfile.findUnique({
-    where: { userId: user.id },
-    select: { status: true },
-  })
-  if (profile?.status !== TesterStatus.ACTIVE) {
-    throw new ForbiddenError('Your tester profile is not active, so you cannot report bugs.')
-  }
+  await assertProfileMayFile(user.id, 'bugs')
 
   if (attachmentFileIds.length > 0) {
     const files = await prisma.fileObject.findMany({
@@ -555,14 +578,14 @@ async function notifyProjectSide(
   excludeUserId?: string,
 ) {
   const [owners, managers] = await Promise.all([
-    prisma.organisationMember.findMany({
-      where: { organisationId, orgRole: OrgMemberRole.OWNER },
-      select: { userId: true },
+    teamOwnerIds(organisationId),
+    prisma.managerAssignment.findMany({
+      where: { projectId, manager: STAFF_ACCOUNT },
+      select: { managerId: true },
     }),
-    prisma.managerAssignment.findMany({ where: { projectId }, select: { managerId: true } }),
   ])
 
-  const recipients = [...owners.map((o) => o.userId), ...managers.map((m) => m.managerId)].filter(
+  const recipients = [...owners, ...managers.map((m) => m.managerId)].filter(
     (id) => id !== excludeUserId,
   )
 
@@ -601,7 +624,7 @@ export async function updateBug(
   const updated = await prisma.bug.update({
     where: { id },
     data: input,
-    select: bugSelect,
+    select: bugSelectFor(isAdminSide(user)),
   })
   return maskReporter(user, updated)
 }
@@ -692,12 +715,24 @@ export async function checkStatusChange(
     }
   }
 
+  // The original as an id; a reference is looked up on this bug's own project.
+  let duplicateOfId = input.duplicateOfId
   if (input.duplicateOfId) {
-    if (input.duplicateOfId === id) throw new BadRequestError('A bug cannot duplicate itself')
-    const target = await prisma.bug.findFirst({
-      where: { id: input.duplicateOfId, deletedAt: null },
-      select: { id: true, projectId: true, duplicateOfId: true },
-    })
+    const select = { id: true, projectId: true, duplicateOfId: true } as const
+    const target =
+      (await prisma.bug.findFirst({
+        where: { id: input.duplicateOfId, deletedAt: null },
+        select,
+      })) ??
+      (await prisma.bug.findFirst({
+        where: {
+          projectId: bug.projectId,
+          reference: { equals: input.duplicateOfId, mode: 'insensitive' },
+          deletedAt: null,
+        },
+        select,
+      }))
+    if (target?.id === id) throw new BadRequestError('A bug cannot duplicate itself')
     if (!target) throw new BadRequestError('The bug it duplicates does not exist')
     if (target.projectId !== bug.projectId) {
       throw new BadRequestError('A duplicate must be on the same project')
@@ -706,8 +741,9 @@ export async function checkStatusChange(
     if (target.duplicateOfId === id) {
       throw new BadRequestError('That bug is already marked a duplicate of this one')
     }
+    duplicateOfId = target.id
   }
-  return { bug, current, actors }
+  return { bug, current, actors, duplicateOfId }
 }
 
 /**
@@ -727,18 +763,18 @@ export async function changeBugStatus(
     note?: string
   },
 ) {
-  const { bug, current } = await checkStatusChange(user, id, input)
+  const { bug, current, duplicateOfId } = await checkStatusChange(user, id, input)
 
   const updated = await prisma.$transaction(async (tx) => {
     const result = await tx.bug.update({
       where: { id },
       data: {
         ...(input.severity ? { severity: input.severity } : {}),
-        ...(input.duplicateOfId !== undefined ? { duplicateOfId: input.duplicateOfId } : {}),
+        ...(duplicateOfId !== undefined ? { duplicateOfId } : {}),
         // Last, so a move out of DUPLICATE clears the link whatever else was sent.
         ...statusFields(current, input.status),
       },
-      select: bugSelect,
+      select: bugSelectFor(isAdminSide(user)),
     })
 
     if (input.status && input.status !== current) {
@@ -923,9 +959,14 @@ export async function bulkChangeBugStatus(
       }
 
       // Nothing to do is a skip, as the bug list tells the reader: ten selected with four already
-      // CONFIRMED used to report "10 moved".
-      if (input.status === current && !input.severity) {
-        skipped.push({ id, reason: `Already ${current}` })
+      // CONFIRMED used to report "10 moved", and so did a severity the bug already had.
+      const moves = input.status !== undefined && input.status !== current
+      const severityNow = input.severity
+        ? (await prisma.bug.findUniqueOrThrow({ where: { id }, select: { severity: true } }))
+            .severity
+        : undefined
+      if (!moves && input.severity === severityNow) {
+        skipped.push({ id, reason: `Already ${input.status ?? input.severity}` })
         continue
       }
 
@@ -1080,16 +1121,13 @@ export async function addComment(
     // The customer's owners and the project's managers, as for a new bug (owner decision,
     // round 8 question 24).
     const [owners, managers] = await Promise.all([
-      prisma.organisationMember.findMany({
-        where: { organisationId: bug.organisationId, orgRole: OrgMemberRole.OWNER },
-        select: { userId: true },
-      }),
+      teamOwnerIds(bug.organisationId),
       prisma.managerAssignment.findMany({
-        where: { projectId: bug.projectId },
+        where: { projectId: bug.projectId, manager: STAFF_ACCOUNT },
         select: { managerId: true },
       }),
     ])
-    for (const id of [...owners.map((o) => o.userId), ...managers.map((m) => m.managerId)]) {
+    for (const id of [...owners, ...managers.map((m) => m.managerId)]) {
       if (id !== user.id) recipients.add(id)
     }
 

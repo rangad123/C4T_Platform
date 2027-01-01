@@ -7,6 +7,7 @@ import { Badge, Callout, EmptyState, ErrorState, ListSkeleton } from "../../comp
 import { friendlyError, isActive } from "../../lib/labels";
 import { BadgeKey } from "../../components/Tooltip";
 import { useFetch } from "../../lib/hooks";
+import { useHere } from "../auth/project-access";
 import { routes, type AgentTab } from "../../lib/router";
 import { ExplorerKnowledge } from "../explore/ExplorerKnowledge";
 import { CandidateFindings } from "../runs/CandidateFindings";
@@ -49,7 +50,7 @@ export function AgentPage({ id, agentId, tab, runId }: { id: string; agentId: st
                 <div className="stack">
                     {/* Test Case Generation's Outcome says why its run failed in its own words; every other agent's says it here. */}
                     {/* Before Run: the checks its start makes, so a missing piece shows here and not inside a failed report. */}
-                    {a!.status !== "running" && <PreflightCheck projectId={id} agentId={agentId} onResult={setPf} />}
+                    {a!.status !== "running" && <OwnChecks projectId={id} agentId={agentId} onResult={setPf} />}
                     {agentId !== "test-generation" && a!.status === "not-started" && failedWhy(a!) && (
                         <Callout tone={statusWords(a!).tone} title="The last run did not start">
                             <span data-testid="agent-failed-why">{failedWhy(a!)}</span>
@@ -61,7 +62,8 @@ export function AgentPage({ id, agentId, tab, runId }: { id: string; agentId: st
                     {view && <AgentReportView key={`${a!.runs}-${a!.status}`} projectId={id} agentId={agentId} />}
                     {view ? <view.Outcome projectId={id} /> : <NotShownYet name={a!.name} />}
                     {/* What a check agent found, to Confirm, call Not a bug or file as an issue; shown only when it found any. */}
-                    {agentId !== "test-generation" && <CandidateFindings projectId={id} agentId={agentId} byRules={a!.lastRun?.byRules} explores={false} />}
+                    {/* Keyed like the report: it reads once, so a run that ends while the page is open would not show what it found. */}
+                    {agentId !== "test-generation" && <CandidateFindings key={`${a!.runs}-${a!.status}`} projectId={id} agentId={agentId} byRules={a!.lastRun?.byRules} explores={false} />}
                 </div>
             )),
         },
@@ -116,13 +118,18 @@ export function AgentPage({ id, agentId, tab, runId }: { id: string; agentId: st
                         </>
                     )
                 }
-                actions={a && a.status !== "running" ? <RunAgentLink href={routes.newProject({ project: id, agent: agentId })}>Run</RunAgentLink> : undefined}
+                actions={a && a.status !== "running" ? <RunAgentLink projectId={id} href={routes.newProject({ project: id, agent: agentId })}>Run</RunAgentLink> : undefined}
                 sections={sections}
                 current={runId ? "runs" : tab}
                 hrefOf={(k) => routes.projectAgent(id, agentId, k as AgentTab)}
             />
         </RunBlocker.Provider>
     );
+}
+
+/** The checks before a run, for a person who may start one: the server refuses them to anyone else (tests.generate), who would see that refusal on every visit. */
+export function OwnChecks({ projectId, agentId, onResult }: { projectId: string; agentId: string; onResult: (r: PreflightResult | null) => void }) {
+    return useHere(projectId).may("ai_studio.tests.generate") ? <PreflightCheck projectId={projectId} agentId={agentId} onResult={onResult} /> : null;
 }
 
 function NotShownYet({ name }: { name: string }) {
@@ -211,7 +218,7 @@ function AgentNeeds({ projectId, agentId, needs }: { projectId: string; agentId:
                 </Callout>
             )}
             <h3 className="t-card">What it needs</h3>
-            {agent.loading ? <ListSkeleton rows={2} /> : <ul className="ws-needs">{(agent.data?.agent.needs ?? []).map((n) => <li key={n}>{n}</li>)}</ul>}
+            {agent.loading ? <ListSkeleton rows={2} /> : agent.error ? <ErrorState error={friendlyError(agent.error.message)} onRetry={() => void agent.reload()} /> : <ul className="ws-needs">{(agent.data?.agent.needs ?? []).map((n) => <li key={n}>{n}</li>)}</ul>}
             <p className="t-meta">
                 The address and sign-in are kept in <a href={routes.projectSettings(projectId, "general")}>Settings</a>; the OpenAPI document and the requirements on the <a href={routes.requirements(projectId)}>Requirements</a> tab.
             </p>

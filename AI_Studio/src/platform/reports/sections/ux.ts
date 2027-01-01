@@ -18,6 +18,8 @@ export const KIND: Record<HealthCheck, { title: string; impact: string }> = {
     noMixedContent: { title: "Insecure content on a secure page", impact: "Browsers block or warn about these resources, so visitors may see a broken page or a security warning." },
     pageBasics: { title: "Missing page basics", impact: "Without a title, language or phone viewport the page is harder to find, to read aloud with a screen reader and to use on a phone." },
 };
+/** How many problems a check saw: its listed lines, plus the N of its closing "...and N more" line (the message lists five at most). */
+const seen = (c: UxCheck) => Math.max(1, c.problems.reduce((n, p) => n + (p.severity === null ? Number(/^\.\.\.and (\d+) more$/.exec(p.text)?.[1] ?? 1) : 1), 0));
 const worst = (cs: UxCheck[]) => SEVERITIES.find((s) => cs.some((c) => c.problems.some((p) => p.severity === s))) ?? null;
 const problemRef = (ev: EvidenceIndex, p: UxPage, c: UxCheck, n: number) =>
     p.testId ? ev.check({ testId: p.testId, jobId: p.jobId, kind: c.check === "noConsoleErrors" ? "console" : "check", key: `${p.path}|${c.check}|${n}`, text: clip(`${p.path}: ${c.problems[n]?.text ?? c.summary}`, 300) }) : undefined;
@@ -41,12 +43,12 @@ function problems(o: UxOutcome, ev: EvidenceIndex): ReportSection {
         title: "Usability problems by kind",
         claims: [
             ...cited("fact", `${counted(checked.length, "page")} checked: ${o.counts.problems} with problems, ${o.counts.healthy} healthy${o.counts.dismissed ? `, ${o.counts.dismissed} dismissed by a person` : ""}.`, ids(checked.map((p) => pageRef(ev, p)))),
-            ...kinds.flatMap(({ check, hits }) => cited("observation", `${KIND[check].title} on ${listed(hits.map((h) => h.p.path))}: ${hits.reduce((n, h) => n + Math.max(1, h.c.problems.length), 0)} in all.`, ids(hits.flatMap((h) => checkRefs(ev, h.p, h.c))))),
+            ...kinds.flatMap(({ check, hits }) => cited("observation", `${KIND[check].title} on ${listed(hits.map((h) => h.p.path))}: ${hits.reduce((n, h) => n + seen(h.c), 0)} in all.`, ids(hits.flatMap((h) => checkRefs(ev, h.p, h.c))))),
         ],
         table: {
             columns: [{ key: "kind", label: "Problem" }, { key: "pages", label: "Pages", align: "right" }, { key: "count", label: "Seen", align: "right" }, { key: "worst", label: "Worst severity" }, { key: "example", label: "Example" }],
             rows: kinds.map(({ check, hits }) => ({
-                cells: { kind: KIND[check].title, pages: hits.length, count: hits.reduce((n, h) => n + Math.max(1, h.c.problems.length), 0), worst: worst(hits.map((h) => h.c)), example: clip(hits[0]!.c.problems[0]?.text ?? hits[0]!.c.summary, 160) },
+                cells: { kind: KIND[check].title, pages: hits.length, count: hits.reduce((n, h) => n + seen(h.c), 0), worst: worst(hits.map((h) => h.c)), example: clip(hits[0]!.c.problems[0]?.text ?? hits[0]!.c.summary, 160) },
                 evidence: ids(hits.flatMap((h) => checkRefs(ev, h.p, h.c))),
                 tone: "bad" as const,
             })),
@@ -127,7 +129,9 @@ export const uxSections: AgentSectionBuilder<UxOutcome> = {
         const out: Claim[] = [];
         for (const p of o.pages.filter((x) => x.state === "not-checked")) out.push(...cited("fact", `${p.path} was not checked: ${firstLine(p.note?.replace(/^Could not be checked: /, ""), 160) || "no result yet"}.`, ids(pageRef(ev, p), shotRef(ev, p))));
         for (const p of o.pages.filter((x) => x.state === "dismissed")) out.push(...cited("fact", `${p.path}: ${p.note}`, ids(pageRef(ev, p)), "person"));
-        if (o.notAudited?.length) out.push(claim("fact", `Checked ${counted(o.pages.length, "page")} of the ${o.pages.length + o.notAudited.length} the exploration found; not checked: ${listed(o.notAudited, 20)}. Each run checks a choice of key pages, so a problem on another page is not looked for.`, explored(ev, o.notAudited), "rules"));
+        // The pages checked, as the problems section counts them; a page with no finished check is one of those not checked.
+        const unchecked = [...o.pages.filter((x) => x.state === "not-checked").map((x) => x.path), ...(o.notAudited ?? [])];
+        if (o.notAudited?.length) out.push(claim("fact", `Checked ${counted(o.pages.length + o.notAudited.length - unchecked.length, "page")} of the ${o.pages.length + o.notAudited.length} the exploration found; not checked: ${listed(unchecked, 20)}. Each run checks a choice of key pages, so a problem on another page is not looked for.`, explored(ev, o.notAudited), "rules"));
         for (const p of o.pages.filter((x) => x.visual?.state === "could-not-run")) out.push(...cited("fact", `The screen review of ${p.path} could not run: ${firstLine(p.visual!.note, 160)}.`, ids(pageRef(ev, p))));
         if (o.pages.length && !o.visualReview) out.push(claim("recommendation", "AI screen review was off, so only rule-based checks judged the pages; visual problems (overlaps, cut-off text) are not looked for. Turn on AI screen review for a run to have each key page looked at (it needs a model that can read images).", [], "rules"));
         if (o.pages.length) out.push(claim("recommendation", "The checks look at each page on its own; they do not follow a journey such as sign-in to checkout. Use Test Case Generation or a test of the journey for that.", [], "rules"));
@@ -135,7 +139,7 @@ export const uxSections: AgentSectionBuilder<UxOutcome> = {
     },
     metrics: (o) => {
         const kinds = byKind(o);
-        const n = (c: HealthCheck) => kinds.find((k) => k.check === c)?.hits.reduce((s, h) => s + Math.max(1, h.c.problems.length), 0) ?? 0;
+        const n = (c: HealthCheck) => kinds.find((k) => k.check === c)?.hits.reduce((s, h) => s + seen(h.c), 0) ?? 0;
         return {
             pages: o.pages.length,
             pagesWithProblems: o.counts.problems,

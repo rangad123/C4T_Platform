@@ -9,6 +9,7 @@ import { ApiError } from '@/lib/api/types'
 import { requireRole } from '@/lib/auth/session'
 import { formTrimmed, formStringArray } from '@/lib/form-data'
 import { combinePhoneFromForm } from '@/lib/phone/combine'
+import { failureDetail } from '@/lib/testing/workflow'
 import {
   DEVICE_TYPES,
   LANGUAGE_PROFICIENCIES,
@@ -37,6 +38,20 @@ function failureNotice(error: unknown, overrides: Record<number, string> = {}): 
     if (error.status === 400 || error.status === 422) return 'invalid'
   }
   return 'failed'
+}
+
+/**
+ * `failureNotice`, plus the API's own sentence when the notice is the generic
+ * `invalid`. "Something on that form was not valid" named nothing, and the
+ * form comes back empty, so the tester could only guess: an end date before
+ * the start date, a PayPal address the API would not take. The page shows the
+ * sentence in place of the generic copy. Returned as the `notice` value with
+ * its `&detail=` attached, so every call site keeps its one-line redirect.
+ */
+function failureQuery(error: unknown, overrides: Record<number, string> = {}): string {
+  const notice = failureNotice(error, overrides)
+  const detail = notice === 'invalid' ? failureDetail(error) : null
+  return detail ? `${notice}&detail=${encodeURIComponent(detail)}` : notice
 }
 
 /**
@@ -121,10 +136,10 @@ export async function updateBasicInfoAction(formData: FormData): Promise<void> {
         linkedinUrl: formTrimmed(formData, 'linkedinUrl'),
         profession: formTrimmed(formData, 'profession'),
         countryCode: countryCode ? countryCode.toUpperCase() : '',
-        // Numeric, so an empty box means "not stated" rather than zero — and
-        // the API's schema rejects a bare '' for a number, so it is omitted
-        // entirely rather than cleared.
-        ...(experienceYears ? { experienceYears: Number(experienceYears) } : {}),
+        // Numeric, so an empty box means "not stated" rather than zero. Sent
+        // as '' to clear it, like the text fields: omitting it kept the old
+        // number while the page said the profile was up to date.
+        experienceYears: experienceYears ? Number(experienceYears) : '',
       },
     })
 
@@ -133,7 +148,7 @@ export async function updateBasicInfoAction(formData: FormData): Promise<void> {
     notice =
       error instanceof ApiError && error.message.includes('LinkedIn')
         ? 'linkedin-invalid'
-        : failureNotice(error)
+        : failureQuery(error)
   }
 
   // No `edit=` param — this is what closes the modal. See `failureNotice`'s
@@ -162,7 +177,7 @@ export async function setNdaDocumentAction(formData: FormData): Promise<void> {
   try {
     await actionFetch('testers/me/nda/document', { method: 'POST', body: { fileId } })
   } catch (error) {
-    notice = failureNotice(error)
+    notice = failureQuery(error)
   }
 
   revalidatePath(PROFILE_PATH)
@@ -180,7 +195,7 @@ export async function setResumeAction(formData: FormData): Promise<void> {
   try {
     await actionFetch('testers/me/resume', { method: 'POST', body: { fileId } })
   } catch (error) {
-    notice = failureNotice(error)
+    notice = failureQuery(error)
   }
 
   revalidatePath(PROFILE_PATH)
@@ -198,7 +213,7 @@ export async function setAvatarAction(formData: FormData): Promise<void> {
   try {
     await actionFetch('users/me', { method: 'PATCH', body: { avatarFileId: fileId } })
   } catch (error) {
-    notice = failureNotice(error)
+    notice = failureQuery(error)
   }
 
   revalidatePath(PROFILE_PATH)
@@ -266,7 +281,7 @@ export async function addDeviceAction(formData: FormData): Promise<void> {
       await actionFetch('testers/me/devices', { method: 'POST', body })
       revalidatePath(PROFILE_PATH)
     } catch (error) {
-      notice = failureNotice(error)
+      notice = failureQuery(error)
     }
   }
 
@@ -286,7 +301,7 @@ export async function updateDeviceAction(formData: FormData): Promise<void> {
       await actionFetch(`testers/me/devices/${deviceId}`, { method: 'PATCH', body })
       revalidatePath(PROFILE_PATH)
     } catch (error) {
-      notice = failureNotice(error)
+      notice = failureQuery(error)
     }
   }
 
@@ -305,7 +320,7 @@ export async function removeDeviceAction(formData: FormData): Promise<void> {
       await actionFetch(`testers/me/devices/${deviceId}`, { method: 'DELETE' })
       revalidatePath(PROFILE_PATH)
     } catch (error) {
-      notice = failureNotice(error)
+      notice = failureQuery(error)
     }
   }
 
@@ -347,6 +362,23 @@ function browserBody(formData: FormData): Record<string, unknown> | null {
   }
 }
 
+/**
+ * A browser save the API refused for a reason the tester can fix: a version
+ * of another browser (the version list holds every browser's), or a browser
+ * and version already listed. "Try again in a moment" fixed neither.
+ */
+function browserFailure(error: unknown): string {
+  if (
+    error instanceof ApiError &&
+    error.status === 400 &&
+    error.message.includes('not a version of')
+  ) {
+    return 'browser-version-mismatch'
+  }
+  if (error instanceof ApiError && error.status === 409) return 'browser-duplicate'
+  return failureQuery(error)
+}
+
 export async function addBrowserAction(formData: FormData): Promise<void> {
   await requireRole(['TESTER'])
 
@@ -364,7 +396,7 @@ export async function addBrowserAction(formData: FormData): Promise<void> {
       if (error instanceof ApiError && error.status === 409) {
         notice = 'browser-added'
       } else {
-        notice = failureNotice(error)
+        notice = browserFailure(error)
       }
     }
   }
@@ -385,7 +417,7 @@ export async function updateBrowserAction(formData: FormData): Promise<void> {
       await actionFetch(`catalog/me/browsers/${browserRowId}`, { method: 'PATCH', body })
       revalidatePath(PROFILE_PATH)
     } catch (error) {
-      notice = failureNotice(error)
+      notice = browserFailure(error)
     }
   }
 
@@ -404,7 +436,7 @@ export async function removeBrowserAction(formData: FormData): Promise<void> {
       await actionFetch(`catalog/me/browsers/${browserRowId}`, { method: 'DELETE' })
       revalidatePath(PROFILE_PATH)
     } catch (error) {
-      notice = failureNotice(error)
+      notice = failureQuery(error)
     }
   }
 
@@ -427,7 +459,7 @@ export async function setSkillsAction(formData: FormData): Promise<void> {
     await actionFetch('testers/me/skills', { method: 'PUT', body: { skillIds } })
     revalidatePath(PROFILE_PATH)
   } catch (error) {
-    notice = failureNotice(error)
+    notice = failureQuery(error)
   }
 
   redirect(`${PROFILE_PATH}?section=skills&notice=${notice}`, 'replace')
@@ -466,7 +498,7 @@ export async function addLanguageAction(formData: FormData): Promise<void> {
       await actionFetch('testers/me/languages', { method: 'PUT', body: { languages: next } })
       revalidatePath(PROFILE_PATH)
     } catch (error) {
-      notice = failureNotice(error)
+      notice = failureQuery(error)
     }
   }
 
@@ -485,7 +517,7 @@ export async function removeLanguageAction(formData: FormData): Promise<void> {
     await actionFetch('testers/me/languages', { method: 'PUT', body: { languages: next } })
     revalidatePath(PROFILE_PATH)
   } catch (error) {
-    notice = failureNotice(error)
+    notice = failureQuery(error)
   }
 
   redirect(`${PROFILE_PATH}?section=skills&notice=${notice}`, 'replace')
@@ -519,7 +551,7 @@ export async function addWorkHistoryAction(formData: FormData): Promise<void> {
       })
       revalidatePath(PROFILE_PATH)
     } catch (error) {
-      notice = failureNotice(error)
+      notice = failureQuery(error)
     }
   }
 
@@ -539,7 +571,7 @@ export async function removeWorkHistoryAction(formData: FormData): Promise<void>
       await actionFetch(`testers/me/work-history/${workHistoryId}`, { method: 'DELETE' })
       revalidatePath(PROFILE_PATH)
     } catch (error) {
-      notice = failureNotice(error)
+      notice = failureQuery(error)
     }
   }
 
@@ -576,7 +608,7 @@ export async function acceptNdaAction(_formData: FormData): Promise<void> {
   try {
     await actionFetch('testers/me/nda', { method: 'POST', body: { accepted: true } })
   } catch (error) {
-    notice = failureNotice(error)
+    notice = failureQuery(error)
   }
 
   revalidatePath(PROFILE_PATH)
@@ -631,7 +663,7 @@ export async function savePaymentAccountAction(formData: FormData): Promise<void
     revalidatePath(PROFILE_PATH)
   } catch (error) {
     // Refused while a payout request is open: the request keeps the details it was made with.
-    notice = failureNotice(error, { 409: 'payment-request-open' })
+    notice = failureQuery(error, { 409: 'payment-request-open' })
   }
 
   // On failure this deliberately does NOT echo the typed fields back —
@@ -663,7 +695,7 @@ export async function requestPayoutFromProfileAction(): Promise<void> {
     // 400 is every rule the tester can actually act on — no payment details,
     // under the minimum, one already in flight. The page re-reads the real
     // state on the way back, so the notice only names the category.
-    notice = failureNotice(error, { 400: 'payout-rejected' })
+    notice = failureQuery(error, { 400: 'payout-rejected' })
   }
 
   redirect(`${PROFILE_PATH}?section=payment&notice=${notice}`, 'replace')
@@ -689,7 +721,7 @@ export async function cancelPayoutRequestFromProfileAction(formData: FormData): 
       })
       revalidatePath(PROFILE_PATH)
     } catch (error) {
-      notice = failureNotice(error, { 404: 'payout-cancelled', 400: 'payout-rejected' })
+      notice = failureQuery(error, { 404: 'payout-cancelled', 400: 'payout-rejected' })
     }
   }
 
@@ -720,7 +752,7 @@ export async function deleteAccountAction(formData: FormData): Promise<void> {
   try {
     await actionFetch('users/me', { method: 'DELETE' })
   } catch (error) {
-    redirect(`${PROFILE_PATH}?section=about&notice=${failureNotice(error)}`, 'replace')
+    redirect(`${PROFILE_PATH}?section=about&notice=${failureQuery(error)}`, 'replace')
   }
 
   /**

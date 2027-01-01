@@ -24,7 +24,7 @@
  *  - tlsCertificate     https only: trusted, matches the host, not expired, not expiring within N days.
  *  - openRedirect       a crawled address with a "where to go next" parameter set to a PROBE_REDIRECTS value must not answer
  *                       with a redirect (3xx, not followed) to that outside host.
- * Failure messages: "<prefix> <headline>" then "- [severity] problem. How to fix." lines (max 5).
+ * Failure messages: "<prefix> <headline>" then "- [severity] problem. How to fix." lines, worst first (max 5, max SECURITY_MAX_CHARS).
  */
 import * as tls from "node:tls";
 
@@ -36,6 +36,8 @@ export type SecurityCheck = (typeof SECURITY_CHECKS)[number];
 export const isSecurityCheck = (c: string): c is SecurityCheck => (SECURITY_CHECKS as readonly string[]).includes(c);
 
 export const SECURITY_MAX_LINES = 5;
+/** A failure message's length limit, under the 800 characters the runner keeps of a step's error (agent-protocol, validation runner). */
+export const SECURITY_MAX_CHARS = 790;
 export const TLS_WARN_DAYS = 14;
 /** The made-up origin sent to see whether the server echoes it back. It is never contacted. */
 export const PROBE_ORIGIN = "https://untrusted-origin.example";
@@ -104,6 +106,7 @@ export const LISTING_PATHS = ["/uploads/", "/files/", "/backup/", "/images/", "/
  */
 export const SECURITY_HELPER_SOURCE = String.raw`const SEC_PREFIX = ${JSON.stringify(SECURITY_FAILURE_PREFIX)};
 const SEC_MAX_LINES = ${SECURITY_MAX_LINES};
+const SEC_MAX_CHARS = ${SECURITY_MAX_CHARS};
 const SEC_PROBE_ORIGIN = ${JSON.stringify(PROBE_ORIGIN)};
 const SEC_PROBE_REDIRECT_HOST = ${JSON.stringify(new URL(PROBE_REDIRECT).hostname)};
 
@@ -121,11 +124,23 @@ function secNotRedirect(c, what) {
 }
 function secIsHtml(call) { return /text\/html/i.test(call.headers["content-type"] || "") || /^\s*<(?:!doctype|html|\?xml)/i.test(call.text); }
 
-/** One failure: a headline plus at most SEC_MAX_LINES "- [severity] problem. Fix." lines. */
+const SEC_RANK = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
+function secRank(line) { const m = /^- \[(\w+)\]/.exec(line); return m && SEC_RANK[m[1]] !== undefined ? SEC_RANK[m[1]] : 5; }
+/**
+ * One failure: a headline plus "- [severity] problem. Fix." lines, worst first, at most SEC_MAX_LINES and SEC_MAX_CHARS in all. The
+ * runner keeps only 800 characters of a step's error, so a longer message lost its last lines mid-sentence, and with them the worst
+ * severity when that line came late.
+ */
 function secFail(headline, lines) {
-    const shown = lines.slice(0, SEC_MAX_LINES);
-    if (lines.length > shown.length) shown.push("- ...and " + (lines.length - shown.length) + " more");
-    throw new Error(SEC_PREFIX + " " + headline + "\n" + shown.join("\n"));
+    const sorted = lines.slice().sort((a, b) => secRank(a) - secRank(b));
+    // Room for the "- ...and N more" line only while lines are left out.
+    const room = (n) => SEC_MAX_CHARS - (n < sorted.length ? 20 : 0);
+    let text = SEC_PREFIX + " " + headline;
+    let shown = 0;
+    while (shown < sorted.length && shown < SEC_MAX_LINES && text.length + 1 + sorted[shown].length <= room(shown + 1)) text += "\n" + sorted[shown++];
+    if (shown === 0) text += "\n" + secClip(sorted[shown++], room(1) - text.length - 1);
+    if (sorted.length > shown) text += "\n- ...and " + (sorted.length - shown) + " more";
+    throw new Error(text);
 }
 
 function secHeaders(calls, expected) {
@@ -141,18 +156,20 @@ function secHeaders(calls, expected) {
     if (want.has("csp") && !csp && !metaCsp) lines.push("- [medium] Content-Security-Policy is missing, so the browser has no allow-list for scripts. Add a Content-Security-Policy header (start with default-src 'self').");
     // Only DENY or SAMEORIGIN protect (ALLOWALL and the dropped ALLOW-FROM do not), and a frame-ancestors rule that lists * allows every site.
     const xfoOk = String(h["x-frame-options"] || "").split(",").every((v) => /^\s*(?:deny|sameorigin)\s*$/i.test(v)) && !!h["x-frame-options"];
-    const ancestors = /(?:^|;)\s*frame-ancestors\s+([^;]*)/i.exec(csp);
+    // A header sent twice arrives joined with ", ", one policy each, and browsers enforce every policy: one that names the sites is enough.
+    const ancestors = csp.split(",").map((p) => /(?:^|;)\s*frame-ancestors\s+([^;]*)/i.exec(p)).filter(Boolean);
     // Browsers obey frame-ancestors and ignore X-Frame-Options once it is there; * or a bare scheme (https:) allows every site.
-    const ancestorsOk = !!ancestors && !/(?:^|\s)(?:\*|https?:)(?:\s|$)/i.test(ancestors[1]);
-    if (want.has("frame") && (ancestors ? !ancestorsOk : !xfoOk)) lines.push("- [low] Other sites can show this page in a frame (clickjacking). Add X-Frame-Options: DENY or SAMEORIGIN, or a CSP frame-ancestors rule that names the allowed sites (not * or https:), which browsers then follow in place of X-Frame-Options.");
-    if (want.has("nosniff") && String(h["x-content-type-options"] || "").trim().toLowerCase() !== "nosniff") lines.push("- [low] X-Content-Type-Options: nosniff is missing, so browsers may guess file types. Add X-Content-Type-Options: nosniff.");
+    const ancestorsOk = ancestors.some((a) => !/(?:^|\s)(?:\*|https?:)(?:\s|$)/i.test(a[1]));
+    if (want.has("frame") && (ancestors.length ? !ancestorsOk : !xfoOk)) lines.push("- [low] Other sites can show this page in a frame (clickjacking). Add X-Frame-Options: DENY or SAMEORIGIN, or CSP frame-ancestors naming the allowed sites (not * or https:).");
+    // Browsers read the first value, so a header sent twice ("nosniff, nosniff") is still nosniff.
+    if (want.has("nosniff") && String(h["x-content-type-options"] || "").split(",")[0].trim().toLowerCase() !== "nosniff") lines.push("- [low] X-Content-Type-Options: nosniff is missing, so browsers may guess file types. Add X-Content-Type-Options: nosniff.");
     if (want.has("referrer") && (!String(h["referrer-policy"] || "").trim() || /unsafe-url/i.test(h["referrer-policy"]))) lines.push("- [low] Referrer-Policy is missing or unsafe, so full page addresses may leak. Add Referrer-Policy: strict-origin-when-cross-origin.");
     // Plain http cannot have HSTS, so it is only judged on https responses.
     if (want.has("hsts") && /^https:/i.test(c.url)) {
         const hsts = String(h["strict-transport-security"] || "");
         // The header's grammar allows a quoted value (max-age="31536000").
         const age = /max-age\s*=\s*"?(\d+)/i.exec(hsts);
-        if (!hsts.trim()) lines.push("- [low] Strict-Transport-Security is missing on this https site, so browsers may try plain http. Add Strict-Transport-Security: max-age=31536000.");
+        if (!hsts.trim()) lines.push("- [low] Strict-Transport-Security is missing, so browsers may use plain http. Add Strict-Transport-Security: max-age=31536000.");
         else if (!age || Number(age[1]) < 15552000) lines.push("- [low] Strict-Transport-Security lasts under 6 months, which weakens it. Use max-age=31536000 or more.");
     }
     if (lines.length === 0) return;
@@ -256,8 +273,6 @@ function secExposed(calls) {
         lines.push("- [" + rule[0] + "] " + pathname + " can be downloaded by anyone (" + rule[1] + "). Remove it from the web server's public folder or block it in the server settings.");
     }
     if (lines.length === 0) return;
-    const rank = { critical: 0, high: 1, medium: 2, low: 3 };
-    lines.sort((a, b) => rank[/\[(\w+)\]/.exec(a)[1]] - rank[/\[(\w+)\]/.exec(b)[1]]);
     secFail(secPlural(lines.length, "sensitive file") + (lines.length === 1 ? " is" : " are") + " publicly readable", lines);
 }
 
@@ -276,8 +291,6 @@ function secDisclosure(calls) {
         if (/<title>\s*Index of \/|<h1>\s*Index of \//i.test(c.text)) add("listing:" + secPath(c.url), "- [medium] " + secClip(secPath(c.url), 60) + " lists the files in a folder (directory listing). Turn off directory listing in the server settings.");
     }
     if (lines.length === 0) return;
-    const rank = { medium: 0, low: 1 };
-    lines.sort((a, b) => rank[/\[(\w+)\]/.exec(a)[1]] - rank[/\[(\w+)\]/.exec(b)[1]]);
     secFail(secPlural(lines.length, "detail") + " about the server " + (lines.length === 1 ? "is" : "are") + " exposed", lines);
 }
 

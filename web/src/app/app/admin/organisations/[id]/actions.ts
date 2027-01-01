@@ -58,6 +58,15 @@ function detailPath(id: string): string {
   return `${LIST_PATH}/${id}`
 }
 
+/**
+ * Back to the record, on the tab the form was on. Without the section every
+ * add, remove, notes save and archive refusal landed on Profile, away from
+ * the list it changed (and the archive form it refused).
+ */
+function backTo(id: string, notice: string, section?: 'members' | 'notes' | 'danger'): never {
+  redirect(`${detailPath(id)}?${section ? `section=${section}&` : ''}notice=${notice}`, 'replace')
+}
+
 function refresh(id: string): void {
   revalidatePath(LIST_PATH)
   revalidatePath(detailPath(id))
@@ -158,7 +167,7 @@ export async function saveOrganisationNotes(formData: FormData): Promise<void> {
     notice = failureNotice(error)
   }
 
-  redirect(`${detailPath(id)}?notice=${notice}`, 'replace')
+  backTo(id, notice, 'notes')
 }
 
 /** POST organisations/:id/members. */
@@ -186,7 +195,7 @@ export async function addOrganisationMember(formData: FormData): Promise<void> {
     }
   }
 
-  redirect(`${detailPath(id)}?notice=${notice}`, 'replace')
+  backTo(id, notice, 'members')
 }
 
 /** PATCH organisations/:id/members/:userId. */
@@ -212,7 +221,7 @@ export async function saveMemberRole(formData: FormData): Promise<void> {
     }
   }
 
-  redirect(`${detailPath(id)}?notice=${notice}`, 'replace')
+  backTo(id, notice, 'members')
 }
 
 /** DELETE organisations/:id/members/:userId. */
@@ -234,7 +243,7 @@ export async function removeOrganisationMember(formData: FormData): Promise<void
     }
   }
 
-  redirect(`${detailPath(id)}?notice=${notice}`, 'replace')
+  backTo(id, notice, 'members')
 }
 
 /**
@@ -265,6 +274,6 @@ export async function archiveOrganisation(formData: FormData): Promise<void> {
     }
   }
 
-  if (failure) redirect(`${detailPath(id)}?notice=${failure}`, 'replace')
+  if (failure) backTo(id, failure, 'danger')
   redirect(LIST_PATH, 'replace')
 }

@@ -134,6 +134,16 @@ describe("running a designation", () => {
         expect(run.lines[0]).toMatch(/Only GET requests were sent; no request was meant to change anything/);
     });
 
+    it("a single-page app's start page, which every page address answers with, is no read of B's data (round 10, security-4)", async () => {
+        // The person named the page addresses seen in the browser: the server answers each with the same start page, signed in or not.
+        const shell = html(200, '<!doctype html><html><head><script src="/assets/app.js"></script></head><body><div id="root"></div></body></html>');
+        const designation = DesignationSchema.parse({ accountA: "alice", accountB: "bob", resources: [item("A", "/notes/40111"), item("B", "/notes/50123")] });
+        const run = await runCrossAccount({ targetUrl: "http://app.test/", designation, labels: { A: "alice", B: "bob" }, fetchAs: async () => shell });
+        expect(run.outcomes.map((o) => o.classification)).toEqual(["own-access", "inconclusive"]);
+        expect(run.results).toEqual([]);
+        expect(run.lines.some((l) => /same page that A's own or public resources answered with/.test(l))).toBe(true);
+    });
+
     it("10: a sign-out address or a GraphQL mutation is never requested", async () => {
         expect(refusalOf("/logout")).toMatch(/sign-out/);
         expect(refusalOf("/graphql?query=mutation%20%7BdeleteNote(id%3A1)%7D")).toMatch(/mutation/);

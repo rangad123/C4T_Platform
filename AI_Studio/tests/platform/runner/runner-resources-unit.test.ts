@@ -10,7 +10,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { TaskOffer } from "../../../src/agent-protocol/schema.js";
 import type { PlatformClient } from "../../../src/agent/client.js";
 import { FileCache } from "../../../src/agent/file-cache.js";
@@ -227,5 +227,28 @@ describe("a task handed out again while it still runs here", () => {
         expect(calls[0]!.body).toMatchObject({ ok: false, error: expect.stringMatching(/could not run this task: The file is gone/) });
         expect(runner.active.size).toBe(0);
         expect(fs.readdirSync(path.join(work, "tasks")).length).toBe(0);
+    }, 30_000);
+});
+
+describe("the runner's own time limit for a run", () => {
+    it("counts a script's longer limit of its own, for every browser, so a slow page does not end the run for the others", async () => {
+        const client = { heartbeat: async () => ({ cancel: false, leaseSeconds: 60 }), result: async () => ({ alreadyReceived: false }) } as unknown as PlatformClient;
+        const { log } = memoryLogger();
+        const runner = new TaskRunner({ client, cache: { release: () => undefined } as never, log, workDir: path.join(root, "limit"), hello: { agentId: "a", projectId: "p", protocol: 1, pollSeconds: 1, heartbeatSeconds: 1, maxFileBytes: 1000, serverTime: "now" }, probe: { get: async () => ({ os: "linux", arch: "x64", node: "v24.0.0", browsers: ["chromium"] }) } as never, env: { AITP_AGENT_MIN_FREE_MB: "0" } });
+        // The run's process is ended as soon as it is started: only the limit set for it matters here.
+        const start = vi.spyOn(TaskProcess.prototype, "start").mockImplementation(function (this: TaskProcess) {
+            this.kill();
+        });
+        const timers = vi.spyOn(globalThis, "setTimeout");
+        try {
+            const scripts = ["test.setTimeout(Math.max(test.info().timeout, 240000));", ""].map((content, i) => ({ testId: `t${i}`, filename: `t${i}.spec.ts`, content }));
+            await runner.run(TaskOffer.parse({ taskId: "task-limit-000001", jobId: "job-1", adapterId: "playwright", leaseSeconds: 60, workers: 1, scripts, projects: [{ name: "a", device: "Desktop Chrome" }, { name: "b", device: "Desktop Edge" }], env: { baseUrl: "https://shop.example.test", headless: true } }));
+            expect(start).toHaveBeenCalledTimes(1);
+            // (240 s + 60 s) in two browsers, and the 90 s the runner leaves the run to end by itself.
+            expect(Math.max(...timers.mock.calls.map((c) => c[1] ?? 0))).toBe(690_000);
+        } finally {
+            start.mockRestore();
+            timers.mockRestore();
+        }
     }, 30_000);
 });

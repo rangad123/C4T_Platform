@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { param } from '../../lib/http.js'
 import { z } from 'zod'
-import { TransactionType, PaymentMethod, Role, type Prisma } from '@prisma/client'
+import { TransactionType, PaymentMethod, Role, WalletMove, type Prisma } from '@prisma/client'
 import { prisma } from '../../lib/prisma.js'
 import { authenticate } from '../../middleware/authenticate.js'
 import { requirePermission, isAdminSide, hasPermission } from '../../middleware/authorize.js'
@@ -247,7 +247,22 @@ const listQuery = paginationQuery.extend({
     .string()
     .regex(/^\d{4}-\d{2}$/, 'month must be YYYY-MM')
     .optional(),
+  /**
+   * `true` leaves out the organisation wallet's escrow rows (funds locked for
+   * a build and released from it). They are ADJUSTMENT rows that name no
+   * tester, so the tester money ledger listed them and added a lock and its
+   * release together into one "Adjustment" total. A tester's credit drawn from
+   * a lock stays: it is the tester's earning.
+   */
+  excludeEscrow: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((v) => v === 'true'),
 })
+
+const NOT_ESCROW: Prisma.TransactionWhereInput = {
+  OR: [{ walletMove: null }, { walletMove: { notIn: [WalletMove.LOCK, WalletMove.RELEASE] } }],
+}
 
 /** Shared where-builder so the list and export endpoints never drift apart. */
 function transactionWhere(
@@ -281,6 +296,7 @@ function transactionWhere(
     categoryFilter(query.category),
     financeYearRange(query.financeYear),
     monthRange(query.month),
+    query.excludeEscrow ? NOT_ESCROW : {},
   ].filter((clause) => Object.keys(clause).length > 0)
 
   return extra.length > 0 ? { AND: [base, ...extra] } : base
@@ -599,11 +615,13 @@ transactionsRouter.post(
         select: { id: true, amountMinor: true, currency: true },
       })
       if (request) {
-        if (input.amountMinor > request.amountMinor) {
-          throw new BadRequestError('That is more than the tester asked for')
-        }
+        // The currency first: amounts in two currencies cannot be compared, so
+        // ₹1,000 against a $30 request was refused as "more than they asked for".
         if (input.currency !== request.currency) {
           throw new BadRequestError(`The tester asked to be paid in ${request.currency}`)
+        }
+        if (input.amountMinor > request.amountMinor) {
+          throw new BadRequestError('That is more than the tester asked for')
         }
         settles = request.id
       }
@@ -782,7 +800,9 @@ async function payoutReplay(
     existing.amountMinor !== input.amountMinor ||
     existing.currency !== input.currency
   ) {
-    throw new ConflictError('That form was already used for a different payout. Reload it.')
+    throw new ConflictError(
+      'This form already recorded a payout with other details. Check the tester’s payment history before recording another.',
+    )
   }
   const { counterpartyId: _omit, ...row } = existing
   return row
@@ -881,6 +901,12 @@ transactionsRouter.patch(
         tdsAmountMinor: true,
         paidAmountMinor: true,
         counterpartyId: true,
+        // The editable fields, for the audit row's `before`.
+        description: true,
+        externalRef: true,
+        paymentMethod: true,
+        paymentAccountId: true,
+        buildOrContestRef: true,
       },
     })
     if (!existing) throw new NotFoundError('Transaction')
@@ -925,11 +951,17 @@ transactionsRouter.patch(
       select: txSelect,
     })
 
+    // What each changed field held before, so a TDS or net paid figure that
+    // was overwritten can still be read back: the row itself keeps only the new one.
+    const before = Object.fromEntries(
+      Object.keys(data).map((field) => [field, existing[field as keyof typeof data] ?? null]),
+    )
     await recordAudit({
       req,
       action: 'transaction.updated',
       entityType: 'Transaction',
       entityId: tx.id,
+      before,
       after: data,
     })
 

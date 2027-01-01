@@ -1,4 +1,4 @@
-import { requirePermission } from '@/lib/auth/session'
+import { hasPermission, requirePermission } from '@/lib/auth/session'
 import { AdminListPage } from '@/components/admin/AdminListPage'
 import { Avatar } from '@/components/admin/Avatar'
 import { CountryFlag } from '@/components/admin/CountryFlag'
@@ -62,7 +62,7 @@ export default async function OrganisationsPage({
     order?: string
   }>
 }) {
-  await requirePermission('organisation.read')
+  const viewer = await requirePermission('organisation.read')
 
   const params = await searchParams
   // Absent entirely (first load) defaults to ACTIVE. Present but empty means
@@ -189,9 +189,11 @@ export default async function OrganisationsPage({
           <Button href="/app/admin/organisations/plans" variant="secondary" iconLeft="credit-card">
             Plans
           </Button>
-          <Button href="/app/admin/organisations/new" variant="primary" iconLeft="plus">
-            New organisation
-          </Button>
+          {hasPermission(viewer, 'organisation.write') ? (
+            <Button href="/app/admin/organisations/new" variant="primary" iconLeft="plus">
+              New organisation
+            </Button>
+          ) : null}
         </div>
       }
     />

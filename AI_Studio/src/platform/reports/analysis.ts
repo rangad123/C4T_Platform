@@ -43,8 +43,9 @@ function wordsOf(f: ReportFinding): string {
 /** What the finding is about, for its resources: what it affects, else its title alone (the expected/actual text names set-up calls too). */
 const aboutOf = (f: ReportFinding) => (f.affected.length ? f.affected : [f.title, f.fields?.title?.[0] ?? ""]);
 
+// An /admin address is a role problem only with words about who got in: a layout or wording finding on an /admin page is not.
 const THEME_RULES: Array<[Exclude<Theme, "rule">, RegExp]> = [
-    ["role", /\b(?:gave its own account the role|the role [“"]|admin(?:istrator)? (?:page|function|only)|lesser role|privilege)|\/admin\b|\b(?:manager|viewer|member)[”"]? user can (?:call|open)\b/i],
+    ["role", /\b(?:gave its own account the role|the role [“"]|admin(?:istrator)? (?:page|function|only)|lesser role|privilege)|\b(?:manager|viewer|member)[”"]? user can (?:call|open)\b|^(?=[\s\S]*\/admin\b)(?=[\s\S]*\b(?:can (?:call|open|read|reach|use|change|delete)|40[13]|allowed|permissions?)\b)/i],
     ["session", /\b(?:signed out|signing out|session cookies?|old session|failed sign-ins?|lockout|locked out|too many failed)\b/i],
     ["injection", /\b(?:shown as text|script tag|onerror|<script|markup|literal characters|injection|escaped)\b/i],
     ["access", /\b(?:belongs? to the|a record (?:of|listed for)|record of [“"]|another (?:user|account|customer)'?s?|lesser account|cannot (?:read|open|change|delete) a record|access (?:check|control)|IDOR|without signing in can)\b/i],

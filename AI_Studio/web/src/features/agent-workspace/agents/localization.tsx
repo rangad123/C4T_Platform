@@ -184,7 +184,7 @@ function OutcomeBody({ projectId, run }: { projectId: string; run?: string }) {
                         title={o.runs ? "No pages checked yet" : "Not run yet"}
                         actions={
                             !run && !active ? (
-                                <RunAgentLink href={routes.newProject({ project: projectId, agent: ID })} icon={Sparkles} testId="outcome-run-blocked">
+                                <RunAgentLink projectId={projectId} href={routes.newProject({ project: projectId, agent: ID })} icon={Sparkles} testId="outcome-run-blocked">
                                     Check the languages
                                 </RunAgentLink>
                             ) : undefined
@@ -378,10 +378,22 @@ export function withLocales(value: LocalizationSettings, locales: string[]): { v
     return { value: { ...value, locales, baselineLocale: next }, moved: next ? `${was} is now ${nameOf(next)} (${next}). Choose another below if that is not the one the others are compared with.` : null };
 }
 
+/** A refusal and what the "Another language" box held when it was said. */
+export interface PickerRefusal {
+    text: string;
+    box: string;
+}
+/** A refusal is said only while the box still holds what it held then: clearing or changing the box takes the message away. */
+export function refusalShown(r: PickerRefusal | null, extra: string): string {
+    return r && r.box === extra.trim() ? r.text : "";
+}
+
 /** The languages a Localization run compares (at least two), the source language among them, and how the site picks its language. */
 export function LocalePicker({ value, onChange }: { value: LocalizationSettings; onChange: (v: LocalizationSettings) => void }) {
     const [extra, setExtra] = useState("");
-    const [error, setError] = useState("");
+    const [refusal, setRefusal] = useState<PickerRefusal | null>(null);
+    const setError = (text: string) => setRefusal(text ? { text, box: extra.trim() } : null);
+    const error = refusalShown(refusal, extra);
     const [moved, setMoved] = useState<string | null>(null);
     const shown = [...COMMON, ...value.locales.filter((l) => !COMMON.includes(l))];
     const set = (locales: string[]) => {

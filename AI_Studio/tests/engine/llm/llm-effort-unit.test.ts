@@ -169,6 +169,18 @@ describe("room for thinking (bench-seeded-2)", () => {
         expect(fake.seen.map((x) => x.body.max_tokens)).toEqual([200 + THINKING_ROOM_TOKENS, 200 + THINKING_ROOM_TOKENS, 200 + THINKING_ROOM_TOKENS]);
     });
 
+    it("OpenAI's reasoning models and Gemini from 2.5 on, which count their thinking in the limit, get the room; their other models do not (ai-calls-1)", async () => {
+        fake.queue("gpt-5.4", responsesAnswer);
+        fake.queue("o4-mini", responsesAnswer);
+        fake.queue("gpt-4.1", responsesAnswer);
+        fake.queue("gpt-5-chat-latest", responsesAnswer);
+        for (const m of ["gpt-5.4", "o4-mini", "gpt-4.1", "gpt-5-chat-latest"]) await client("openai", m, `${fake.url}/openai/v1`).text({ system: "s", prompt: "p", maxOutputTokens: 200 });
+        expect(fake.seen.map((x) => x.body.max_output_tokens)).toEqual([200 + THINKING_ROOM_TOKENS, 200 + THINKING_ROOM_TOKENS, 200, 200]);
+        fake.reset();
+        for (const m of ["gemini-2.5-flash", "gemini-3-pro-preview", "gemini-2.0-flash"]) await client("google", m, `${fake.url}/google/v1beta`).text({ system: "s", prompt: "p", maxOutputTokens: 200 });
+        expect(fake.seen.map((x) => x.body.generationConfig?.maxOutputTokens)).toEqual([200 + THINKING_ROOM_TOKENS, 200 + THINKING_ROOM_TOKENS, 200]);
+    });
+
     it("Claude 4 and an OpenAI-compatible model are sent the limit as it is", async () => {
         await client("anthropic", "claude-haiku-4-5", `${fake.url}/anthropic/v1`).text({ system: "s", prompt: "p", maxOutputTokens: 600 });
         await client("openai-compatible", "local-model", `${fake.url}/openai/v1`).text({ system: "s", prompt: "p", maxOutputTokens: 600 });

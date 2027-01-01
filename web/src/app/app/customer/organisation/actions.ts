@@ -89,23 +89,64 @@ export async function createOwnOrganisationAction(formData: FormData): Promise<v
   redirect(`${DETAIL_PATH}?notice=${notice}`, 'replace')
 }
 
-/** PATCH organisations/:id/profile. */
-export async function updateOrgProfileAction(formData: FormData): Promise<void> {
-  const id = formTrimmed(formData, 'id')
-  if (!id) return
+/** The profile form's labels, for naming the fields a 422 refused. */
+const PROFILE_LABELS: Record<string, string> = {
+  name: 'Name',
+  website: 'Website',
+  industry: 'Industry',
+  contactEmail: 'Contact email',
+  contactPhone: 'Contact phone',
+  addressLine1: 'Address line 1',
+  addressLine2: 'Address line 2',
+  city: 'City',
+  state: 'State',
+  postalCode: 'Postal code',
+  countryCode: 'Country',
+  taxId: 'Tax id',
+}
 
-  let notice = 'profile-saved'
+/** What a refused profile save says, inside the dialog that keeps the input. */
+function profileRefusal(error: unknown): string {
+  const notice = failureNotice(error)
+  if (notice === 'invalid' && error instanceof ApiError && Array.isArray(error.details)) {
+    const labels = (error.details as { field?: unknown }[])
+      .map((issue) => PROFILE_LABELS[String(issue.field)])
+      .filter((label): label is string => Boolean(label))
+    if (labels.length > 0)
+      return `Check ${[...new Set(labels)].join(', ')}: not accepted as entered.`
+  }
+  return PROFILE_REFUSALS[notice] ?? PROFILE_REFUSALS.failed!
+}
+
+const PROFILE_REFUSALS: Record<string, string> = {
+  invalid: 'Those values were not accepted. Check them and save again.',
+  'forbidden-write': 'Only an owner can make that change.',
+  'email-not-verified': 'Verify your email address before changing billing details.',
+  missing: 'Your organisation is no longer there. Reload the page.',
+  failed: 'That did not save. Try again in a moment.',
+}
+
+/**
+ * PATCH organisations/:id/profile.
+ *
+ * A refusal is RETURNED: the dialog (`TrackedForm` with `keepInputOnRefusal`)
+ * stays open with what was typed. A redirect closed it and dropped every field.
+ */
+export async function updateOrgProfileAction(formData: FormData): Promise<string | undefined> {
+  const id = formTrimmed(formData, 'id')
+  if (!id) return PROFILE_REFUSALS.failed
+
   try {
     await actionFetch<unknown>(`organisations/${id}/profile`, {
       method: 'PATCH',
       body: profileBody(formData),
     })
-    revalidatePath(DETAIL_PATH)
   } catch (error) {
-    notice = failureNotice(error)
+    return profileRefusal(error)
   }
 
-  redirect(`${DETAIL_PATH}?notice=${notice}`, 'replace')
+  revalidatePath(DETAIL_PATH)
+  redirect(`${DETAIL_PATH}?notice=profile-saved`, 'replace')
 }
 
 /** PATCH organisations/:id/members/:userId. */

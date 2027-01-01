@@ -4,6 +4,7 @@
  * impact or above). Also classifies a failed a11y run as an application finding.
  */
 import { runTagOf } from "../cleanup/helper.js";
+import { routePath } from "../discovery/network.js";
 import { sameSiteLanding } from "../discovery/start-url.js";
 import { makeRunTag } from "../testdata/generate.js";
 import type { DraftSpec } from "../api/test-specs.js";
@@ -110,10 +111,14 @@ function effectiveType(p: PageModel): PageType {
 
 /**
  * Path template: ids, uuids, hashes and long numbers collapse so /product/1 and /product/2 dedupe. A hash route is part of the page (the
- * crawl keeps /#/basket as a page of its own, discovery/network.ts routeHash), so /#/basket and /#/orders are not both "/".
+ * crawl keeps /#/basket as a page of its own, discovery/network.ts routeHash), so /#/basket and /#/orders are not both "/"; so is the
+ * routing value of an app routed by query (routePath), so index.php?route=checkout/cart and ?route=product/category are not both
+ * "/index.php", while ?route=product/product&product_id=40 and =41 are one page.
  */
 function pattern(path: string): string {
-    const [pathname] = path.split(/[?#]/);
+    const routed = routePath(path);
+    const [pathname] = routed.split(/[?#]/);
+    const query = /\?[^#]*/.exec(routed)?.[0];
     const template = (p: string) =>
         p
             .split("/")
@@ -122,8 +127,8 @@ function pattern(path: string): string {
             )
             .join("/")
             .replace(/\/+$/, "");
-    const route = /#!?\/[^?]*/.exec(path)?.[0];
-    return (template(pathname ?? "/") || "/") + (route ? template(route) : "");
+    const route = /#!?\/[^?]*/.exec(routed)?.[0];
+    return (template(pathname ?? "/") || "/") + (query ? template(query) : "") + (route ? template(route) : "");
 }
 
 /** On the application's origin, or where the site moved it on the same host (http to https, "www.": discovery/start-url.ts). */
@@ -172,10 +177,12 @@ const STAYED_PAUSE_MS = 1_000;
  * would report the sign-in page under this page's name (MM-LIVE a11yB/uxB: /cart and /orders "clean"). None for "/": every address has it.
  * The path is matched from its start and only "/", "?…" or "#…" may follow it (web/checks.ts PAGE_END), so /login?redirect=/cart is not
  * /cart and /admin/login/?next=/admin/ is not /admin, after a pause for an app that asks for the session once loaded and only then moves
- * to its sign-in page.
+ * to its sign-in page. A hash route is the page on a hash-routed app (/#/basket), so it is kept: /#/basket sent to /#/login has left it.
+ * A query before the hash is kept with it (/index.html?lang=en#/basket), as the address still has it there.
  */
 export function stayedStep(path: string): Step[] {
-    const pathname = barePath(path);
+    const route = hashRoute(path);
+    const pathname = route ? `${path.split("#")[0] || "/"}${route}` : barePath(path);
     if (pathname === "/") return [];
     return [
         { action: "wait", ms: STAYED_PAUSE_MS, description: "Let the page finish loading: a page behind a sign-in may still move to the sign-in page" },
@@ -204,6 +211,16 @@ export const MAX_JOURNEY_END_PAGES = 5;
 const MOVES: ReadonlySet<Step["action"]> = new Set(["click", "press", "select", "check", "dialog", "drag", "upload", "useBlock"]);
 /** A path without its query, fragment and trailing slash: how pages are compared. */
 export const barePath = (p: string) => (p.split(/[?#]/)[0] ?? "/").replace(/\/+$/, "") || "/";
+/** The hash route of an address ("#/basket" of /#/basket?x=1, "#!/a" of /#!/a/), without its query and trailing slash; "" for none or a plain anchor. */
+export const hashRoute = (p: string) => {
+    const route = (/#!?\/[^?]*/.exec(p)?.[0] ?? "").replace(/\/+$/, "");
+    return /^#!?$/.test(route) ? "" : route;
+};
+/** Where a browser is, as a page: its path, with its hash route when it has one. */
+const landedPage = (url: string) => {
+    const u = new URL(url);
+    return u.pathname + hashRoute(u.hash);
+};
 
 /**
  * The page a journey ends on, as its own steps say it: the last page it opens or whose address it checks, with nothing after that which
@@ -297,9 +314,9 @@ export function notReachedReason(spec: TestSpec, run: ScriptRun): string | undef
     if (step?.action !== "assert" || (step.check !== "url" && step.check !== "urlPattern") || !step.description?.startsWith(STAYED_PREFIX)) return undefined;
     const page = pageOf(String(step.expected));
     const landedAt = /Received(?: string)?:\s*"(https?:\/\/[^"\s]+)"/.exec(failed?.error ?? "")?.[1];
-    if (spec.tags.includes(JOURNEY_END_TAG)) return `Not checked: after the journey's steps the browser was on ${landedAt ? new URL(landedAt).pathname : "another page"} instead of ${page}, so this page was not checked.`;
+    if (spec.tags.includes(JOURNEY_END_TAG)) return `Not checked: after the journey's steps the browser was on ${landedAt ? landedPage(landedAt) : "another page"} instead of ${page}, so this page was not checked.`;
     // Where it landed, from Playwright's message: a page that is not a sign-in page (/checkout sent to /cart) needs a journey, not sign-in details.
-    const path = landedAt ? new URL(landedAt).pathname : undefined;
+    const path = landedAt ? landedPage(landedAt) : undefined;
     if (path && !/log-?in|sign-?in|auth|sso|session/i.test(path)) {
         return `Not checked: opening ${page} as a visitor led to ${path} instead, so this page was not checked. It may need a sign-in, or be reachable only through a journey (for example a cart with something in it).`;
     }
@@ -394,8 +411,11 @@ export function a11yFinding(spec: TestSpec, run: ScriptRun): string | undefined 
     const isA11yStep = (s: Step | undefined) => s?.action === "assert" && s.check === "a11y";
     // failedStepIndex is -1 only when Playwright reported no numbered steps; then rely on the message alone.
     if (step ? !isA11yStep(step) : !spec.steps.some(isA11yStep)) return undefined;
-    const text = run.steps.find((s) => s.index === run.failedStepIndex)?.error ?? run.error ?? "";
-    const message = ownMessage(text, A11Y_FAILURE_PREFIX)?.slice(0, 1000);
+    // The runner cuts a step's error at 800 characters and the test's at 2000 (validation/runner.ts): an audit's five rules with their
+    // elements pass 800, so the test's copy of the same message keeps the rules the step's lost.
+    const own = (text: string | undefined) => ownMessage(text ?? "", A11Y_FAILURE_PREFIX);
+    const [fromStep, fromTest] = [own(run.steps.find((s) => s.index === run.failedStepIndex)?.error), own(run.error)];
+    const message = (fromTest && fromTest.length > (fromStep?.length ?? 0) ? fromTest : fromStep)?.slice(0, 2000);
     if (message === undefined) return undefined;
     // An audit that keeps every rule (A11Y_ALL_RULES_TAG) noted them all: they follow the message, whatever their impact.
     const all = run.notes?.indexOf(A11Y_ALL_RULES_PREFIX) ?? -1;

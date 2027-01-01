@@ -68,6 +68,24 @@ function isCustomerSide(user: Express.AuthenticatedUser): boolean {
   return user.role === Role.CUSTOMER || user.role === Role.USER
 }
 
+/**
+ * The staff rule as a Prisma filter on the account behind a manager row, for the
+ * queries that read those rows directly (who is told about a bug, who is listed
+ * as a contact). Team rows use `LIVE_TEAM_ROW` (team.ts).
+ */
+export const STAFF_ACCOUNT = { role: { in: [Role.ADMIN, Role.SUB_ADMIN] } }
+
+/**
+ * Only testers work on projects through a roster row: inviting and applying
+ * refuse anyone else (`assertAssignable`). A row that outlived a role change
+ * must not make a customer, or a Sub-Admin held to their own projects, a
+ * tester on another organisation's project, reading its brief and filing
+ * bugs there. `projectScope` already lists these projects for testers only.
+ */
+function isTester(user: Express.AuthenticatedUser): boolean {
+  return user.role === Role.TESTER
+}
+
 /** Assignment statuses that count as "currently working on it". */
 const ACTIVE_ASSIGNMENT: AssignmentStatus[] = [AssignmentStatus.ACCEPTED, AssignmentStatus.ACTIVE]
 
@@ -155,7 +173,7 @@ export async function projectRelations(
 
   if (project.managers.length > 0 && isStaff(user)) relations.push('project:manager')
 
-  for (const assignment of project.assignments) {
+  for (const assignment of isTester(user) ? project.assignments : []) {
     if (assignment.status === AssignmentStatus.INVITED) {
       relations.push('project:tester_invited')
     } else if (ACTIVE_ASSIGNMENT.includes(assignment.status)) {
@@ -240,15 +258,18 @@ export async function bugRelations(
 
   if (bug.project.managers.length > 0 && isStaff(user)) relations.push('project:manager')
 
-  for (const assignment of bug.project.assignments) {
+  for (const assignment of isTester(user) ? bug.project.assignments : []) {
     if (assignment.status === AssignmentStatus.INVITED) {
       relations.push('project:tester_invited')
     } else if (ACTIVE_ASSIGNMENT.includes(assignment.status)) {
       relations.push('project:tester_active')
       // Seeing bugs OTHER testers filed is a per-build privilege: being
       // active on Build A must not expose Build B's roster of reports.
+      // Not on an archived project, whose page a tester can no longer open (their own
+      // reports stay theirs through `bug:reporter`); `bugScope` lists the same.
       if (
         assignment.buildId === bug.buildId &&
+        !bug.project.deletedAt &&
         (bug.build.testersCanSeeOtherBugs ?? bug.project.testersCanSeeOtherBugs)
       ) {
         relations.push('bug:project_tester')

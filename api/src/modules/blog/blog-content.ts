@@ -47,12 +47,16 @@ const SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
     a: ['href', 'title', 'target', 'rel'],
     img: ['src', 'alt', 'title', 'width', 'height'],
     iframe: ['src', 'width', 'height', 'allow', 'allowfullscreen', 'frameborder'],
-    // `div` carries the Callout's class and the two-up image row's. Note that
+    // `div` carries the Callout's class and the two-up image row's, and the
+    // editor's video wrapper: TipTap writes `<div data-youtube-video><iframe>`
+    // and reads a video back only from that marker, so without it the next
+    // open of the post drops the video and the save after that deletes it.
+    // Note that
     // `figure` is NOT listed here and does not need to be: naming a tag in
     // `allowedClasses` below makes sanitize-html add `class` to that tag's
     // attribute map on its own. Listing it here as well would allow the
     // attribute WITHOUT the value filter, which is the opposite of the intent.
-    div: ['class'],
+    div: ['class', 'data-youtube-video'],
   },
 
   /**
@@ -81,10 +85,14 @@ const SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
     figure: ['c4t-w-full', 'c4t-w-wide', 'c4t-w-inline'],
   },
   // The only embeds the editor's YouTube extension can produce — never a
-  // caller-supplied arbitrary host.
+  // caller-supplied arbitrary host. Hostnames match exactly: the editor runs
+  // with `nocookie: true`, so every video it makes is on
+  // `www.youtube-nocookie.com`, and without the `www.` entry each one lost its
+  // `src` on save and showed as an empty frame on the public post.
   allowedIframeHostnames: [
     'www.youtube.com',
     'youtube.com',
+    'www.youtube-nocookie.com',
     'youtube-nocookie.com',
     'player.vimeo.com',
   ],

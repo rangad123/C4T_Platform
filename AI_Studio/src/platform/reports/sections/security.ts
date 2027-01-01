@@ -42,9 +42,12 @@ const counting = (c: SecurityCheckItem) => c.result === "problem" && !c.dismisse
 function areas(o: SecurityOutcome, ev: EvidenceIndex): ReportSection {
     const present = (Object.keys(AREA) as SecurityArea[]).filter((a) => o.checks.some((c) => c.area === a));
     const problems = o.checks.filter(counting);
+    // Every check is in one of the counts, so they add up to the total (a dismissed problem and a check that did not run included).
+    const dismissed = o.checks.filter((c) => c.result === "problem" && c.dismissed).length;
+    const notRun = o.checks.filter((c) => c.result === "not-run").length;
     const claims = cited(
         "fact",
-        `${counted(o.checks.length, "check")} over ${listed(present.map((a) => AREA_WORDS[a]))}: ${o.checks.filter((c) => c.result === "passed").length} passed, ${problems.length} found a problem, ${o.checks.filter((c) => c.result === "could-not-check").length} could not check${o.findings.length ? `; ${counted(o.findings.length, "verified finding")}` : ""}.`,
+        `${counted(o.checks.length, "check")} over ${listed(present.map((a) => AREA_WORDS[a]))}: ${o.checks.filter((c) => c.result === "passed").length} passed, ${problems.length} found a problem, ${o.checks.filter((c) => c.result === "could-not-check").length} could not check${dismissed ? `, ${dismissed} dismissed by a person` : ""}${notRun ? `, ${notRun} not run` : ""}${o.findings.length ? `; ${counted(o.findings.length, "verified finding")}` : ""}.`,
         ids(o.checks.map((c) => checkRef(ev, c))),
     );
     return {
@@ -121,6 +124,12 @@ function verifiedFinding(f: SecurityFindingItem, o: SecurityOutcome, ev: Evidenc
     };
 }
 
+/** The check's message lists five problems at most and ends "- ...and N more" (engine/security/checks.ts secFail): said, never dropped. */
+const cutClaim = (c: SecurityCheckItem, refs: string[]): Claim[] => {
+    const more = Number(/^- \.\.\.and (\d+) more$/m.exec(c.reason ?? "")?.[1] ?? 0);
+    return more ? cited("fact", `The check found ${counted(more, "more problem")} than it lists; once these are fixed, run it again to see ${more === 1 ? "it" : "them"}.`, refs) : [];
+};
+
 function checkFinding(c: SecurityCheckItem, ev: EvidenceIndex): ReportFinding {
     const parts = c.problems.map((x) => ({ ...x, ...splitProblem(x.text) }));
     const refs = ids(checkRef(ev, c), requestRefs(ev, c), parts.map((x, n) => problemRef(ev, c, n, x.what)));
@@ -138,7 +147,7 @@ function checkFinding(c: SecurityCheckItem, ev: EvidenceIndex): ReportFinding {
         ruleBased: !stateful(c),
         stateLabel: c.finding?.label ?? null,
         affected: surfaces(c),
-        claims: stateful(c) ? cited("observation", firstLine(c.reason, 400) || c.title, refs) : parts.flatMap((x, n) => cited("fact", `[${x.severity}] ${x.what}`, ids(problemRef(ev, c, n, x.what), checkRef(ev, c)))),
+        claims: stateful(c) ? cited("observation", firstLine(c.reason, 400) || c.title, refs) : [...parts.flatMap((x, n) => cited("fact", `[${x.severity}] ${x.what}`, ids(problemRef(ev, c, n, x.what), checkRef(ev, c)))), ...cutClaim(c, refs)],
         recommendation: fixes.length ? claim("recommendation", fixes.join(" "), refs, "rules", "the fix the check states") : null,
         reproduction: null,
         steps: c.requested.length || !c.steps ? c.requested.map((r) => `Request ${r} and read the answer's headers and status.`) : c.steps,

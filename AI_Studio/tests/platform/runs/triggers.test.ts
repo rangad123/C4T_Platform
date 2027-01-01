@@ -196,10 +196,11 @@ describe("starting a run with a token", () => {
         expect(platform.repo.getJob(plain.body.jobId)!.applicationId).toBe(before.id);
 
         // On a platform that blocks private addresses, a token that may send addresses still cannot send a private one.
-        // (A second project whose own address is public; no worker runs here, so nothing is ever requested from it.)
+        // (A second project whose own address is public; no worker runs here, so nothing is ever requested from it. Not a documentation
+        // range such as 203.0.113.0/24: the platform counts those as never public, net-guard.ts.)
         const pub = (await withKey("POST", "/api/projects", { name: "Public app" })).body.id as string;
         const imp = await withKey("POST", `/api/projects/${pub}/specs`, {
-            baseUrl: "http://203.0.113.10",
+            baseUrl: "http://203.0.114.10",
             validate: false,
             specs: [{ title: "Endpoint answers", kind: "api", category: "API", steps: [{ action: "request", method: "GET", path: "/api/ok" }, { action: "assertResponse", check: "status", expected: 200 }] }],
         });
@@ -210,7 +211,7 @@ describe("starting a run with a token", () => {
             const blocked = await asPipeline("POST", `/api/triggers/${previews}/run`, { url: "http://127.0.0.1:5539/" });
             expect(blocked.status, JSON.stringify(blocked.body)).toBe(202);
             expect(blocked.body.ignored[0]).toMatch(/private\/loopback/);
-            expect(platform.repo.getApplication(platform.repo.getJob(blocked.body.jobId)!.applicationId)!.url).toMatch(/^http:\/\/203\.0\.113\.10/);
+            expect(platform.repo.getApplication(platform.repo.getJob(blocked.body.jobId)!.applicationId)!.url).toMatch(/^http:\/\/203\.0\.114\.10/);
             // a callback to a private address is refused outright (nobody should wait for a result that cannot arrive)
             clockNow += 60_000;
             for (const j of platform.repo.listJobs(pub)) platform.repo.setJobStatus(j.id, "COMPLETED");

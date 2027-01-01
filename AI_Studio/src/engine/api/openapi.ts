@@ -63,6 +63,9 @@ export function deref(spec: Json, schema: any, depth = 0): Json {
     if (s["x-nullable"] === true || (types && types.length < s.type.length)) out.nullable = true;
     // OpenAPI 3.1 schemas give examples as a list ("example" is deprecated there): the first is the example every reader takes.
     if (out.example === undefined && Array.isArray(s.examples) && s.examples.length) out.example = s.examples[0];
+    // A schema that lists fields (or items) but names no type describes an object (or a list): the readers switch on the type, and a
+    // made-up body would otherwise be a text. Marked as a guess ("x-aitp-guessed"): such a document allows null too (contracts/check.ts).
+    if (out.type === undefined && (s.properties || s.items)) Object.assign(out, { type: s.properties ? "object" : "array", "x-aitp-guessed": true });
     if (s.allOf) {
         // Every part at once: their fields and required names joined, and their other keywords kept (an allOf around one reference
         // keeps its type, enum or format, rather than becoming an object; a part's "no extra fields" then means none beyond all parts').
@@ -70,6 +73,8 @@ export function deref(spec: Json, schema: any, depth = 0): Json {
         const { allOf, ...own } = s;
         const parts = [...allOf, own].map((p: Json) => deref(spec, p, depth + 1));
         const merged: Json = Object.assign({}, ...parts);
+        // Every part holds, so one that names its type makes the type no guess.
+        if (parts.some((p) => p.type !== undefined && !p["x-aitp-guessed"])) delete merged["x-aitp-guessed"];
         const properties = Object.assign({}, ...parts.map((p) => p.properties ?? {}));
         const required = [...new Set(parts.flatMap((p) => p.required ?? []))];
         if (Object.keys(properties).length || required.length) Object.assign(merged, { type: merged.type ?? "object", properties, required });
@@ -159,15 +164,14 @@ function parseResponses(spec: Json, op: Json): OpenApiOperation["responses"] {
     const produces = [op.produces ?? spec.produces].flat().find((t): t is string => typeof t === "string");
     return Object.entries<any>(op.responses ?? {}).map(([status, raw]) => {
         const r = resolveObj(spec, raw);
+        // The JSON media type first, as for request bodies: ASP.NET's Swashbuckle lists text/plain first and Petstore application/xml.
+        const entries = Object.entries<Json>(r.content ?? {});
+        const media = [...entries.filter(([ct]) => /json/i.test(ct)), ...entries];
         let schema: Json | undefined;
-        for (const media of Object.values<Json>(r.content ?? {})) {
-            if (media?.schema) {
-                schema = deref(spec, media.schema);
-                break;
-            }
-        }
+        const withSchema = media.find(([, m]) => m?.schema);
+        if (withSchema) schema = deref(spec, withSchema[1].schema);
         if (!schema && r.schema) schema = deref(spec, r.schema);
-        const contentType = Object.keys(r.content ?? {})[0] ?? (r.schema && produces ? produces : undefined);
+        const contentType = media[0]?.[0] ?? (r.schema && produces ? produces : undefined);
         return { status: String(status), description: r.description ?? "", schema, ...(contentType ? { contentType } : {}) };
     });
 }

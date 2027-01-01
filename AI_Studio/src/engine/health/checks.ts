@@ -12,7 +12,8 @@
  *                      browser extensions, analytics / tag-manager hosts, "Failed to load resource" which
  *                      noFailedRequests already covers). A third-party script's errors are not the page's; a host
  *                      the page's HTML loads a <script src> from (the app's bundle on a CDN) counts as the site's.
- *  - noFailedRequests  requests to the site that failed (network error) or answered HTTP >= 400.
+ *  - noFailedRequests  requests to the site that failed (network error) or answered HTTP >= 400; the host the page's HTML loads
+ *                      its own scripts from counts as the site (the app's bundle and styles on a CDN).
  *                      5xx is "high", 4xx "medium". Aborted requests (navigated away) are ignored, and so is
  *                      a background fetch refused with 401 / 403 (a visitor asking /api/me).
  *  - noBrokenLinks     <a href> to the site on the page (de-duplicated, at most 40, state-changing
@@ -35,8 +36,9 @@ export type HealthCheck = (typeof HEALTH_CHECKS)[number];
 
 export const isHealthCheck = (c: string): c is HealthCheck => (HEALTH_CHECKS as readonly string[]).includes(c);
 
-/** Lines kept per failure: the runner truncates step errors at 800 characters. */
+/** Lines kept per failure: the runner truncates step errors at 800 characters, so whole lines are kept within HEALTH_MAX_CHARS. */
 export const HEALTH_MAX_LINES = 5;
+export const HEALTH_MAX_CHARS = 760;
 export const HEALTH_MAX_LINKS = 40;
 
 /**
@@ -65,6 +67,7 @@ export const siteSource = (name: string) => String.raw`function ${name}(u) {
  */
 export const HEALTH_HELPER_SOURCE = String.raw`const HEALTH_PREFIX = ${JSON.stringify(HEALTH_FAILURE_PREFIX)};
 const HEALTH_MAX_LINES = ${HEALTH_MAX_LINES};
+const HEALTH_MAX_CHARS = ${HEALTH_MAX_CHARS};
 const HEALTH_MAX_LINKS = ${HEALTH_MAX_LINKS};
 // Known noise: not the application's own defects.
 const HEALTH_TAG_URL = /favicon\.ico|apple-touch-icon|\/\.well-known\/|(?:chrome|moz|safari)-extension:|google-analytics|googletagmanager|doubleclick|googlesyndication|connect\.facebook|facebook\.net|hotjar|clarity\.ms|segment\.(?:io|com)|mixpanel|amplitude|plausible\.io|matomo|cloudflareinsights/i;
@@ -76,9 +79,12 @@ const HEALTH_NOISE_URL = new RegExp(HEALTH_TAG_URL.source + "|" + HEALTH_WRAPPER
 const HEALTH_WIDGET_URL = /js\.stripe\.com|stripe\.network|google\.com\/recaptcha|gstatic\.com|maps\.googleapis\.com|apis\.google\.com|youtube\.com|ytimg\.com|vimeo\.com|paypal\.com|paypalobjects\.com|calendly\.com|intercom|hs-scripts|zdassets|crisp\.chat|tawk\.to|hcaptcha\.com|challenges\.cloudflare\.com/i;
 const HEALTH_NOISE_TEXT = /^Failed to load resource|(?:chrome|moz|safari)-extension:|ResizeObserver loop|^Script error\.?$/i;
 // Links that look like they change state when fetched are never requested: judged on the path and the query (OpenCart signs out at
-// index.php?route=account/logout, Devise at /users/sign_out), since the request carries the page's own sign-in.
-const HEALTH_RISKY_PATH = /(?:^|[\/_?&=.-])(?:log[-_]?out|sign[-_]?out|log[-_]?off|sign[-_]?off|delete|remove|destroy|unsubscribe|cancel|reset)(?:$|[\/._?&=;-])/i;
-function healthRisky(u) { return HEALTH_RISKY_PATH.test(u.pathname + u.search); }
+// index.php?route=account/logout, Devise at /users/sign_out), since the request carries the page's own sign-in. So are cart links
+// (WooCommerce ?add-to-cart=12, Shopify /cart/add?id=) and any link that carries a one-time token or nonce: it is there to guard an
+// action (WordPress's post.php?action=trash&_wpnonce=…, an e-mail confirmation ?token=…).
+const HEALTH_RISKY_PATH = /(?:^|[\/_?&=.-])(?:log[-_]?out|sign[-_]?out|log[-_]?off|sign[-_]?off|delete|remove|destroy|unsubscribe|cancel|reset|add[-_]?to[-_]?(?:cart|basket|bag|wishlist)|cart\/add)(?:$|[\/._?&=;-])/i;
+const HEALTH_ACTION_QUERY = /[?&](?:_?wpnonce|nonce|_?token|csrf[\w-]*|authenticity_token)=/i;
+function healthRisky(u) { return HEALTH_RISKY_PATH.test(u.pathname + u.search) || HEALTH_ACTION_QUERY.test(u.search); }
 
 ${siteSource("healthSite")}
 
@@ -122,20 +128,23 @@ function installHealthCollector(page, origin) {
         const at = loc && /^https?:/i.test(loc.url || "") && !HEALTH_WRAPPER_URL.test(loc.url) ? loc.url + (typeof loc.lineNumber === "number" ? ":" + (loc.lineNumber + 1) : "") : "";
         state.errors.push({ kind: "console.error", text, scripts: at ? [at] : [], at: on() });
     });
+    // A failure on another host is kept with its address and judged when asserted (ownScript): the host the page's HTML loads its own
+    // scripts from (the app's bundle and styles on a CDN) is the site's, but the HTML may not have been read yet when the failure comes.
+    const other = (u) => (isOwn(u) ? {} : { url: u });
     page.on("response", (r) => {
         const url = r.url();
-        if (r.status() < 400 || !isOwn(url) || HEALTH_NOISE_URL.test(url)) return;
+        if (r.status() < 400 || HEALTH_NOISE_URL.test(url)) return;
         // A visitor refused data by a background call (GET /api/me answering 401) is the expected answer; access is the Security agent's.
         if ((r.status() === 401 || r.status() === 403) && /^(?:fetch|xhr)$/.test(r.request().resourceType())) return;
         // doc: the main frame's own page, which a check through a journey does not count when it is the journey's end (healthOnlyPage).
         const doc = r.request().resourceType() === "document" && r.frame() === page.mainFrame();
-        state.failed.push({ method: r.request().method(), status: r.status(), where: where(url), at: on(), doc });
+        state.failed.push({ method: r.request().method(), status: r.status(), where: where(url), at: on(), doc, ...other(url) });
     });
     page.on("requestfailed", (r) => {
         const url = r.url();
         const reason = (r.failure() && r.failure().errorText) || "network error";
-        if (!isOwn(url) || HEALTH_NOISE_URL.test(url) || /ERR_ABORTED|NS_BINDING_ABORTED|cancelled|Load request cancelled/i.test(reason)) return;
-        state.failed.push({ method: r.method(), status: 0, where: where(url), reason, at: on() });
+        if (HEALTH_NOISE_URL.test(url) || /ERR_ABORTED|NS_BINDING_ABORTED|cancelled|Load request cancelled/i.test(reason)) return;
+        state.failed.push({ method: r.method(), status: 0, where: where(url), reason, at: on(), ...other(url) });
     });
     page.on("request", (r) => {
         const url = r.url();
@@ -163,11 +172,16 @@ function healthClip(s, n) {
 }
 function healthPlural(n, one, many) { return n + " " + (n === 1 ? one : many || one + "s"); }
 
-/** One failure: a headline plus at most HEALTH_MAX_LINES "- [severity] detail" lines. */
+/**
+ * One failure: a headline plus at most HEALTH_MAX_LINES "- [severity] detail" lines, whole ones within HEALTH_MAX_CHARS: the runner keeps
+ * 800 characters of a step's error, and a cut there loses the last problems mid-sentence and the "...and N more" line.
+ */
 function healthFail(headline, lines) {
-    const shown = lines.slice(0, HEALTH_MAX_LINES);
-    if (lines.length > shown.length) shown.push("- ...and " + (lines.length - shown.length) + " more");
-    throw new Error(HEALTH_PREFIX + " " + headline + "\n" + shown.join("\n"));
+    let text = HEALTH_PREFIX + " " + headline;
+    let n = 0;
+    while (n < lines.length && n < HEALTH_MAX_LINES && (n === 0 || text.length + 1 + lines[n].length + (n + 1 < lines.length ? 24 : 0) <= HEALTH_MAX_CHARS)) text += "\n" + lines[n++];
+    if (lines.length > n) text += "\n- ...and " + (lines.length - n) + " more";
+    throw new Error(text);
 }
 
 async function healthSettle(page) {
@@ -285,8 +299,11 @@ async function healthAssert(page, health, check) {
         healthFail(healthPlural(errs.length, "JavaScript error") + (errs.length === 1 ? " was" : " were") + " reported on this page",
             errs.map((e) => "- [medium] " + e.kind + ": " + healthClip(e.text, 140) + at(e)));
     } else if (check === "noFailedRequests") {
+        await Promise.all(health.reading || []);
+        const own = health.ownScript;
         const byKey = new Map();
         for (const f of health.failed) {
+            if (f.url && !own(f.url)) continue;
             const k = f.method + " " + f.status + " " + f.where;
             const hit = byKey.get(k);
             if (hit) hit.n++; else byKey.set(k, { ...f, n: 1 });

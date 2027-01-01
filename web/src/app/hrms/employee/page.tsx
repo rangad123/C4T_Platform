@@ -67,6 +67,7 @@ const NOTICES: Record<string, NoticeCopy> = {
 
 const FORM_ERRORS: Record<string, string> = {
   incorrect: 'Your password is incorrect.',
+  limited: 'Too many wrong passwords. Try again in 15 minutes.',
   rejected:
     'Some details were not accepted. Check the phone number, PAN (like ABCDE1234F) and IFSC code (like HDFC0001234).',
 }

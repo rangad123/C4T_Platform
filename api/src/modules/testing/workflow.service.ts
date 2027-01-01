@@ -2,7 +2,6 @@ import {
   type Prisma,
   AssignmentStatus,
   ExecutionReviewStatus,
-  OrgMemberRole,
   ProjectApplicationStatus,
   ProjectStatus,
   Role,
@@ -12,6 +11,7 @@ import { prisma } from '../../lib/prisma.js'
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../lib/errors.js'
 import { buildMeta, toSkipTake } from '../../lib/pagination.js'
 import { projectRelations } from '../../lib/access/relations.js'
+import { teamOwnerIds } from '../../lib/access/team.js'
 import { authorize, can, type Action } from '../../lib/access/policy.js'
 import { PERMISSIONS } from '../../config/permissions.js'
 import {
@@ -449,22 +449,12 @@ export async function reviewExecution(
   // The customer sees approved results only, so this is when they hear of one (owner decision,
   // round 9 question 9). A rejected result never reaches them.
   if (input.decision === ExecutionReviewStatus.APPROVED) {
-    const owners = await prisma.organisationMember.findMany({
-      where: {
-        organisationId: report.build.project.organisationId,
-        orgRole: OrgMemberRole.OWNER,
-      },
-      select: { userId: true },
+    await createNotifications(await teamOwnerIds(report.build.project.organisationId), {
+      type: 'BUG_REPORTED',
+      title: `A test report (${report.result.toLowerCase()}) was approved`,
+      link: testReportLink(report.build.projectId, report.buildId),
+      projectId: report.build.projectId,
     })
-    await createNotifications(
-      owners.map((o) => o.userId),
-      {
-        type: 'BUG_REPORTED',
-        title: `A test report (${report.result.toLowerCase()}) was approved`,
-        link: testReportLink(report.build.projectId, report.buildId),
-        projectId: report.build.projectId,
-      },
-    )
   }
   return { id, reviewStatus: input.decision }
 }
@@ -514,6 +504,16 @@ async function projectClosedOn(projectId: string, status: ProjectStatus): Promis
   return closedAt.toISOString().slice(0, 10)
 }
 
+const DAY_MINUTES = 24 * 60
+
+/** `90` → `1 h 30 min`, as the timesheet pages write it. */
+function hoursAndMinutes(minutes: number): string {
+  const h = Math.floor(minutes / 60)
+  const m = minutes % 60
+  if (h === 0) return `${m} min`
+  return m === 0 ? `${h} h` : `${h} h ${m} min`
+}
+
 /** Log (or correct) a day's time on one build. An approved day is final. */
 export async function logTime(
   user: Express.AuthenticatedUser,
@@ -544,44 +544,66 @@ export async function logTime(
     )
   }
 
-  const key = { buildId_testerId_workDate: { buildId: build.id, testerId: user.id, workDate } }
-  const existing = await prisma.timesheetEntry.findUnique({ where: key, select: { status: true } })
-  if (existing?.status === TimesheetStatus.APPROVED) {
-    throw new ConflictError('That day is already approved and cannot be changed')
-  }
-  // No new hours before a project is approved or while it is paused, the
-  // same gate as filing bugs (owner decision, round 9 question 20). A day
-  // already logged can still be corrected.
-  if (!existing && NO_NEW_TIME.includes(build.project.status)) {
-    throw new ConflictError(
-      build.project.status === ProjectStatus.PAUSED
-        ? 'This project is paused, so new time cannot be logged until it resumes.'
-        : 'This project has not started yet, so time cannot be logged until it is approved.',
-    )
-  }
+  // A day has 24 hours across every build, not on each one. Rejected time is not counted: the
+  // reviewer has already said it was not worked. The sum and the save are one step under a
+  // per-tester lock, or two saves at once on two builds both see the day as free.
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`timesheet:${user.id}`}))`
+    const elsewhere = await tx.timesheetEntry.aggregate({
+      where: {
+        testerId: user.id,
+        workDate,
+        buildId: { not: build.id },
+        status: { not: TimesheetStatus.REJECTED },
+      },
+      _sum: { minutes: true },
+    })
+    const loggedElsewhere = elsewhere._sum.minutes ?? 0
+    if (loggedElsewhere + input.minutes > DAY_MINUTES) {
+      throw new BadRequestError(
+        `You already logged ${hoursAndMinutes(loggedElsewhere)} on other builds for ${input.workDate}. ` +
+          `A day has 24 hours, so at most ${hoursAndMinutes(DAY_MINUTES - loggedElsewhere)} more can be logged.`,
+      )
+    }
 
-  const entry = await prisma.timesheetEntry.upsert({
-    where: key,
-    create: {
-      projectId: build.projectId,
-      buildId: build.id,
-      testerId: user.id,
-      workDate,
-      minutes: input.minutes,
-      description: input.description ?? null,
-    },
-    update: {
-      minutes: input.minutes,
-      description: input.description ?? null,
-      status: TimesheetStatus.PENDING,
-      approvedMinutes: null,
-      reviewNote: null,
-      reviewedById: null,
-      reviewedAt: null,
-    },
-    select: timesheetSelect,
+    const key = { buildId_testerId_workDate: { buildId: build.id, testerId: user.id, workDate } }
+    const existing = await tx.timesheetEntry.findUnique({ where: key, select: { status: true } })
+    if (existing?.status === TimesheetStatus.APPROVED) {
+      throw new ConflictError('That day is already approved and cannot be changed')
+    }
+    // No new hours before a project is approved or while it is paused, the
+    // same gate as filing bugs (owner decision, round 9 question 20). A day
+    // already logged can still be corrected.
+    if (!existing && NO_NEW_TIME.includes(build.project.status)) {
+      throw new ConflictError(
+        build.project.status === ProjectStatus.PAUSED
+          ? 'This project is paused, so new time cannot be logged until it resumes.'
+          : 'This project has not started yet, so time cannot be logged until it is approved.',
+      )
+    }
+
+    return tx.timesheetEntry.upsert({
+      where: key,
+      create: {
+        projectId: build.projectId,
+        buildId: build.id,
+        testerId: user.id,
+        workDate,
+        minutes: input.minutes,
+        description: input.description ?? null,
+      },
+      update: {
+        minutes: input.minutes,
+        description: input.description ?? null,
+        status: TimesheetStatus.PENDING,
+        approvedMinutes: null,
+        reviewNote: null,
+        reviewedById: null,
+        reviewedAt: null,
+      },
+      select: timesheetSelect,
+    })
   })
-  return entry
 }
 
 export async function listTimesheets(user: Express.AuthenticatedUser, query: ListTimesheetsQuery) {

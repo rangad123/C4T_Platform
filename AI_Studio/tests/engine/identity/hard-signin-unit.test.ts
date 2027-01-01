@@ -25,6 +25,9 @@ import { printStep } from "../../../src/engine/dsl/printer.js";
 import { playwrightGenerator } from "../../../src/engine/generators/playwright.js";
 import { describeStep, TestSpecSchema, type Step } from "../../../src/engine/spec/schema.js";
 import { Db } from "../../../src/platform/db/db.js";
+import { redactTriggerUrl } from "../../../src/platform/automation/trigger-store.js";
+import { inboundPath } from "../../../src/platform/environments/hard-signin-routes.js";
+import { scrubLogText } from "../../../src/platform/ops/logger.js";
 import { prepareJobSignIn, signInAgainMessage, signsInByItself } from "../../../src/platform/environments/hard-signin-service.js";
 import { imapNewest, imapSinceDate, parseInternalDate, plainImapProblem, testImap } from "../../../src/platform/mailbox/imap.js";
 import { mailSourceFor } from "../../../src/platform/mailbox/feed.js";
@@ -201,6 +204,13 @@ describe("saved sessions and forwarded mail at rest", () => {
         store.pruneInbound(projectId, t0 + 25 * 60 * 60 * 1000);
         expect(store.newestInbound(projectId, "qa@mail.test", 0)).toBeUndefined();
         expect(store.publicMailbox(projectId)).toEqual({ kind: "inbound", messages: 0 });
+    });
+
+    it("keeps the inbound address's token out of request logs, as the trigger and webhook tokens are (server-auth-3)", () => {
+        // The token is the address's only credential: whoever reads it can post mail (sign-in codes) into the project's mailbox.
+        const token = "k3J9xQ2mV8bT1nR5wL0pZ7cY4hF6dS2a"; // the shape setMailbox makes: 24 random bytes, base64url
+        expect(redactTriggerUrl(`${inboundPath(token)}?x=1`)).toBe("/api/inbound-mail/[token]?x=1");
+        expect(scrubLogText(`POST ${inboundPath(token)} 500`, [])).not.toContain(token);
     });
 });
 

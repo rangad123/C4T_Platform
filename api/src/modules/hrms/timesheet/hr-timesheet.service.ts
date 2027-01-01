@@ -2,9 +2,9 @@ import { type Prisma, HrLeaveRequestStatus } from '@prisma/client'
 import { prisma } from '../../../lib/prisma.js'
 import { NotFoundError } from '../../../lib/errors.js'
 import { calendarYearForMonth, financialYearOf } from '../../../lib/hrms/financial-year.js'
-import { countWorkingDays, overlapDaysInMonth } from '../../../lib/hrms/hr-calendar.js'
+import { countWorkingDays, payrollSpanInMonth } from '../../../lib/hrms/hr-calendar.js'
 import { listHolidayDatesForYears } from '../leave/hr-holidays.service.js'
-import { isUnpaidLeave } from '../../../lib/hrms/hr-leave-accrual.js'
+import { unpaidLeaveDaysIn, type EmploymentSpan } from '../../../lib/hrms/hr-leave-accrual.js'
 import type { UpsertTimesheetEntryInput } from './hr-timesheet.schema.js'
 
 function toNumber(value: Prisma.Decimal): number {
@@ -77,13 +77,26 @@ export async function deleteEntry(employeeId: string, id: string): Promise<void>
  * direct fix for "do not display invalid values such as NaN": every number
  * here comes from a real computation over real rows, so there is nothing
  * left unset that could render as NaN.
+ *
+ * Paid days count only the part of the month the person was employed for,
+ * the span the payslip pays (`payrollSpanInMonth`). They used to be the whole
+ * month's working days: someone who joined on the 15th showed 22 paid days
+ * while their payslip paid 12.
+ *
+ * `employment` lets a caller that already holds the dates (the timesheet
+ * report, once per month) skip reading them again.
  */
-export async function getMonthSummary(employeeId: string, financialYear: string, month: number) {
+export async function getMonthSummary(
+  employeeId: string,
+  financialYear: string,
+  month: number,
+  employment?: EmploymentSpan,
+) {
   const year = calendarYearForMonth(financialYear, month)
   const monthStart = new Date(Date.UTC(year, month - 1, 1))
   const monthEnd = new Date(Date.UTC(year, month, 0))
 
-  const [holidayDates, approvedLeave, entries] = await Promise.all([
+  const [holidayDates, approvedLeave, entries, employee] = await Promise.all([
     listHolidayDatesForYears([year]),
     prisma.hrLeaveRequest.findMany({
       where: {
@@ -98,17 +111,18 @@ export async function getMonthSummary(employeeId: string, financialYear: string,
       where: { employeeId, financialYear, month },
       select: { hours: true, extraHours: true },
     }),
+    employment ??
+      prisma.hrEmployee.findUnique({
+        where: { id: employeeId },
+        select: { joiningDate: true, relievingDate: true },
+      }),
   ])
+  if (!employee) throw new NotFoundError('Employee')
 
   const workingDays = countWorkingDays(monthStart, monthEnd, holidayDates)
-
-  const unpaidLeaveDays = approvedLeave
-    .filter((leave) => isUnpaidLeave(leave.leaveType.name))
-    .reduce(
-      (sum, leave) =>
-        sum + overlapDaysInMonth(leave.startDate, leave.endDate, year, month, holidayDates),
-      0,
-    )
+  const span = payrollSpanInMonth(employee, year, month)
+  const daysOnPayroll = span ? countWorkingDays(span.from, span.through, holidayDates) : 0
+  const unpaidLeaveDays = span ? unpaidLeaveDaysIn(approvedLeave, span, holidayDates) : 0
 
   const loggedHours = entries.reduce(
     (sum, entry) => sum + toNumber(entry.hours) + toNumber(entry.extraHours),
@@ -119,7 +133,7 @@ export async function getMonthSummary(employeeId: string, financialYear: string,
     financialYear,
     month,
     workingDays,
-    paidDays: Math.max(0, workingDays - unpaidLeaveDays),
+    paidDays: Math.max(0, daysOnPayroll - unpaidLeaveDays),
     unpaidLeaveDays,
     loggedHours,
     entryCount: entries.length,

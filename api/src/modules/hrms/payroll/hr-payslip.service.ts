@@ -1,5 +1,5 @@
 import { HrEmployeeStatus, HrFileScope, HrLeaveRequestStatus, type Prisma } from '@prisma/client'
-import { isUnpaidLeave } from '../../../lib/hrms/hr-leave-accrual.js'
+import { unpaidLeaveDaysIn } from '../../../lib/hrms/hr-leave-accrual.js'
 import { prisma } from '../../../lib/prisma.js'
 import { NotFoundError, BadRequestError } from '../../../lib/errors.js'
 import {
@@ -22,7 +22,11 @@ import {
 import { employedMonths } from '../../../lib/hrms/hr-tds-schedule.js'
 import { payslipRunState } from '../../../lib/hrms/hr-payslip-run.js'
 import { professionalTaxFor } from '../../../lib/hrms/hr-professional-tax.js'
-import { countWorkingDays, todayInIndia } from '../../../lib/hrms/hr-calendar.js'
+import {
+  countWorkingDays,
+  payrollSpanInMonth,
+  todayInIndia,
+} from '../../../lib/hrms/hr-calendar.js'
 import { listHolidayDatesForYears } from '../leave/hr-holidays.service.js'
 import { renderPayslipHtml, type PayslipSnapshot } from './hr-payslip-template.js'
 import { calculateMonthlyTds } from './hr-tax.service.js'
@@ -169,44 +173,28 @@ async function assembleSnapshot(
   const monthEnd = new Date(Date.UTC(year, month, 0))
   const holidayDates = await listHolidayDatesForYears([year])
 
-  const today = todayInIndia()
-  const paidThrough = monthEnd < today ? monthEnd : today
-  const paidFrom = employee.joiningDate > monthStart ? employee.joiningDate : monthStart
-  const cappedPaidThrough =
-    employee.relievingDate && employee.relievingDate < paidThrough
-      ? employee.relievingDate
-      : paidThrough
+  const span = payrollSpanInMonth(employee, year, month, todayInIndia())
 
   const workingDaysInMonth = countWorkingDays(monthStart, monthEnd, holidayDates)
-  const workingDaysWorked =
-    paidFrom <= cappedPaidThrough ? countWorkingDays(paidFrom, cappedPaidThrough, holidayDates) : 0
+  const workingDaysWorked = span ? countWorkingDays(span.from, span.through, holidayDates) : 0
 
   // Approved unpaid leave inside the paid span is not paid. The timesheet
   // already showed those days as unpaid; the payslip used to pay them in full.
-  const unpaidLeave =
-    paidFrom <= cappedPaidThrough
-      ? await prisma.hrLeaveRequest.findMany({
+  const unpaidLeaveDays = span
+    ? unpaidLeaveDaysIn(
+        await prisma.hrLeaveRequest.findMany({
           where: {
             employeeId,
             status: HrLeaveRequestStatus.APPROVED,
-            startDate: { lte: cappedPaidThrough },
-            endDate: { gte: paidFrom },
+            startDate: { lte: span.through },
+            endDate: { gte: span.from },
           },
           select: { startDate: true, endDate: true, leaveType: { select: { name: true } } },
-        })
-      : []
-  const unpaidLeaveDays = unpaidLeave
-    .filter((leave) => isUnpaidLeave(leave.leaveType.name))
-    .reduce(
-      (sum, leave) =>
-        sum +
-        countWorkingDays(
-          leave.startDate > paidFrom ? leave.startDate : paidFrom,
-          leave.endDate < cappedPaidThrough ? leave.endDate : cappedPaidThrough,
-          holidayDates,
-        ),
-      0,
-    )
+        }),
+        span,
+        holidayDates,
+      )
+    : 0
   const workingDaysPaid = Math.max(0, workingDaysWorked - unpaidLeaveDays)
   const prorationRatio =
     workingDaysInMonth > 0 ? Math.min(1, workingDaysPaid / workingDaysInMonth) : 1

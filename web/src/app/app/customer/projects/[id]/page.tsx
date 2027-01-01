@@ -48,7 +48,7 @@ import {
   NO_BUG_FILTERS,
   lastEditedColumn,
 } from '@/components/bug-tracker/ProjectBugFilters'
-import { formatMinutes } from '@/lib/testing/workflow'
+import { CASE_PAGE_SIZE, casePageHref, formatMinutes } from '@/lib/testing/workflow'
 import { BuildSwitcher } from '@/components/projects/BuildSwitcher'
 import {
   BUILD_STATUSES,
@@ -347,6 +347,8 @@ export default async function CustomerProjectDetailPage({
     triageError?: string
     /** Page of the Bugs tab. */
     bugPage?: string
+    /** Page of the Test reports tab's cases. */
+    casePage?: string
     /** `build` narrows the Bugs tab to the active build; absent means all of them. */
     bugScope?: string
     /** The Bugs tab's own filters — see `ProjectBugFilters`. */
@@ -439,6 +441,7 @@ export default async function CustomerProjectDetailPage({
   )
   const section = resolveSection(SECTIONS, resolvedSearchParams.section)
   const bugPage = parsePage(resolvedSearchParams.bugPage)
+  const casePage = parsePage(resolvedSearchParams.casePage)
   /*
     Project-wide by default — see the same note on the admin page. The Overview
     counts every build's defects, so a build-scoped list underneath it looked
@@ -561,8 +564,8 @@ export default async function CustomerProjectDetailPage({
      */
     section === 'testing'
       ? loadList<TestCaseRow>('test-cases', {
-          page: 1,
-          limit: 50,
+          page: casePage,
+          limit: CASE_PAGE_SIZE,
           query: { buildId: activeBuildId },
         })
       : Promise.resolve({ error: 'forbidden' as const }),
@@ -613,6 +616,7 @@ export default async function CustomerProjectDetailPage({
         ...NOTICES,
         'brief-save-failed': { tone: 'error', message: refusal },
         'build-save-failed': { tone: 'error', message: refusal },
+        'build-rename-failed': { tone: 'error', message: refusal },
       }
     : NOTICES
   const briefModalOpen = edit === 'brief'
@@ -697,7 +701,7 @@ export default async function CustomerProjectDetailPage({
           <Muted>0</Muted>
         ) : (
           <Link
-            href={`${detailPath}?section=testing&buildId=${activeBuildId}&case=${row.id}`}
+            href={`${casePageHref(detailPath, activeBuildId, casePage)}&case=${row.id}`}
             style={{ color: 'var(--text-brand)', textDecoration: 'underline' }}
           >
             {row._count.reports}
@@ -1031,15 +1035,18 @@ export default async function CustomerProjectDetailPage({
             >
               Automation
             </Button>
+            {/* Renaming is a build edit, which the API refuses a customer once the project is live. */}
+            {canEditBuild ? (
+              <Button
+                href={`${detailPath}?section=${section}&buildId=${activeBuildId}&edit=rename-build`}
+                variant="primary"
+                size="sm"
+              >
+                Rename
+              </Button>
+            ) : null}
             {capabilities.canUpdate ? (
               <>
-                <Button
-                  href={`${detailPath}?section=${section}&buildId=${activeBuildId}&edit=rename-build`}
-                  variant="primary"
-                  size="sm"
-                >
-                  Rename
-                </Button>
                 <Button
                   href={`${detailPath}?section=${section}&buildId=${activeBuildId}&edit=new-build`}
                   variant="primary"
@@ -1921,6 +1928,7 @@ export default async function CustomerProjectDetailPage({
                       <form action={removeMaterial}>
                         <input type="hidden" name="id" value={project.id} />
                         <input type="hidden" name="materialId" value={material.id} />
+                        <input type="hidden" name="buildId" value={activeBuildId} />
                         <ConfirmSubmit iconLeft="x" question={`Remove ${material.title}?`}>
                           Remove
                         </ConfirmSubmit>
@@ -2198,7 +2206,7 @@ export default async function CustomerProjectDetailPage({
             .join(' · ')}
           actions={
             <Button
-              href={`${detailPath}?section=testing&buildId=${activeBuildId}`}
+              href={casePageHref(detailPath, activeBuildId, casePage)}
               variant="secondary"
               size="sm"
               iconLeft="arrow-left"
@@ -2352,6 +2360,15 @@ export default async function CustomerProjectDetailPage({
               columns={testCaseColumns}
               rows={testCases.items}
               rowKey={(row) => row.id}
+            />
+          )}
+          {'error' in testCases || testCases.meta.totalPages <= 1 ? null : (
+            <Pagination
+              page={testCases.meta.page}
+              totalPages={testCases.meta.totalPages}
+              total={testCases.meta.total}
+              limit={testCases.meta.limit}
+              hrefFor={(target) => casePageHref(detailPath, activeBuildId, target)}
             />
           )}
         </Panel>
@@ -2816,7 +2833,7 @@ export default async function CustomerProjectDetailPage({
         </Modal>
       ) : null}
 
-      {capabilities.canUpdate ? (
+      {canEditBuild ? (
         <Modal open={edit === 'rename-build'} closedHref={closedHref} title="Rename build">
           <form action={renameBuild} style={stackStyle}>
             <input type="hidden" name="id" value={project.id} />

@@ -124,7 +124,9 @@ const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is st
 /** What a developer still needs: the report's empty parts, then the AI's items. Any → Needs Information. */
 export function missingInformation(analysis: AnalyseResult): string[] {
     const out = analysis.profile.missingInfo.map((c) => MISSING_WORDS[c] ?? c);
-    for (const i of list(rec(analysis, "missing_info")?.value.items)) if (!out.some((o) => o.toLowerCase() === i.toLowerCase())) out.push(i);
+    // "Environment" from the AI is the "Environment (browser or device, ...)" already listed.
+    const same = (o: string, i: string) => [o, o.split(" (")[0]!].some((x) => x.toLowerCase() === i.trim().toLowerCase());
+    for (const i of list(rec(analysis, "missing_info")?.value.items)) if (!out.some((o) => same(o, i))) out.push(i);
     return out;
 }
 

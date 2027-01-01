@@ -38,6 +38,7 @@ function fakePage(o: { submits: Array<{ formNoValidate: boolean }>; onGoto?: (em
     const loc: Record<string, unknown> = {
         nth: () => loc,
         first: () => loc,
+        waitFor: async () => undefined,
         locator: () => loc,
         count: async () => 1,
         isVisible: async () => true,

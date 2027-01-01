@@ -185,7 +185,8 @@ const RULES: Record<SecurityCheck, Rule[]> = {
                 { kind: "response-header", label: "X-Frame-Options", value: r.headers["x-frame-options"] ?? "(not sent)", observedAt: at },
                 { kind: "response-header", label: "Content-Security-Policy", value: r.headers["content-security-policy"] ?? "(not sent)", observedAt: at },
             ],
-            repro: headerRepro("X-Frame-Options", "There is no {h} header and the Content-Security-Policy (if any) has no frame-ancestors rule."),
+            // The check also fails on a header that is there: X-Frame-Options ALLOWALL, or frame-ancestors * (which browsers obey over it).
+            repro: headerRepro("X-Frame-Options", "Either the Content-Security-Policy has a frame-ancestors rule that allows every site (* or https:), or it has none and the {h} header is missing or is not DENY or SAMEORIGIN."),
         },
         {
             re: /^X-Content-Type-Options: nosniff is missing/i,

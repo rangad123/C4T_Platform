@@ -352,7 +352,8 @@ function MailboxCard({ projectId, mailbox, reload }: { projectId: string; mailbo
                                 body: kind === "inbound" ? { kind } : { kind, imap: { host: host.trim(), port: Number(port) || 993, tls, user: user.trim(), ...(password ? { password } : {}) } },
                             });
                             setPassword("");
-                            if (r.inboundPath) setAddress(`${window.location.origin}${r.inboundPath}`);
+                            // An IMAP mailbox replaces the forwarding address, which stops working: it is not shown any more.
+                            setAddress(r.inboundPath ? `${window.location.origin}${r.inboundPath}` : "");
                             setMsg({ tone: "success", text: kind === "inbound" ? "Saved. Copy the address now: it isn’t shown again (make a new one any time)." : "Saved." });
                         })
                     }

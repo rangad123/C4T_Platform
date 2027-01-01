@@ -86,6 +86,8 @@ export interface AnalysedRecommendation {
 export interface AnalyseResult {
     profile: ReportFacts;
     matches: AnalysedMatch[];
+    /** Bugs the AI called a different defect, dropping the rule's related pair (ai-merge.ts): the run drops that pair whichever bug proposed it. */
+    differentDefects?: string[];
     recommendations: AnalysedRecommendation[];
     /** Null when that part's option is off. */
     severity: Severity | null;
@@ -200,6 +202,7 @@ function historyOf(bug: TriageBugInput, others: TriageBugInput[]): AiInput["hist
     return issues.length ? { issues } : undefined;
 }
 
+/** The kept matches, strongest first, independent ones (a related pair the AI dropped) included. */
 async function matchesOf(input: AnalyseInput, profile: ReportFacts): Promise<Verdict[]> {
     const { bug, llm } = input;
     const others = input.rejected?.size ? input.others.filter((o) => !input.rejected!.has(o.id)) : input.others;
@@ -244,7 +247,9 @@ async function matchesOf(input: AnalyseInput, profile: ReportFacts): Promise<Ver
     }
     const merged = new Map(scored.map((v) => [v.candidateBugId, v]));
     for (const v of raised) merged.set(v.candidateBugId, v);
-    return [...merged.values()].sort(compareVerdicts).slice(0, MATCHES_KEPT);
+    const all = [...merged.values()].sort(compareVerdicts);
+    // A dropped pair sorts last: it stays in the answer though five others are kept.
+    return [...all.filter((v) => v.kind !== "independent").slice(0, MATCHES_KEPT), ...all.filter((v) => v.kind === "independent")];
 }
 
 const matchOf = (v: Verdict): AnalysedMatch => ({
@@ -278,7 +283,8 @@ export async function analyseBug(input: AnalyseInput): Promise<AnalyseResult> {
     const set = input.personSet ?? {};
     const profile = extractFacts(bug);
 
-    const matches = on.duplicates ? (await matchesOf(input, profile)).filter((v) => v.kind !== "independent").map(matchOf) : [];
+    const verdicts = on.duplicates ? await matchesOf(input, profile) : [];
+    const matches = verdicts.filter((v) => v.kind !== "independent").map(matchOf);
     if (on.duplicates) input.onMatches?.(matches);
 
     const kinds = (Object.keys(KINDS_OF) as TriageOption[]).filter((o) => on[o]).flatMap((o) => KINDS_OF[o]!);
@@ -370,6 +376,7 @@ export async function analyseBug(input: AnalyseInput): Promise<AnalyseResult> {
     return {
         profile,
         matches,
+        differentDefects: verdicts.filter((v) => v.kind === "independent").map((v) => v.candidateBugId),
         recommendations: recs,
         severity: on.severity ? assessment.effective.severity : null,
         priority: on.priority ? assessment.effective.priority : null,

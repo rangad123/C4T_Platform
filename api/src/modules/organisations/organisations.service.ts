@@ -13,6 +13,7 @@ import { hasPermission, isAdminSide } from '../../middleware/authorize.js'
 import { PERMISSIONS } from '../../config/permissions.js'
 import { organisationScope, scopedOrganisationFilter } from '../../lib/access/scopes.js'
 import { assertEmailVerified } from '../../lib/access/verification.js'
+import { CUSTOMER_SIDE_ROLES, LIVE_TEAM_ROW } from '../../lib/access/team.js'
 import { ORG_SORT_FIELDS, type ListOrganisationsQuery } from './organisations.schema.js'
 import { createNotification } from '../notifications/notifications.service.js'
 
@@ -30,9 +31,6 @@ function maskEmail(email: string): string {
   const visible = local.slice(0, 2)
   return `${visible}${'•'.repeat(3)}@${domain}`
 }
-
-/** Testers and platform staff stay out of customer teams, as `addMember` rules. */
-const CUSTOMER_SIDE_ROLES: readonly Role[] = [Role.CUSTOMER, Role.USER]
 
 const orgSelect = {
   id: true,
@@ -153,10 +151,17 @@ export async function listOrganisations(
   return { items, meta: buildMeta(query, total) }
 }
 
-/** Organisations the calling Customer belongs to (§2.4). */
+/**
+ * Organisations the calling Customer belongs to (§2.4). A row left on a tester
+ * or a member of staff opens none of them (`assertOrgAccess`), so it lists none.
+ */
 export async function listMyOrganisations(userId: string) {
   const memberships = await prisma.organisationMember.findMany({
-    where: { userId, organisation: { deletedAt: null } },
+    where: {
+      userId,
+      organisation: { deletedAt: null },
+      user: { role: { in: [...CUSTOMER_SIDE_ROLES] } },
+    },
     select: { orgRole: true, organisation: { select: orgSelect } },
     orderBy: { createdAt: 'asc' },
   })
@@ -180,7 +185,10 @@ export async function getOrganisation(user: Express.AuthenticatedUser, id: strin
           },
         },
       },
-      _count: { select: { projects: { where: { deletedAt: null } }, transactions: true } },
+      // Customers are shown no transactions, not even how many: the ledger is the delivery team's.
+      _count: {
+        select: { projects: { where: { deletedAt: null } }, transactions: isAdminSide(user) },
+      },
     },
   })
 
@@ -219,9 +227,17 @@ export async function createOrganisation(input: {
     if (ownerUserId) {
       const owner = await tx.user.findUnique({
         where: { id: ownerUserId },
-        select: { id: true, role: true },
+        select: { id: true, role: true, deletedAt: true },
       })
-      if (!owner) throw new BadRequestError('Owner user does not exist')
+      if (!owner || owner.deletedAt) throw new BadRequestError('Owner user does not exist')
+      // The same accounts `addMember` refuses: an owner is a member too, and a
+      // tester or staff account owning a customer team would read its work.
+      if (owner.role === Role.TESTER) {
+        throw new BadRequestError('A tester account cannot own a customer organisation')
+      }
+      if (owner.role === Role.ADMIN || owner.role === Role.SUB_ADMIN) {
+        throw new BadRequestError('A staff account cannot own a customer organisation')
+      }
       // Promote a plain USER into a CUSTOMER when they are attached to an org.
       if (owner.role === Role.USER) {
         await tx.user.update({ where: { id: owner.id }, data: { role: Role.CUSTOMER } })
@@ -472,7 +488,14 @@ export async function removeMember(
   })
 }
 
-/** An organisation must always retain at least one OWNER. */
+/**
+ * An organisation must always retain at least one OWNER who can act: an open
+ * customer-side account. An owner row left on a closed account, or on a tester
+ * or member of staff, opens nothing (`assertOrgAccess`), so it is not the
+ * owner that remains; the account-side check (`assertNotLastOwnerOfATeam` in
+ * users.service.ts) counts the same way. Such a row may itself be removed or
+ * demoted freely: that leaves the team no worse off.
+ */
 async function assertNotLastOwner(
   organisationId: string,
   userId: string,
@@ -482,15 +505,21 @@ async function assertNotLastOwner(
 
   const current = await prisma.organisationMember.findUnique({
     where: { organisationId_userId: { organisationId, userId } },
-    select: { orgRole: true },
+    select: { orgRole: true, user: { select: { deletedAt: true, role: true } } },
   })
   if (!current) throw new NotFoundError('Organisation member')
   if (current.orgRole !== OrgMemberRole.OWNER) return
+  if (current.user.deletedAt || !CUSTOMER_SIDE_ROLES.includes(current.user.role)) return
 
-  const ownerCount = await prisma.organisationMember.count({
-    where: { organisationId, orgRole: OrgMemberRole.OWNER },
+  const otherOwners = await prisma.organisationMember.count({
+    where: {
+      organisationId,
+      orgRole: OrgMemberRole.OWNER,
+      userId: { not: userId },
+      ...LIVE_TEAM_ROW,
+    },
   })
-  if (ownerCount <= 1) {
+  if (otherOwners === 0) {
     throw new ConflictError('An organisation must have at least one owner')
   }
 }

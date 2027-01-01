@@ -1,6 +1,7 @@
-import { type NotificationType, type Prisma, Role } from '@prisma/client'
+import { type NotificationType, type Prisma, Role, UserStatus } from '@prisma/client'
 import { PERMISSIONS, type PermissionCode } from '../../config/permissions.js'
 import { prisma } from '../../lib/prisma.js'
+import { STAFF_ACCOUNT } from '../../lib/access/relations.js'
 import { logger } from '../../lib/logger.js'
 import { buildMeta, toSkipTake } from '../../lib/pagination.js'
 import { NotFoundError } from '../../lib/errors.js'
@@ -59,8 +60,13 @@ export async function deliverySide(
   projectId: string,
   permission: PermissionCode,
 ): Promise<string[]> {
+  // Only a manager who can still read it: a closed or suspended account keeps
+  // its manager rows, and counting it left the project with nobody told.
   const managers = await prisma.managerAssignment.findMany({
-    where: { projectId },
+    where: {
+      projectId,
+      manager: { ...STAFF_ACCOUNT, deletedAt: null, status: UserStatus.ACTIVE },
+    },
     select: { managerId: true },
   })
   if (managers.length > 0) return managers.map((m) => m.managerId)
@@ -69,6 +75,7 @@ export async function deliverySide(
   const staff = await prisma.user.findMany({
     where: {
       deletedAt: null,
+      status: UserStatus.ACTIVE,
       OR: [
         { role: Role.ADMIN },
         {
@@ -244,6 +251,20 @@ export async function markRead(userId: string, notificationId: string) {
     if (!exists) throw new NotFoundError('Notification')
   }
   return prisma.notification.findUnique({ where: { id: notificationId } })
+}
+
+/**
+ * The reader's unread notices pointing at one record, marked read because
+ * they opened it. Without this a conversation read from its page kept its
+ * notice unread, so the bell stayed lit and the per-link email throttle
+ * (`EmailPolicy.throttle`) never let another email through for it.
+ */
+export async function markReadByLink(userId: string, link: string): Promise<number> {
+  const result = await prisma.notification.updateMany({
+    where: { userId, link, readAt: null },
+    data: { readAt: new Date() },
+  })
+  return result.count
 }
 
 export async function markAllRead(userId: string): Promise<number> {

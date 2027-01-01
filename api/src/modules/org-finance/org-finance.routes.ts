@@ -7,7 +7,12 @@ import { hasPermission, requirePermission, requireRole } from '../../middleware/
 import { validate } from '../../middleware/validate.js'
 import { ForbiddenError, NotFoundError } from '../../lib/errors.js'
 import { prisma } from '../../lib/prisma.js'
-import { isScopedSubAdmin, scopedOrganisationFilter } from '../../lib/access/scopes.js'
+import {
+  isScopedSubAdmin,
+  projectScope,
+  scopedOrganisationFilter,
+  transactionScope,
+} from '../../lib/access/scopes.js'
 import { recordAudit } from '../../lib/audit.js'
 import { PERMISSIONS } from '../../config/permissions.js'
 import * as finance from './org-finance.service.js'
@@ -118,10 +123,21 @@ orgFinanceRouter.get('/mine', requireRole(Role.CUSTOMER), async (req, res) => {
   res.json({ data: wallets.map(withoutLedger) })
 })
 
+/**
+ * A Sub-Admin held to their assigned projects sees the builds and wallet moves
+ * of those projects only, as their ledger and project lists do: the history
+ * names the testers paid on every build of the organisation, and the build
+ * list names projects they cannot open.
+ */
+function walletNarrowing(user: Express.AuthenticatedUser): finance.WalletNarrowing | undefined {
+  if (!isScopedSubAdmin(user)) return undefined
+  return { projects: projectScope(user), transactions: transactionScope(user) }
+}
+
 orgFinanceRouter.get('/organisations/:orgId', validate({ params: orgParam }), async (req, res) => {
   const orgId = param(req, 'orgId')
   await assertCanReadWallet(req, orgId)
-  const wallet = await finance.getWallet(orgId)
+  const wallet = await finance.getWallet(orgId, walletNarrowing(req.user!))
   res.json({ data: req.user!.role === Role.CUSTOMER ? withoutLedger(wallet) : wallet })
 })
 

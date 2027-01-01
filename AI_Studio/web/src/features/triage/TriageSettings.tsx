@@ -16,13 +16,15 @@ export function TriageSettings({ id }: { id: string }) {
     const [value, setValue] = useState<Settings>(saved);
     const [busy, setBusy] = useState(false);
     const [note, setNote] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
-    useEffect(() => setValue(saved), [p]); // eslint-disable-line react-hooks/exhaustive-deps
+    // The form follows the saved settings, not each new read of the project (the same rule as Settings, General).
+    const stored = JSON.stringify(saved);
+    useEffect(() => setValue(saved), [stored]); // eslint-disable-line react-hooks/exhaustive-deps
     if (!p) return project.error ? <ErrorState error={friendlyError(project.error.message)} onRetry={project.reload} /> : <Skeleton h={220} />;
     const canEdit = (!p.access || p.access.permissions.includes("ai_studio.project.settings")) && !p.archived_at;
     // The connection holds a PAT, another system's credential: connecting, setting up and removing it need ai_keys.manage.
     const canConnect = (!p.access || p.access.permissions.includes("ai_studio.ai_keys.manage")) && !p.archived_at;
     const canTriage = (!p.access || p.access.permissions.includes("ai_studio.tests.generate")) && !p.archived_at;
-    const changed = JSON.stringify(value) !== JSON.stringify(saved);
+    const changed = JSON.stringify(value) !== stored;
 
     const save = async () => {
         const problem = setupProblem(value);
@@ -46,7 +48,8 @@ export function TriageSettings({ id }: { id: string }) {
             <h2 className="t-section" id="triage-settings-title">
                 Bug Triage
             </h2>
-            <TriageSetupPanel value={value} onChange={setValue} disabled={!canEdit} head={false} />
+            {/* Held while a save is out: its answer resets the form to what was sent, so a change made meanwhile would be lost unsaved. */}
+            <TriageSetupPanel value={value} onChange={setValue} disabled={!canEdit || busy} head={false} />
             {note && <Callout tone={note.tone}>{note.text}</Callout>}
             {canEdit ? (
                 <div>

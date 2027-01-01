@@ -209,7 +209,18 @@
   }
 }
 
+/* A long link or word in a paragraph pushed the whole page sideways on a phone. */
+.article {
+  overflow-wrap: break-word;
+}
+
 @media (max-width: 700px) {
+  /* A table wider than the phone scrolls inside itself, not the page. */
+  .article :global(table) {
+    display: block;
+    overflow-x: auto;
+  }
+
   .article :global(.c4t-w-inline) {
     width: 100%;
   }

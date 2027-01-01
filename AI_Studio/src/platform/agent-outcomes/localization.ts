@@ -21,6 +21,7 @@
 import path from "node:path";
 import { z } from "zod";
 import { routeHash } from "../../engine/discovery/network.js";
+import { sameProblemKey } from "../../engine/localization/settings.js";
 import { redactText } from "../../shared/redact-text.js";
 import type { Platform } from "../bootstrap.js";
 import type { Row } from "../db/db.js";
@@ -186,12 +187,17 @@ export function routeName(page: string | undefined, locale: string, strategy: un
 
 /** A checkedScopes entry `detector|locale|page[|viewport]` as its locale and page (its grid row when `strategy` is given); null when it is not one. */
 export function scopeOf(scope: string, strategy?: unknown): { locale: string; page: string | null } | null {
+    const at = scopeParts(scope);
+    return at && { locale: at.locale, page: strategy === undefined ? pageName(at.address) : routeName(at.address, at.locale, strategy) };
+}
+
+/** A checkedScopes entry as its locale and the address checked, as the engine wrote it. */
+function scopeParts(scope: string): { locale: string; address: string } | null {
     const parts = scope.split("|");
     if (parts.length < 3 || !parts[1]) return null;
     const rest = parts.slice(2);
     if (rest.length > 1 && /^\d+x\d+(?:@[a-z]+)?$/.test(rest.at(-1)!)) rest.pop();
-    const locale = redactText(parts[1], 40);
-    return { locale, page: strategy === undefined ? pageName(rest.join("|")) : routeName(rest.join("|"), locale, strategy) };
+    return { locale: redactText(parts[1], 40), address: rest.join("|") };
 }
 
 /** The engine's records that are about its own coverage, not the application (checks/src: index.ts runIn, shared.ts notChecked). */
@@ -252,39 +258,53 @@ function scanNote(rep: Report, extra: readonly string[] = []): string | null {
     return opened !== undefined && asked > opened ? pagesNotCheckedNote(asked - opened, asked, what) : `The scan could not check everything it was asked to.${what}`;
 }
 
+const bare = (p: string) => p.replace(/\/+(?=$|[?#])/, "") || "/";
+
 /**
- * The address the scan asked for in `locale` when the page it checked is another one: the site sent the browser on to `page` (/fr/x
- * answered with /en-US/x, a page in another language). The engine opened `/<locale><page>` (path) or `<page>?<param>=<locale>` (query) for
- * each configured page (report/src/scan.ts urlFor); the configured page is `page` without the other language's part. Undefined when `page`
- * is in `locale`'s own address, no configured page matches, or the locale is not in the address (cookie).
+ * The configured page (one of the scan's `pages`) that an address the scan checked in `locale` stands for, and whether the address is
+ * another language's (the site sent the browser on to it: /fr/x answered with /en-US/x). The engine opened `/<locale><page>` (path) or
+ * `<page>?<param>=<locale>` (query) for each configured page (report/src/scan.ts urlFor). Undefined when no configured page matches.
  */
-function requestedFor(page: string | undefined, locale: string, config: Record<string, unknown>): string | undefined {
+function configuredOf(page: string | undefined, locale: string, config: Record<string, unknown>): { page: string; other: boolean } | undefined {
     if (!page || !URL.canParse(page) || typeof config.url !== "string" || !URL.canParse(config.url)) return undefined;
     const u = new URL(page);
-    const origin = new URL(config.url).origin;
-    if (u.origin !== origin) return undefined;
+    if (u.origin !== new URL(config.url).origin) return undefined;
     const s = (config.localeStrategy ?? { kind: "path" }) as { kind?: unknown; param?: unknown };
-    const bare = (p: string) => p.replace(/\/+(?=$|[?#])/, "") || "/";
     // The first candidate that is a configured page: another language's address before the address as it is.
-    const configured = (candidates: string[]) => candidates.map((c) => strings(config.pages).find((p) => bare(c) === bare(p))).find((p) => p !== undefined);
-    let asked: string | undefined;
+    const configured = (candidates: string[], other: boolean) => ((p) => (p === undefined ? undefined : { page: p, other }))(candidates.map((c) => strings(config.pages).find((p) => bare(c) === bare(p))).find((p) => p !== undefined));
     if (s.kind === "path") {
         const [, first = "", ...rest] = u.pathname.split("/");
-        if (first.toLowerCase() === locale.toLowerCase()) return undefined;
+        const own = first.toLowerCase() === locale.toLowerCase();
         // The first segment is another language's only when it is a configured locale: /fr/about sent on to /about (the default
         // language without a prefix) was asked as /fr/about, not /fr/.
         const other = strings(config.locales).some((l) => l.toLowerCase() === first.toLowerCase());
-        const p = configured(other ? [`/${rest.join("/")}${u.search}`, `${u.pathname}${u.search}`] : [`${u.pathname}${u.search}`]);
-        asked = p === undefined ? undefined : `${origin}/${locale}${p}`;
-    } else if (s.kind === "query" && typeof s.param === "string") {
-        if (u.searchParams.get(s.param) === locale) return undefined;
+        const whole = `${u.pathname}${u.search}`;
+        const stripped = `/${rest.join("/")}${u.search}`;
+        return configured(own ? [stripped] : other ? [stripped, whole] : [whole], !own);
+    }
+    if (s.kind === "query" && typeof s.param === "string") {
+        const own = u.searchParams.get(s.param) === locale;
         u.searchParams.delete(s.param);
-        const p = configured([`${u.pathname}${u.search}`]);
-        if (p !== undefined) {
-            const a = new URL(p, origin);
-            a.searchParams.set(s.param, locale);
-            asked = a.href;
-        }
+        return configured([`${u.pathname}${u.search}`], !own);
+    }
+    return configured([`${u.pathname}${u.search}`], false);
+}
+
+/**
+ * The address the scan asked for in `locale` when the page it checked is another language's: the site sent the browser on to `page`.
+ * Undefined when `page` is in `locale`'s own address, no configured page matches, or the locale is not in the address (cookie).
+ */
+function requestedFor(page: string | undefined, locale: string, config: Record<string, unknown>): string | undefined {
+    const c = configuredOf(page, locale, config);
+    if (!c?.other || typeof config.url !== "string") return undefined;
+    const origin = new URL(config.url).origin;
+    const s = (config.localeStrategy ?? { kind: "path" }) as { kind?: unknown; param?: unknown };
+    let asked: string | undefined;
+    if (s.kind === "path") asked = `${origin}/${locale}${c.page}`;
+    else if (s.kind === "query" && typeof s.param === "string") {
+        const a = new URL(c.page, origin);
+        a.searchParams.set(s.param, locale);
+        asked = a.href;
     }
     return asked && asked !== page ? redactText(asked, 1000) : undefined;
 }
@@ -305,6 +325,7 @@ export async function localizationOutcome(p: Reader, jobs: readonly JobRow[]): P
         if (jobId === latest) notes.push({ jobId, text });
     };
     const decided = new Set<string>();
+    const decidedAsked = new Set<string>();
     const locales: string[] = [];
     let baselineLocale: string | null = null;
     const addLocale = (l: string) => {
@@ -339,12 +360,19 @@ export async function localizationOutcome(p: Reader, jobs: readonly JobRow[]): P
         if (scanned) note(job.id, scanned);
 
         const now = new Set<string>();
+        // The configured page and language an address stands for: a newer run's check of /de/x decides an older run's row for the page
+        // the site then sent /de/x on to (/en-US/x), and the other way round.
+        const askedKey = (address: string | undefined, locale: string) => ((c) => c && `${bare(c.page)}|${locale}`)(configuredOf(address, locale, config));
+        const nowAsked = new Set<string>();
+        const isDecided = (k: string, asked: string | undefined) => decided.has(k) || (asked !== undefined && decidedAsked.has(asked));
         for (const s of new Set(rep.checkedScopes)) {
             const at = scopeOf(s, strategy);
             if (!at?.page) continue;
             const k = `${at.page}|${at.locale}`;
-            if (decided.has(k)) continue;
+            const asked = askedKey(scopeParts(s)?.address, at.locale);
+            if (isDecided(k, asked)) continue;
             now.add(k);
+            if (asked) nowAsked.add(asked);
             addLocale(at.locale);
             cellOf(at.page, at.locale);
         }
@@ -353,7 +381,8 @@ export async function localizationOutcome(p: Reader, jobs: readonly JobRow[]): P
         for (const f of rep.findings) {
             const page = routeName(f.page, f.locale, strategy) ?? "(no page)";
             const k = `${page}|${f.locale}`;
-            if (decided.has(k) || findings.has(f.fingerprint)) continue;
+            const askedAt = askedKey(f.page, f.locale);
+            if (isDecided(k, askedAt) || findings.has(f.fingerprint)) continue;
             // A check that threw is already one of scan.errors; content the checks could not enter is a gap in what was checked.
             if (f.subcategory === CHECK_ERROR) continue;
             if (f.subcategory === NOT_CHECKED) {
@@ -361,6 +390,7 @@ export async function localizationOutcome(p: Reader, jobs: readonly JobRow[]): P
                 continue;
             }
             now.add(k);
+            if (askedAt) nowAsked.add(askedAt);
             addLocale(f.locale);
             const shots: string[] = [];
             let missing = 0;
@@ -405,6 +435,7 @@ export async function localizationOutcome(p: Reader, jobs: readonly JobRow[]): P
         }
         if (gaps.size) note(job.id, `Some content was not checked: ${fewOf([...gaps])}.`);
         for (const k of now) decided.add(k);
+        for (const k of nowAsked) decidedAsked.add(k);
     }
 
     // The baseline locale first, the others as the scan listed them.
@@ -432,7 +463,7 @@ function grouped(sorted: readonly L10nFindingRow[], baseline: string | null): L1
     const rechecks = new Map<L10nFindingRow, Array<{ page: string | null; line: string }>>();
     const recheckLine = (f: L10nFindingRow) => f.evidence.find((e) => e.kind === "recheck")?.summary;
     for (const f of sorted) {
-        const k = JSON.stringify([check(f), f.category, f.element, f.title]);
+        const k = sameProblemKey({ ...f, description: f.title });
         let row = by.get(k);
         const line = recheckLine(f);
         if (!row) {

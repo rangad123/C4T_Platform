@@ -5,7 +5,7 @@
  * code. The bug is only read; the result (stored as profile_json) is a derived view.
  */
 
-export const NORMALISER_VERSION = 4;
+export const NORMALISER_VERSION = 5;
 
 /** The text fields of a triage_bugs row that extraction and matching read. */
 export interface TriageBugText {
@@ -145,6 +145,20 @@ export function normaliseMessage(message: string): string {
 }
 
 const EXCEPTION_RE = /(?:^|[\s(:])((?:Uncaught\s+(?:\(in promise\)\s+)?)?(?:[A-Za-z_$][\w$]*\.)*[A-Z][\w$]*(?:Error|Exception)(?::[ \t]*[^\n]{0,300})?)/m;
+const CAUSED_BY = /^\s*Caused by:\s*([^\n]+)/gm;
+/** A status the text says should come ("should return 400", "expected status 422", "instead of 404"), not the one that came. */
+const WANTED_BEFORE = /\b(?:should(?!\s*n[o'’]t)|must(?!\s*n[o'’]t)|expect(?:s|ed|ing)?|supposed\s+to|instead\s+of)\s+(?:\w+\s+)?$/i;
+
+/**
+ * Firefox, Safari and older Chrome or Node word the same TypeError differently; each is written as current Chrome does, so one crash
+ * seen in two browsers is one error. (Safari's "evaluating 'cart.items'" would otherwise be masked as data, making every such crash equal.)
+ */
+function chromeWording(message: string): string {
+    return message
+        .replace(/can[’']t access property (["'`]?)([\w$]+)\1, .+? is (undefined|null)\b/i, "Cannot read properties of $3 (reading '$2')")
+        .replace(/\b(undefined|null) is not an object \(evaluating ['"`][^'"`]*\.([\w$]+)['"`]\)/i, "Cannot read properties of $1 (reading '$2')")
+        .replace(/Cannot read property (['"`])([^'"`]+)\1 of (undefined|null)\b/i, "Cannot read properties of $3 (reading '$2')");
+}
 /** Error codes a bug quotes verbatim: Chrome/Node ERR_*, Node system errors, Oracle ORA-#####. */
 const ERROR_CODE_RE = /\b(ERR_[A-Z0-9_]{3,}|ORA-\d{5}|E(?:NOENT|CONNREFUSED|CONNRESET|TIMEDOUT|ACCES|PERM|ADDRINUSE|PIPE|NOTFOUND|HOSTUNREACH))\b/;
 const STATUS_ONLY = /:\s*(?:request failed with )?status(?: code)?\s*([45]\d\d)\s*\.?\s*$/i;
@@ -160,19 +174,24 @@ function statusFromMatch(m: RegExpMatchArray): string | null {
 
 /** The first error the bug quotes (exception line, error code or HTTP failure status), searched in the texts in order; null when none. */
 export function extractErrorSignature(...texts: (string | null)[]): string | null {
-    for (const text of texts) {
+    for (const raw of texts) {
+        // The expected result says what should happen: an error or status quoted there is not the bug's.
+        const text = raw && withoutExpected(raw);
         if (!text) continue;
-        const ex = EXCEPTION_RE.exec(text);
+        let ex = EXCEPTION_RE.exec(text);
+        // A framework's or the language's wrapper (Spring's NestedServletException) says nothing about which defect it is: its root cause does.
+        const cause = ex && javaFramework(/^[\w$.]+/.exec(ex[1]!)?.[0] ?? "") ? [...text.matchAll(CAUSED_BY)].at(-1) : undefined;
+        if (cause) ex = EXCEPTION_RE.exec(cause[1]!) ?? ex;
         // An exception that only reports an HTTP status (axios: "Request failed with status code 500") is that bare status, not one shared
         // cause: normalising would also make its 404 and 500 equal.
         const status = ex && STATUS_ONLY.exec(ex[1]!);
         if (status) return `http ${status[1]}`;
-        if (ex) return normaliseMessage(ex[1]!.replace(/^Uncaught\s+(?:\(in promise\)\s+)?/i, ""));
+        if (ex) return normaliseMessage(chromeWording(ex[1]!.replace(/^Uncaught\s+(?:\(in promise\)\s+)?/i, "")));
         const code = ERROR_CODE_RE.exec(text);
         if (code) return code[1]!.toLowerCase();
         // Every 3-digit number, not only the first: in "POST /api/cart/456 returns 500" the id comes before the status.
         for (const status of text.matchAll(HTTP_STATUS_RE)) {
-            const s = statusFromMatch(status);
+            const s = !WANTED_BEFORE.test(text.slice(Math.max(0, status.index! - 40), status.index)) && statusFromMatch(status);
             if (s) return s;
         }
     }
@@ -182,7 +201,8 @@ export function extractErrorSignature(...texts: (string | null)[]): string | nul
 // ─── stack frames ───────────────────────────────────────────────────────────
 
 const JS_FRAME = /^\s*at\s+(?:(.+?)\s+\()?((?:[a-z]+:\/\/)?[^\s()]+?)(?::\d+){1,2}\)?\s*$/i;
-const JAVA_FRAME = /^\s*at\s+([\w$.<>]+)\(([^():]+)(?::\d+)?\)\s*$/;
+// A class loader or module may come first ("app//", "java.base/"); Spring Boot's log ends a frame with its jar ("~[spring-webmvc-5.3.20.jar:5.3.20]").
+const JAVA_FRAME = /^\s*at\s+(?:[\w.$@-]+\/{1,2})?([\w$.<>]+)\(([^():]+)(?::\d+)?\)(?:\s*~?\[[^\]]*\])?\s*$/;
 const PY_FRAME = /^\s*File\s+"([^"]+)",\s+line\s+\d+,\s+in\s+(\S+)/;
 
 /** A minified bundle's frames (no function name, or one of 1-2 letters) match every error in the app, so they are not kept. */
@@ -192,7 +212,9 @@ const named = (fn: string | undefined) => (fn?.replace(/^(?:async|new)\s+/, "").
  * every error that passes through it, so it says nothing about which defect this is: only the app's own frames are kept.
  */
 const installed = (file: string) => /[\\/](?:node_modules|site-packages|dist-packages)[\\/]|^node:|[\\/]lib[\\/]python\d[\d.]*[\\/]/i.test(file);
-const runtimeJava = (method: string) => /^(?:java|javax|jdk|sun|com\.sun|kotlin|scala)\./.test(method);
+/** The JVM's own classes and the frameworks every request passes through (Spring, Tomcat, Hibernate, Jetty, Netty): never the app's. */
+const javaFramework = (name: string) =>
+    /^(?:java|javax|jakarta|jdk|sun|com\.sun|kotlin|kotlinx|scala|org\.springframework|org\.apache|org\.hibernate|org\.eclipse\.jetty|io\.netty|io\.undertow|reactor|com\.fasterxml|org\.glassfish)\./.test(name);
 
 function frameFile(file: string): string {
     let f = file;
@@ -216,7 +238,7 @@ export function extractStackFrames(...texts: (string | null)[]): string[] {
             const js = java ? null : JS_FRAME.exec(line);
             const py = PY_FRAME.exec(line);
             if (java) {
-                if (!runtimeJava(java[1]!)) out.push(`${java[1]} (${java[2]})`);
+                if (!javaFramework(java[1]!)) out.push(`${java[1]} (${java[2]})`);
             } else if (js) {
                 if (named(js[1]) && !installed(js[2]!)) out.push(`${js[1]} (${frameFile(js[2]!)})`);
             } else if (py && !installed(py[1]!)) {
@@ -271,21 +293,45 @@ const SECTION_HEADING =
     /^(?:[-*•#]+\s*|\d+[.)]\s+)?[*_]{0,2}(steps(?:\s+to\s+reproduce)?|repro(?:duction)?\s+steps|expected|actual)(?:\s+(?:results?|behaviou?r|outcome))?[*_]{0,2}\s*(?::[*_]{0,2}\s*(.*))?$/i;
 
 /**
- * The parts a free text states under their own heading, each with some text: a tracker with no steps, expected or actual field (a Jira
- * export) puts them in its description.
+ * Each line of a free text with the part it is under (null above the first heading, and after a blank line that ends a part's text); a
+ * heading line gives the text after its colon.
  */
-function statedSections(text: string | null): Set<Section> {
-    const out = new Set<Section>();
+function sectionLines(text: string | null): { at: Section | null; text: string }[] {
+    const out: { at: Section | null; text: string }[] = [];
     let at: Section | null = null;
+    let filled = false;
     for (const raw of (text ?? "").split(/\r?\n/)) {
         const h = SECTION_HEADING.exec(raw.trim());
         if (h) {
             const w = h[1]!.toLowerCase();
             at = w.startsWith("exp") ? "expected" : w.startsWith("act") ? "actual" : "steps";
-            if (!isBlank(h[2]?.replace(/[*_]+/g, ""))) out.add(at);
-        } else if (at && !isBlank(raw)) out.add(at);
+            const after = h[2]?.replace(/[*_]+/g, "") ?? "";
+            filled = after.trim() !== "";
+            out.push({ at, text: after });
+            continue;
+        }
+        if (!raw.trim()) {
+            if (filled) at = null;
+        } else filled = true;
+        out.push({ at, text: raw });
     }
     return out;
+}
+
+/**
+ * The parts a free text states under their own heading, each with some text: a tracker with no steps, expected or actual field (a Jira
+ * export) puts them in its description.
+ */
+function statedSections(text: string | null): Set<Section> {
+    return new Set(sectionLines(text).flatMap((l) => (l.at && !isBlank(l.text) ? [l.at] : [])));
+}
+
+/** The text without its expected-result part. */
+function withoutExpected(text: string): string {
+    return sectionLines(text)
+        .filter((l) => l.at !== "expected")
+        .map((l) => l.text)
+        .join("\n");
 }
 
 // ─── components ─────────────────────────────────────────────────────────────

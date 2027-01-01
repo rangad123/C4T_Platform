@@ -222,7 +222,14 @@ export async function captureSnapshot(page: Page): Promise<PageSnapshot> {
                     interactiveElements.push({ role: el.getAttribute("role") || inputRole || (editor ? "textbox" : tagName), name, tagName });
                 }
 
-                return { text: (document.body?.innerText ?? "").slice(0, limits.textChars), links, forms, interactiveElements };
+                // What a person wrote in an editor (a draft, a message) is theirs, not the page's: left out of the page's text, as a field's value is.
+                let text = document.body?.innerText ?? "";
+                for (const el of docs.flatMap((d) => Array.from(d.querySelectorAll<HTMLElement>(editors)))) {
+                    if (el.matches(nativeSel) || el.parentElement?.closest(editors)) continue;
+                    const typed = (el.innerText ?? "").trim();
+                    if (typed) text = text.replace(typed, "");
+                }
+                return { text: text.slice(0, limits.textChars), links, forms, interactiveElements };
             },
             { limits: SNAPSHOT_LIMITS, controls: CONTROLS, loose, attr: FORMLESS_ATTR, formless: FORMLESS_ID, editors: EDITORS },
         )

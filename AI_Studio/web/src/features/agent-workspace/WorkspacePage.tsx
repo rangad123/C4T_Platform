@@ -17,6 +17,7 @@ import { KnowledgeReuse } from "./KnowledgeReuse";
 import { RunAgentLink } from "./Preflight";
 import { AGENT_VIEWS } from "./registry";
 import { failedWhy, statusWords, type WorkspaceAgent, type WorkspaceAnswer } from "./workspace";
+import { ProjectAccessProvider } from "../auth/project-access";
 import "./workspace.css";
 
 /**
@@ -32,8 +33,9 @@ export function Workspace({ id, p, needsSecrets }: { id: string; p: ProjectDetai
     const knowledge = useFetch<ProjectKnowledge>(`/projects/${id}/knowledge`, () => (running ? 5000 : null));
     useOnFinish(running, () => void knowledge.reload());
     const known = Boolean(knowledge.data && knowledge.data.status !== "empty");
+    // The page has read the project: each card's Run says what this person may do from that one answer.
     return (
-        <>
+        <ProjectAccessProvider projectId={id} project={p}>
             <ProjectHead
                 project={p}
                 subtitle={
@@ -81,7 +83,7 @@ export function Workspace({ id, p, needsSecrets }: { id: string; p: ProjectDetai
                     </>
                 )}
             </div>
-        </>
+        </ProjectAccessProvider>
     );
 }
 
@@ -124,7 +126,7 @@ function AgentCard({ projectId, a }: { projectId: string; a: WorkspaceAgent }) {
             <div className="row ws-actions">
                 {a.status !== "running" && (
                     // The same Run as the agent page; the Workspace makes no checks, so it is the link unless a RunBlocker is given.
-                    <RunAgentLink size="sm" href={routes.newProject({ project: projectId, agent: a.id })} testId={`run-blocked-${a.id}`}>
+                    <RunAgentLink projectId={projectId} size="sm" href={routes.newProject({ project: projectId, agent: a.id })} testId={`run-blocked-${a.id}`}>
                         Run<span className="sr-only"> the {a.name}</span>
                     </RunAgentLink>
                 )}

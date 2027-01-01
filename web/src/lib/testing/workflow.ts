@@ -10,10 +10,19 @@ import type { NoticeCopy } from '@/components/admin/Notice'
  * generic retry message does not.
  */
 
-/** The API's sentence for a 4xx, or null when it gave none worth showing. */
+/**
+ * The API's sentence for a 4xx, or null when it gave none worth showing.
+ *
+ * A 422 says only "Validation failed"; the sentence that names the problem
+ * ("Use a web address starting with http:// or https://") is in its first
+ * field detail, so that is the one shown.
+ */
 export function failureDetail(error: unknown): string | null {
   if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
-    return error.message.slice(0, 300)
+    const first: unknown = Array.isArray(error.details) ? error.details[0] : undefined
+    const fieldMessage =
+      first && typeof first === 'object' && 'message' in first ? String(first.message) : ''
+    return (fieldMessage || error.message).slice(0, 300)
   }
   return null
 }
@@ -114,4 +123,18 @@ export function formatMinutes(minutes: number): string {
   const m = minutes % 60
   if (h === 0) return `${m} min`
   return m === 0 ? `${h} h` : `${h} h ${m} min`
+}
+
+/**
+ * Test cases per page on a build's Test reports tab, in all three portals. The tab read only the
+ * first page and had no way to the rest, so on a build with more cases the later ones could not be
+ * seen, assigned or reported on.
+ */
+export const CASE_PAGE_SIZE = 50
+
+/** The Test reports tab of one build at one page of its cases (`casePage`, like `bugPage`). */
+export function casePageHref(basePath: string, buildId: string, page: number): string {
+  const sp = new URLSearchParams({ section: 'testing', buildId })
+  if (page > 1) sp.set('casePage', String(page))
+  return `${basePath}?${sp.toString()}`
 }

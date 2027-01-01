@@ -130,3 +130,20 @@ test('leaves a fresh access cookie alone elsewhere, and never renews without a r
   await visit('/app/ai-studio/refresh', { c4t_access: token(-1) }, FROM_AI_STUDIO)
   assert.equal(refreshes, 0)
 })
+
+test('renews on the team invitation page, which shows a signed-in person Accept', async () => {
+  const { renewed } = await visit('/invitations/Tok-En_123', {
+    c4t_access: token(-1),
+    c4t_refresh: 'r-invitation',
+  })
+  assert.equal(refreshes, 1)
+  assert.ok(renewed, 'the page and its Accept action see a live access cookie')
+})
+
+test('a signed-in visitor may open Forgot password, but is still sent on from sign-in', async () => {
+  const signedIn = { c4t_access: token(600), c4t_refresh: 'r-signed-in' }
+  const forgot = await visit('/forgot-password', signedIn)
+  assert.equal(forgot.res.headers.get('location'), null)
+  const login = await visit('/login', signedIn)
+  assert.equal(new URL(String(login.res.headers.get('location'))).pathname, '/app')
+})

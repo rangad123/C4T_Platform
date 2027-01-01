@@ -11,7 +11,9 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../../../src/config.js";
-import { generateA11ySpecs, generateSignedInA11ySpecs } from "../../../src/engine/a11y/specs.js";
+import { formatA11yViolations, readA11yLine } from "../../../src/engine/a11y/audit.js";
+import { a11yFinding, generateA11ySpecs, generateSignedInA11ySpecs, stayedStep } from "../../../src/engine/a11y/specs.js";
+import { urlPatternRegex } from "../../../src/engine/web/checks.js";
 import { renderScript } from "../../../src/engine/generators/index.js";
 import { generateHealthSpecs, generateSignedInHealthSpecs } from "../../../src/engine/health/specs.js";
 import { defaultAccount, modelCandidates, needsSignIn, type SignedInPlan } from "../../../src/engine/identity/signed-in.js";
@@ -64,6 +66,47 @@ describe("a visitor's check of a page behind a sign-in", () => {
     });
     it("the home page gets no address step (every address contains '/')", () => {
         expect(stepIndex(spec(byPath(generateA11ySpecs(model, { maxPages: 10 }), "/"), 3))).toBe(-1);
+    });
+});
+
+describe("a visitor's check of a hash-routed page behind a sign-in (Juice Shop's /#/basket sends a visitor to /#/login)", () => {
+    const hashModel = { origin: SITE, url: SITE, pages: [page("/", "home"), page("/#/basket", "cart"), page("/#/login", "login")], authentication: { loggedIn: true } } as unknown as AppModel;
+    const basket = spec(byPath(generateA11ySpecs(hashModel, { maxPages: 10 }), "/#/basket"), 4);
+    it("checks that the hash route is still the page, so the sign-in view is never audited under the basket's name", () => {
+        const step = basket.steps[stepIndex(basket)] as { expected: string };
+        expect(stepIndex(basket)).toBe(2);
+        const re = urlPatternRegex(step.expected);
+        expect(re.test(`${SITE}/#/basket`)).toBe(true);
+        expect(re.test(`${SITE}/#/basket?q=apple`)).toBe(true);
+        expect(re.test(`${SITE}/#/login`)).toBe(false);
+    });
+    it("keeps a query before the hash, which the page's real address still has", () => {
+        const re = urlPatternRegex((stayedStep("/index.html?lang=en#/basket")[1] as { expected: string }).expected);
+        expect(re.test(`${SITE}/index.html?lang=en#/basket`)).toBe(true);
+        expect(re.test(`${SITE}/index.html?lang=en#/login`)).toBe(false);
+    });
+    it("says where it landed with its hash route: the sign-in view, so it needs a sign-in", () => {
+        const run = redirected(basket);
+        const landed = { ...run, error: `expect(page).toHaveURL(expected)\nReceived string: "${SITE}/#/login"`, steps: run.steps.map((s) => (s.status === "failed" ? { ...s, error: `Received string: "${SITE}/#/login"` } : s)) };
+        expect(classifyFailedRun(basket, landed)?.reason).toMatch(/^Not checked: needs a sign-in\. Opening \/#\/basket as a visitor/);
+    });
+    it("a plain anchor or the bare hash home is no route: no address step", () => {
+        expect(stayedStep("/#top")).toEqual([]);
+        expect(stayedStep("/#/")).toEqual([]);
+    });
+});
+
+describe("an audit that fails on five rules", () => {
+    it("keeps every rule its message names, though the runner cut the failing step's copy of it at 800 characters", () => {
+        const s = spec(byPath(generateA11ySpecs(model, { maxPages: 10 }), "/"), 5);
+        const target = (n: number) => ({ target: [`#root > div.layout > main.content > section:nth-child(${n}) > div.card > p.lead`] });
+        const rules = ["color-contrast", "image-alt", "label", "link-name", "button-name"].map((id) => ({ id, impact: "serious", help: `The ${id} rule's help text, as axe writes it for people to read`, nodes: [target(1), target(2), target(3), target(4)] }));
+        const message = formatA11yViolations(rules, "serious")!;
+        expect(message.length).toBeGreaterThan(800);
+        const at = s.steps.findIndex((x) => x.action === "assert" && x.check === "a11y");
+        const run: ScriptRun = { testId: s.testId, status: "failed", durationMs: 900, failedStepIndex: at, error: message.slice(0, 2000), steps: [{ index: at, title: "audit", status: "failed", error: message.slice(0, 800) }], artifacts: [], responses: [] };
+        const named = a11yFinding(s, run)!.split("\n").map(readA11yLine).flatMap((r) => (r && "rule" in r ? [r.rule] : []));
+        expect(named).toEqual(rules.map((r) => r.id));
     });
 });
 

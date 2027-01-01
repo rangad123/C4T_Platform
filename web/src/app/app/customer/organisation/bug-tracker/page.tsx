@@ -27,12 +27,20 @@ export default async function CustomerBugTrackerPage({
     )
   const organisation = mine?.[0]
   const isOwner = organisation?.orgRole === 'OWNER'
-  const connection =
-    organisation && isOwner
-      ? await serverFetch<BugTrackerConnection | null>(
-          `bug-tracker/organisations/${organisation.id}`,
-        )
-      : null
+  /**
+   * `null` from the API means "not connected", so a failed read is kept apart
+   * as `undefined`: it used to throw, and the owner got the crash screen.
+   */
+  let connection: BugTrackerConnection | null | undefined = null
+  if (organisation && isOwner) {
+    try {
+      connection = await serverFetch<BugTrackerConnection | null>(
+        `bug-tracker/organisations/${organisation.id}`,
+      )
+    } catch {
+      connection = undefined
+    }
+  }
 
   return (
     <DetailShell
@@ -52,8 +60,16 @@ export default async function CustomerBugTrackerPage({
             ? 'Your organisation could not be loaded. Refresh in a moment.'
             : 'You are not attached to an organisation yet.'}
         </p>
+      ) : isOwner && connection === undefined ? (
+        <p style={{ color: 'var(--text-secondary)' }}>
+          Your Jira connection could not be loaded. Refresh in a moment.
+        </p>
       ) : isOwner ? (
-        <BugTrackerConnectionPanel orgId={organisation.id} back={PATH} connection={connection} />
+        <BugTrackerConnectionPanel
+          orgId={organisation.id}
+          back={PATH}
+          connection={connection ?? null}
+        />
       ) : (
         <p style={{ color: 'var(--text-secondary)' }}>
           Only an owner of {organisation.name} can connect Jira. Once it is connected, you can

@@ -6,7 +6,7 @@ import { NetworkInterceptor, normalizeApiPath, redactQuery } from "../../../src/
 import { generateApiSpecs } from "../../../src/engine/api/test-specs.js";
 
 /** Just enough of a Playwright request/response pair for the interceptor. */
-function exchange(o: { url: string; method?: string; type?: string; status?: number; body?: unknown; sent?: string; headers?: Record<string, string>; contentType?: string }) {
+function exchange(o: { url: string; method?: string; type?: string; status?: number; body?: unknown; sent?: string; headers?: Record<string, string>; contentType?: string; answerHeaders?: Record<string, string> }) {
     const request = {
         url: () => o.url,
         method: () => o.method ?? "GET",
@@ -19,7 +19,7 @@ function exchange(o: { url: string; method?: string; type?: string; status?: num
         url: () => o.url,
         status: () => o.status ?? 200,
         request: () => request,
-        headers: () => ({ "content-type": o.contentType ?? (o.body === undefined ? "text/html" : "application/json; charset=utf-8") }),
+        headers: () => ({ "content-type": o.contentType ?? (o.body === undefined ? "text/html" : "application/json; charset=utf-8"), ...o.answerHeaders }),
         json: async () => o.body,
     };
     return { request, response };
@@ -160,6 +160,20 @@ describe("GraphQL and hash-routed apps", () => {
         expect(titled.some((t) => t.includes("PlaceOrder"))).toBe(false);
     });
 
+    it("a persisted query (its name and hash, no document) is an operation of its own; only a GET one is a read (round 10)", async () => {
+        const hash = (op: string) => JSON.stringify({ persistedQuery: { version: 1, sha256Hash: `${op}0123456789abcdef` } });
+        const net = await watch("http://h.test/shop", [
+            { url: `http://h.test/graphql?operationName=Products&variables=%7B%7D&extensions=${encodeURIComponent(hash("p"))}`, body: { data: {} } },
+            { url: `http://h.test/graphql?operationName=Order&variables=%7B%7D&extensions=${encodeURIComponent(hash("o"))}`, body: { data: {} } },
+            { url: "http://h.test/graphql", method: "POST", body: { data: {} }, sent: JSON.stringify({ operationName: "PlaceOrder", variables: {}, extensions: JSON.parse(hash("m")) }) },
+        ]);
+        expect(net.getDiscoveredEndpoints().map((e) => [e.method, e.path, e.graphql])).toEqual([
+            ["GET", "/graphql", { operation: "Products", kind: "query" }],
+            ["GET", "/graphql", { operation: "Order", kind: "query" }],
+            ["POST", "/graphql", { operation: "PlaceOrder", kind: "mutation" }],
+        ]);
+    });
+
     it("a document that holds a mutation anywhere is not taken as a read", async () => {
         const net = await watch("http://h.test/shop", [gql("Products", "query Products { products { id } } mutation Wipe { wipe }")]);
         expect(net.getDiscoveredEndpoints()[0]!.graphql).toEqual({ operation: "Products", kind: "mutation" });
@@ -256,5 +270,21 @@ describe("apps routed by a query value (round 8)", () => {
             ["/api/orders", ["/index.php?route=account/order"]],
             ["/api/products", ["/index.php?route=product/category"]],
         ]);
+    });
+});
+
+describe("a static file fetched by script is not an API (round 10)", () => {
+    it("leaves out translation files, a runtime config and icons a file server sends, and keeps API answers", async () => {
+        const file = { "accept-ranges": "bytes", "last-modified": "Tue, 22 Dec 2026 10:00:00 GMT", etag: '"5f-18c"' };
+        const net = await watch("https://shop.test/account", [
+            { url: "https://shop.test/locales/en/translation.json", body: { hello: "Hello" }, answerHeaders: file },
+            { url: "https://shop.test/config.json", type: "xhr", body: { apiUrl: "/api" }, answerHeaders: file },
+            { url: "https://shop.test/icons/cart.svg", contentType: "image/svg+xml", answerHeaders: file },
+            // An API's answers: no file server headers, a download under /api/, an address that names no file.
+            { url: "https://shop.test/v1/orders", type: "xhr", body: [], headers: { accept: "application/json" } },
+            { url: "https://shop.test/api/invoices/12/invoice.pdf", contentType: "application/pdf", answerHeaders: file },
+            { url: "https://shop.test/files/12/download", contentType: "application/pdf", answerHeaders: file },
+        ]);
+        expect(net.getDiscoveredEndpoints().map((e) => `${e.method} ${e.path}`)).toEqual(["GET /v1/orders", "GET /api/invoices/{id}/invoice.pdf", "GET /files/{id}/download"]);
     });
 });

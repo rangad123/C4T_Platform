@@ -412,23 +412,26 @@ export async function googleCallback(req: Request, res: Response): Promise<void>
 
     /**
      * If the caller was already signed in when they clicked "Continue with
-     * Google", the new session replaces the old one. Without this step,
-     * the previous session row would stay valid in the database — the
-     * browser stops sending its cookie, but anyone who captured it could
-     * keep using it. We can't tell who started the flow from the OAuth
-     * state alone (the cookies cleared above are the OAuth ones, not the
-     * session ones), so we look at the access cookie.
+     * Google", the new session replaces the one this browser held. Without
+     * this step that row would stay valid in the database (and listed under
+     * "where you're signed in"): the browser stops sending its cookie, but
+     * anyone who captured it could keep using it. We can't tell who started
+     * the flow from the OAuth state alone, so we look at the access cookie.
+     *
+     * That one session only, named by the signed `sid`, and the same account
+     * included. This used to end every session of the previous account, on
+     * every device, and none at all when the account was the same.
      */
     const existingAccess = req.cookies?.[ACCESS_COOKIE]
     if (existingAccess) {
       try {
         const claims = verifyAccessToken(existingAccess)
-        if (claims.sub && claims.sub !== user.id) {
+        if (claims.sid !== tokens.sessionId) {
           const result = await prisma.session.updateMany({
-            where: { userId: claims.sub, revokedAt: null },
+            where: { id: claims.sid, userId: claims.sub, revokedAt: null },
             data: { revokedAt: new Date(), revokedReason: 'session_swap' },
           })
-          if (result.count > 0) {
+          if (result.count > 0 && claims.sub !== user.id) {
             await recordAudit({
               req,
               action: 'auth.session_replaced_by_google',

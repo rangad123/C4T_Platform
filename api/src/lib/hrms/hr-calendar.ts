@@ -37,20 +37,28 @@ export function countWorkingDays(start: Date, end: Date, holidayDates: readonly 
   ).length
 }
 
-/** How many days of `start`..`end` (inclusive) fall inside the given calendar month. */
-export function overlapDaysInMonth(
-  start: Date,
-  end: Date,
+/**
+ * The part of a calendar month someone was on the payroll for: from their
+ * joining date (or the 1st) through their relieving date (or the month's last
+ * day), and no later than `asOf` when one is given. `null` when none of the
+ * month was theirs. The payslip pays this span and the timesheet's paid days
+ * count it, so the two cannot disagree about someone who joined or left
+ * mid-month.
+ */
+export function payrollSpanInMonth(
+  employment: { joiningDate: Date; relievingDate: Date | null },
   year: number,
   month: number,
-  holidayDates: readonly Date[],
-): number {
+  asOf?: Date,
+): { from: Date; through: Date } | null {
   const monthStart = new Date(Date.UTC(year, month - 1, 1))
   const monthEnd = new Date(Date.UTC(year, month, 0))
-  const rangeStart = start > monthStart ? start : monthStart
-  const rangeEnd = end < monthEnd ? end : monthEnd
-  if (rangeStart > rangeEnd) return 0
-  return countWorkingDays(rangeStart, rangeEnd, holidayDates)
+  const from = employment.joiningDate > monthStart ? employment.joiningDate : monthStart
+  let through = asOf && asOf < monthEnd ? asOf : monthEnd
+  if (employment.relievingDate && employment.relievingDate < through) {
+    through = employment.relievingDate
+  }
+  return from <= through ? { from, through } : null
 }
 
 /**

@@ -6,7 +6,7 @@ import { prisma } from '../../lib/prisma.js'
 import { authenticate } from '../../middleware/authenticate.js'
 import { hasPermission, isAdminSide } from '../../middleware/authorize.js'
 import { PERMISSIONS } from '../../config/permissions.js'
-import { projectScope } from '../../lib/access/scopes.js'
+import { isScopedSubAdmin, projectScope } from '../../lib/access/scopes.js'
 import { validate, validatedQuery } from '../../middleware/validate.js'
 import { buildMeta, paginationQuery, toSkipTake } from '../../lib/pagination.js'
 import { BadRequestError, ForbiddenError, NotFoundError, ConflictError } from '../../lib/errors.js'
@@ -85,19 +85,30 @@ const listAwardsQuery = paginationQuery.extend({
 /**
  * Awards, filtered.
  *
- * Admin-side sees everything; a customer sees awards on their own
- * organisation's projects; a tester sees only their own (which is what
- * `/awards/mine` is for, but asking here works too rather than 403-ing).
+ * The admin side sees what it sees of ratings (`ratingScope`): everything,
+ * except a Sub-Admin without `rating.read` sees the awards they gave, and one
+ * held to their assigned projects those projects' awards. A customer sees
+ * awards on their own organisation's projects; a tester sees only their own
+ * (which is what `/awards/mine` is for, but asking here works too rather than
+ * 403-ing).
  */
+function awardScope(user: Express.AuthenticatedUser): Prisma.TesterBadgeWhereInput {
+  if (user.role === Role.SUB_ADMIN && !hasPermission(user, PERMISSIONS.RATING_READ)) {
+    return { awardedById: user.id }
+  }
+  if (isScopedSubAdmin(user)) return { project: projectScope(user) }
+  if (isAdminSide(user)) return {}
+  if (user.role === Role.CUSTOMER) {
+    return { project: { organisation: { members: { some: { userId: user.id } } } } }
+  }
+  return { testerId: user.id }
+}
+
 badgesRouter.get('/awards', validate({ query: listAwardsQuery }), async (req, res) => {
   const query = validatedQuery<z.infer<typeof listAwardsQuery>>(res)
   const user = req.user!
 
-  const scope: Prisma.TesterBadgeWhereInput = isAdminSide(user)
-    ? {}
-    : user.role === Role.CUSTOMER
-      ? { project: { organisation: { members: { some: { userId: user.id } } } } }
-      : { testerId: user.id }
+  const scope = awardScope(user)
 
   const where: Prisma.TesterBadgeWhereInput = {
     // AND, never spread: `testerUserId` sets `testerId`, the tester scope's own key.

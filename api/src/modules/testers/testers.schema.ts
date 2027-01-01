@@ -70,7 +70,11 @@ const clearableText = (max: number) => z.string().trim().max(max).optional()
 export const updateTesterProfileSchema = z.object({
   headline: clearableText(160),
   bio: clearableText(4000),
-  experienceYears: z.coerce.number().int().min(0).max(60).optional(),
+  /**
+   * A number of years, or empty to clear it. `''` comes first: coerced, it
+   * would read as 0, and "0 years" is not "not stated".
+   */
+  experienceYears: z.union([z.literal(''), z.coerce.number().int().min(0).max(60)]).optional(),
   city: clearableText(120),
   /**
    * Two letters, or empty to clear. `.length(2)` rejects `''`, so the union

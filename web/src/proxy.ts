@@ -41,8 +41,12 @@ import { domainFor, sharedSessionFixes } from '@/lib/auth/shared-session'
 const ACCESS_COOKIE = 'c4t_access'
 const REFRESH_COOKIE = 'c4t_refresh'
 
-/** Signed-in users have no business on these. */
-const GUEST_ONLY = ['/login', '/register', '/forgot-password']
+/**
+ * Signed-in users have no business on these. Not `/forgot-password`: an
+ * account made with Google has no password, and its settings page sends it
+ * there to get a link that sets one, while signed in.
+ */
+const GUEST_ONLY = ['/login', '/register']
 
 /**
  * HRMS lives at hrms.crowd4test.com, but as far as the filesystem router is
@@ -317,13 +321,18 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
 
   /**
    * Renew before rendering when the access cookie has aged out but the
-   * session behind it has not. Confined to `/app` — the marketing site never
-   * reads a session, so refreshing for it would be a round trip bought for
-   * nothing.
+   * session behind it has not. Confined to the pages that read a session:
+   * `/app`, and the team invitation page, which shows a signed-in person
+   * "Accept" and everyone else "Sign in". Without it there, someone opening
+   * the emailed link more than 15 minutes after their last page was asked to
+   * sign in again with a good session, and an Accept pressed after the
+   * access cookie aged out failed ("could not be accepted right now"). The
+   * rest of the marketing site never reads a session, so refreshing for it
+   * would be a round trip bought for nothing.
    */
   let refreshed: ReturnType<typeof authCookieOptions>[] = []
   if (
-    pathname.startsWith('/app') &&
+    (pathname.startsWith('/app') || pathname.startsWith('/invitations/')) &&
     request.cookies.has(REFRESH_COOKIE) &&
     accessNeedsRenewing(request)
   ) {

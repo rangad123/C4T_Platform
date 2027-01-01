@@ -81,6 +81,20 @@ describe("the re-ask when nothing can be used", () => {
         expect(prompts[5]).not.toContain("half as many");
     });
 
+    it("an answer that ended at its limit before any text (all of it spent thinking) is asked again as a cut-off one, and its tokens count (ai-calls-4)", async () => {
+        const prompts: string[] = [];
+        const thoughtOnly = { content: [{ type: "reasoning" as const, text: "thinking..." }], finishReason: { unified: "length" as const, raw: "max_tokens" }, usage: { inputTokens: { total: 7, noCache: 7, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 200, text: 0, reasoning: 200 } }, warnings: [] };
+        const c = client([thoughtOnly as never, reply(JSON.stringify(good))], prompts);
+        const events: Array<{ kind: string; data?: Record<string, unknown> }> = [];
+        c.setEventSink?.((e) => events.push(e));
+        expect(await c.object({ system: "s", prompt: "p", schema, items: { key: "items" } })).toEqual(good);
+        expect(prompts).toHaveLength(2);
+        expect(prompts[1]).toContain("it was cut off before the end (too long)");
+        expect(prompts[1]).toContain("at most half as many items");
+        expect(events.find((e) => e.kind === "ai_answer_unusable")?.data).toMatchObject({ outcome: "reasked", finishReason: "length" });
+        expect(c.usage).toMatchObject({ inputTokens: 14, outputTokens: 203 });
+    });
+
     it("names the zod path for an off-schema answer, and does not ask for a shorter one", async () => {
         const prompts: string[] = [];
         const c = client([reply(JSON.stringify({ items: [{ id: "x", name: "a" }] })), reply(JSON.stringify(good))], prompts);

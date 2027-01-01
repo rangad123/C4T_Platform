@@ -356,10 +356,17 @@ export interface Inventory {
     keyContent: string[];
     /** A visible menu toggle: its selector. */
     toggle?: string;
+    /** Set when the words and class of the button a menu check would press do not say menu: it may open something else (a question list, the cart). */
+    toggleUnsure?: true;
 }
 
+/** Only controls that open or switch something are pressed (interactions.ts). */
+export const SAFE = ":not([type=submit]):not([disabled]):not([aria-disabled=true])";
+/** The button pressed when the menu toggle has no id or label to select it by ("__first-toggle__"): the first match. */
+export const FIRST_TOGGLE = `header button${SAFE}, nav button${SAFE}, button[aria-expanded]${SAFE}`;
+
 export async function inventory(page: Page): Promise<Inventory> {
-    return page.evaluate(() => {
+    return page.evaluate((firstToggle) => {
         const cw = document.documentElement.clientWidth;
         const [vis] = [(el: Element) => {
             if (!(el as HTMLElement).checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) || el.closest("[aria-hidden='true'],[inert]")) return false;
@@ -372,11 +379,15 @@ export async function inventory(page: Page): Promise<Inventory> {
             ...Array.from(document.querySelectorAll("h1,h2,h3")).filter(vis).map((h) => `heading:${(h.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 80)}`),
             ...Array.from(document.querySelectorAll("input[name]:not([type=hidden]),select[name],textarea[name]")).filter(vis).map((f) => `field:${f.getAttribute("name")}`),
         ].filter((k) => !k.endsWith(":"));
-        const toggle = Array.from(document.querySelectorAll("button,[role=button],a[aria-controls],a[aria-expanded]")).find((b) => vis(b) && (b.hasAttribute("aria-expanded") || b.hasAttribute("aria-controls") || /menu|navigation|\bnav\b|burger/i.test(`${b.getAttribute("aria-label") ?? ""} ${(b as HTMLElement).innerText ?? ""} ${b.className}`)) && !b.closest("form") && b.getAttribute("aria-haspopup") !== "dialog");
+        const toggles = Array.from(document.querySelectorAll("button,[role=button],a[aria-controls],a[aria-expanded]")).filter((b) => vis(b) && !b.closest("form") && b.getAttribute("aria-haspopup") !== "dialog");
+        // One whose words or class say menu comes first: a cart or search button that also opens something (aria-expanded) is not the menu.
+        const [says] = [(b: Element) => /menu|navigation|\bnav\b|burger/i.test(`${b.getAttribute("aria-label") ?? ""} ${(b as HTMLElement).innerText ?? ""} ${typeof b.className === "string" ? b.className : ""}`)];
+        const toggle = toggles.find(says) ?? toggles.find((b) => b.hasAttribute("aria-expanded") || b.hasAttribute("aria-controls"));
         // Escaped: React's useId ids (":r1:") are not valid in a bare #id selector.
         const [sel] = [(el: Element) => (el.id ? `#${CSS.escape(el.id)}` : el.getAttribute("aria-label") ? `${el.tagName.toLowerCase()}[aria-label="${CSS.escape(el.getAttribute("aria-label")!)}"]` : null)];
-        return { navLinks, keyContent: [...new Set(keyContent)], ...(toggle && sel(toggle) ? { toggle: sel(toggle)! } : toggle ? { toggle: "__first-toggle__" } : {}) };
-    });
+        const pressed = toggle && !sel(toggle) ? document.querySelector(firstToggle) : toggle;
+        return { navLinks, keyContent: [...new Set(keyContent)], ...(toggle ? { toggle: sel(toggle) ?? "__first-toggle__" } : {}), ...(pressed && !says(pressed) ? { toggleUnsure: true as const } : {}) };
+    }, FIRST_TOGGLE);
 }
 
 /** Whether a key-content item that is not visible sits behind a closed control on purpose (details, tab panel, collapsed region). */

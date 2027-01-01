@@ -87,7 +87,7 @@ export interface SelectionReasons {
 
 /** The sticky comment's text for a selection. */
 export function selectionComment(pr: number, headSha: string, total: number, r: SelectionReasons): string {
-    const M = [`## AI Studio: tests for this change`, "", `${r.tests.length} of ${total} tests are proposed for pull request #${pr} (head ${headSha.slice(0, 7)}), highest risk first.`, ""];
+    const M = [`## AI Studio: tests for this change`, "", `${r.tests.length} of ${total} test${total === 1 ? "" : "s"} ${r.tests.length === 1 ? "is" : "are"} proposed for pull request #${pr} (head ${headSha.slice(0, 7)}), highest risk first.`, ""];
     if (r.fullRunRecommended) M.push("**Full run recommended.**", "", ...r.fullRunReasons.slice(0, 10).map((x) => `- ${cell(x, 600)}`), "");
     if (r.tests.length) {
         M.push("| Risk | Test | Why |", "| ---: | --- | --- |");
@@ -179,7 +179,7 @@ export async function processPrEvent(p: Platform, store: CodeHostStore, projectI
 
     const project = p.repo.getProject(projectId);
     const { alerts } = getScheduleServices(p);
-    const summary = `${proposed.length} of ${c.tests.length} tests are proposed for pull request #${ev.pr}${preview.fullRunRequired ? "; a full run is recommended" : ""}.`;
+    const summary = `${proposed.length} of ${c.tests.length} test${c.tests.length === 1 ? "" : "s"} ${proposed.length === 1 ? "is" : "are"} proposed for pull request #${ev.pr}${preview.fullRunRequired ? "; a full run is recommended" : ""}.`;
     await alerts
         .notifyEvent(alerts.subject({ id: projectId, name: String(project?.name ?? projectId), url: null }), {
             event: "pr_selection_ready",

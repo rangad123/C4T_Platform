@@ -227,6 +227,8 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
         const auth = readAuthScreen(snap);
         const slots: Array<Omit<ActionSlot, "tries" | "done">> = [];
         const fields = snap.elements.filter((e) => e.editable && e.enabled && !e.password);
+        // The form slots below send the form with this button. A screen with only a search field has no form: its "Add" or "Next" is a plain tap.
+        const sender = auth.kind === "none" && fields.some((f) => fieldKindOf(f) !== "search") ? submitButton(snap) : undefined;
         snap.elements.forEach((e, i) => {
             if (!isTappable(e)) return;
             const key = keys[i]!;
@@ -234,7 +236,7 @@ export async function exploreMap(o: MapExploreOptions, budget: ModelBudget): Pro
             const verdict = judgeAction({ kind: "tap", index: e.index }, snap, { allowDataChanges: o.allowDataChanges });
             if (!verdict.ok) return note({ why: verdict.why, message: verdict.message }, `${screen.id}|${key}`);
             // The button of a form is sent by the form's own action (filled or empty), not as a plain tap.
-            if (fields.length && auth.kind === "none" && !marks.tabIndexes.has(i) && SUBMIT_WORDS.test((e.text || e.desc).trim())) return;
+            if (sender && !marks.tabIndexes.has(i) && SUBMIT_WORDS.test((e.text || e.desc).trim())) return;
             if (auth.kind !== "none" && (auth.kind === "password" || auth.kind === "identifier") && auth.submit?.index === e.index) return;
             const via: EdgeVia = marks.tabIndexes.has(i) ? "tab" : marks.menuIndexes.has(i) ? "menu" : key.startsWith("item:") ? "list-item" : "button";
             const up = UP_OR_BACK.test((e.desc || e.text).trim());

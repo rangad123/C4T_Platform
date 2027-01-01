@@ -288,7 +288,7 @@ function OutcomeBody({ projectId, run }: { projectId: string; run?: string }) {
                         title={o.runs ? "No pages pictured yet" : "Not run yet"}
                         actions={
                             !run && !active ? (
-                                <RunAgentLink href={routes.newProject({ project: projectId, agent: ID })} icon={Sparkles} testId="outcome-run-blocked">
+                                <RunAgentLink projectId={projectId} href={routes.newProject({ project: projectId, agent: ID })} icon={Sparkles} testId="outcome-run-blocked">
                                     Take the pictures
                                 </RunAgentLink>
                             ) : undefined

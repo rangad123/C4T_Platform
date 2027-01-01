@@ -72,9 +72,11 @@ export const METRIC_HELP: Record<string, string> = {
 /** Order shown to people: what a visitor feels first, then the totals. */
 export const METRIC_ORDER = ["ttfb", "fcp", "lcp", "cls", "tbt", "load", "weight", "requests", "p50", "p95", "max", "load_users", "load_requests", "load_rps", "load_error_rate", "load_p50", "load_p95", "load_max", "load_ok", "load_4xx", "load_5xx", "load_429", "load_network"];
 
-export function formatValue(m: { metric: string; value: number; unit: string }): string {
-    if (m.unit === "ms") return m.value >= 1000 ? `${(m.value / 1000).toFixed(1)} s` : `${Math.round(m.value)} ms`;
-    if (m.unit === "bytes") return m.value >= 1_048_576 ? `${(m.value / 1_048_576).toFixed(1)} MB` : `${Math.round(m.value / 1024)} KB`;
+/** `other`: the number it is shown next to (its budget, or the value for the budget). Never "2.5 s, over the 2.5 s budget": then whole ms (or KB). */
+export function formatValue(m: { metric: string; value: number; unit: string }, other?: number): string {
+    const fine = (v: number, coarse: (x: number) => string, exact: (x: number) => string) => (other !== undefined && exact(v) !== exact(other) && coarse(v) === coarse(other) ? exact(v) : coarse(v));
+    if (m.unit === "ms") return fine(m.value, (x) => (x >= 1000 ? `${(x / 1000).toFixed(1)} s` : `${Math.round(x)} ms`), (x) => `${Math.round(x)} ms`);
+    if (m.unit === "bytes") return fine(m.value, (x) => (x >= 1_048_576 ? `${(x / 1_048_576).toFixed(1)} MB` : `${Math.round(x / 1024)} KB`), (x) => `${Math.round(x / 1024)} KB`);
     if (m.unit === "score") return String(Math.round(m.value * 1000) / 1000);
     if (m.unit === "%") return m.value.toFixed(1) + "%";
     if (m.unit === "req/s") return m.value.toFixed(1) + " per second";

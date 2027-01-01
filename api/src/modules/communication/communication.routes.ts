@@ -17,7 +17,7 @@ import { validate, validatedQuery } from '../../middleware/validate.js'
 import { buildMeta, paginationQuery, toSkipTake } from '../../lib/pagination.js'
 import { ForbiddenError, NotFoundError, BadRequestError } from '../../lib/errors.js'
 import { recordAudit } from '../../lib/audit.js'
-import { createNotifications } from '../notifications/notifications.service.js'
+import { createNotifications, markReadByLink } from '../notifications/notifications.service.js'
 import { PERMISSIONS } from '../../config/permissions.js'
 import { threadScope, projectScope } from '../../lib/access/scopes.js'
 
@@ -53,6 +53,9 @@ const threadSelect = {
 
 /** Delegates to the shared scope so thread visibility has one definition. */
 const threadVisibility = threadScope
+
+/** The link a message notice carries (the web resolves it per portal). */
+const threadLink = (threadId: string) => `/app/messages/${threadId}`
 
 // ─── Threads ─────────────────────────────────────────────────────────────────
 
@@ -220,7 +223,7 @@ communicationRouter.post('/threads', validate({ body: createThreadSchema }), asy
     {
       type: 'MESSAGE_RECEIVED',
       title: input.subject ? `New conversation: ${input.subject}` : 'You have a new message',
-      link: `/app/messages/${thread.id}`,
+      link: threadLink(thread.id),
     },
   )
 
@@ -254,11 +257,12 @@ communicationRouter.get('/threads/:id', validate({ params: threadIdParam }), asy
   })
   if (!thread) throw new NotFoundError('Conversation')
 
-  // Mark read for the caller if they are a participant.
+  // Mark read for the caller if they are a participant, and their notices about it with it.
   await prisma.threadParticipant.updateMany({
     where: { threadId: thread.id, userId: req.user!.id },
     data: { lastReadAt: new Date() },
   })
+  await markReadByLink(req.user!.id, threadLink(thread.id))
 
   res.json({ data: thread })
 })
@@ -333,7 +337,7 @@ communicationRouter.post(
       {
         type: 'MESSAGE_RECEIVED',
         title: thread.subject ? `New message in "${thread.subject}"` : 'You have a new message',
-        link: `/app/messages/${thread.id}`,
+        link: threadLink(thread.id),
       },
     )
 
@@ -400,8 +404,8 @@ const listAnnouncementsQuery = paginationQuery.extend({
  *  - AUDIENCE picks the roles, exactly as `announcementAudienceFor` does in
  *    reverse.
  *  - NO PROJECT is platform-wide: every active user in those roles.
- *  - A PROJECT narrows testers to its live roster and customers to the owning
- *    organisation's members.
+ *  - A PROJECT narrows testers to its live roster, customers to the owning
+ *    organisation's members, and staff to those whose project scope holds it.
  *  - A BUILD narrows the testers further to that build's own roster, which is
  *    the same anchoring the read path uses. Customers are NOT narrowed by
  *    build, because the read path does not narrow them either — they see
@@ -432,6 +436,8 @@ async function announcementRecipients(announcement: {
   if (roles.includes(Role.TESTER)) {
     const onRoster = {
       status: { in: [AssignmentStatus.ACCEPTED, AssignmentStatus.ACTIVE] },
+      // A row on an archived build grants nothing, as in the read path.
+      build: { deletedAt: null },
       ...(announcement.buildId
         ? { buildId: announcement.buildId }
         : announcement.projectId
@@ -460,8 +466,27 @@ async function announcementRecipients(announcement: {
   }
 
   const adminRoles = roles.filter((r) => r === Role.ADMIN || r === Role.SUB_ADMIN)
-  if (adminRoles.length > 0) {
+  const projectId = announcement.projectId
+  if (adminRoles.length > 0 && !projectId) {
     where.push({ ...live, role: { in: adminRoles } })
+  } else if (projectId) {
+    // On a project, the staff whose `projectScope` holds it, as the read path
+    // has it: every admin and every sub-admin with `project.read` who is not
+    // held to their assigned projects, else only the project's own managers.
+    // The notice carries the title and the start of the body.
+    const holds = (code: string) => ({ permissions: { some: { permission: { code } } } })
+    const manages = { projectsManaged: { some: { projectId } } }
+    if (adminRoles.includes(Role.ADMIN)) where.push({ ...live, role: Role.ADMIN })
+    if (adminRoles.includes(Role.SUB_ADMIN)) {
+      where.push({
+        ...live,
+        role: Role.SUB_ADMIN,
+        OR: [
+          { ...holds(PERMISSIONS.PROJECT_READ), NOT: holds(PERMISSIONS.PROJECT_SCOPE_TO_ASSIGNED) },
+          manages,
+        ],
+      })
+    }
   }
 
   if (where.length === 0) return []
@@ -492,6 +517,20 @@ function announcementLink(announcement: {
   const params = new URLSearchParams({ section: 'announcements' })
   if (announcement.buildId) params.set('buildId', announcement.buildId)
   return `/app/projects/${announcement.projectId}?${params.toString()}`
+}
+
+/**
+ * Published and not yet expired: what readers can see. Only that rings the
+ * bell. An announcement published with an expiry already past is hidden from
+ * every reader, so telling them about it sent each one to a page without it.
+ */
+function readersCanSee(announcement: { publishedAt: Date | null; expiresAt: Date | null }) {
+  const now = new Date()
+  return (
+    announcement.publishedAt !== null &&
+    announcement.publishedAt <= now &&
+    (announcement.expiresAt === null || announcement.expiresAt > now)
+  )
 }
 
 /**
@@ -702,7 +741,7 @@ communicationRouter.post(
      * enum's own ANNOUNCEMENT member always intended, and unread is simply
      * `readAt === null` on the row the reader already owns.
      */
-    if (announcement.publishedAt) {
+    if (readersCanSee(announcement)) {
       const recipients = await announcementRecipients(announcement)
       await createNotifications(recipients, {
         type: NotificationType.ANNOUNCEMENT,
@@ -863,7 +902,7 @@ communicationRouter.patch(
       },
     })
 
-    if (publishingNow) {
+    if (publishingNow && readersCanSee(announcement)) {
       const recipients = await announcementRecipients({
         id: announcement.id,
         authorId: announcement.authorId,
@@ -898,7 +937,20 @@ communicationRouter.delete(
       select: { id: true },
     })
     if (!existing) throw new NotFoundError('Announcement')
-    await prisma.announcement.delete({ where: { id: existing.id } })
+    /*
+      Its notices go with it. Deleting is how an announcement is retracted,
+      and the bell kept showing every reader its title and first lines, with
+      a link to a page it was no longer on.
+    */
+    await prisma.$transaction([
+      prisma.notification.deleteMany({
+        where: {
+          type: NotificationType.ANNOUNCEMENT,
+          metadata: { path: ['announcementId'], equals: existing.id },
+        },
+      }),
+      prisma.announcement.delete({ where: { id: existing.id } }),
+    ])
     await recordAudit({
       req,
       action: 'announcement.deleted',

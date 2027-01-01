@@ -63,11 +63,13 @@ export class C4tServiceUnreachable extends HttpError {
     }
 }
 
-/** The visitor's address, as the sign-in check sends it (auth/crowd4test.ts). */
+/**
+ * The visitor's address, as the sign-in check sends it too (auth/crowd4test.ts): `req.ip`, which believes a proxy's X-Forwarded-For
+ * only when the proxy is trusted (PUBLIC_URL), never the header as the caller wrote it. The Crowd4Test API believes X-C4T-Client-IP
+ * from this server, so a made-up one would spend another visitor's request budget there, or dodge the caller's own.
+ */
 export function clientIpOf(req: FastifyRequest | undefined): string | undefined {
-    if (!req) return undefined;
-    const ip = String(req.headers["x-forwarded-for"] ?? "").split(",")[0]!.trim() || req.ip;
-    return ip ? ip.slice(0, 45) : undefined;
+    return req?.ip ? req.ip.slice(0, 45) : undefined;
 }
 
 const str = (v: unknown, max: number): string | undefined => (typeof v === "string" && v.length > 0 && v.length <= max ? v : undefined);

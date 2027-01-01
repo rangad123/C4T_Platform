@@ -95,6 +95,8 @@ function Connected({ projectId, name, where, onChange, onRemoved, mayManage }: {
             onRemoved();
         } catch (e) {
             setError(describeApiError(e));
+        } finally {
+            // Not only on a refusal: if the re-read after it fails, this row stays, and its buttons must not spin for good.
             setBusy(false);
         }
     }

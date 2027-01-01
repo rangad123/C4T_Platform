@@ -71,6 +71,15 @@ ${failureText(run)}`,
     });
 }
 
+/**
+ * The data rules a re-written web test (a repair, a stronger check) is written under, as its first writer was: with the project's "Include
+ * API tests that change data" on it may place orders; off, a test the engine's writer made (a planned scenario, an objective's pursuit)
+ * adds, changes or deletes no record (owner decision r9-31, as r9-2 for the first writing). A plain-English test is the person's own
+ * description and keeps its saves (r9-30).
+ */
+export const rewriteDataRules = (spec: Pick<TestSpec, "source">, dataChanges: boolean | undefined): { allowPurchases: true } | { readOnly: true } | Record<string, never> =>
+    dataChanges ? { allowPurchases: true } : spec.source?.origin === "browser-agent" ? { readOnly: true } : {};
+
 export async function repairWeb(args: {
     ctx: EngineContext;
     browser: Browser;
@@ -88,7 +97,7 @@ export async function repairWeb(args: {
     rules?: KnowledgeRule[];
     /** The ids of the job's requirements: an expected result naming one the scenario covers is stated (author.ts statedSource). */
     requirementIds?: readonly string[];
-    /** The project allows tests that change data: the re-written test may place orders and pay with test data (row 206). */
+    /** The project allows tests that change data: the re-written test may place orders and pay with test data (row 206). Off: see `rewriteDataRules`. */
     allowPurchases?: boolean;
 }): Promise<Repair> {
     const { ctx, spec, run } = args;
@@ -155,7 +164,7 @@ export async function repairWeb(args: {
         ...(args.secrets ? { secrets: [...args.secrets] } : {}),
         ...(args.rules?.length ? { rules: args.rules } : {}),
         ...(args.requirementIds?.length ? { requirementIds: args.requirementIds } : {}),
-        ...(args.allowPurchases ? { allowPurchases: true } : {}),
+        ...rewriteDataRules(spec, args.allowPurchases),
         resume: { prefix, failure: failureText(run), testData: own.testData },
     });
     if (outcome.status === "complete") {

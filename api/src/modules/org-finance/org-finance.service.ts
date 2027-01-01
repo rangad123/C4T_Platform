@@ -452,8 +452,21 @@ const activePlanSelect = {
 
 // ─── Reads ──────────────────────────────────────────────────────────────────
 
+/**
+ * What a reader may see of an organisation's wallet beyond its two figures:
+ * the builds of these projects, and these ledger rows. Empty for everyone but
+ * a Sub-Admin held to their assigned projects (see the route).
+ */
+export interface WalletNarrowing {
+  projects: Prisma.ProjectWhereInput
+  transactions: Prisma.TransactionWhereInput
+}
+
 /** The whole wallet page for one organisation. Callers check access first. */
-export async function getWallet(organisationId: string) {
+export async function getWallet(
+  organisationId: string,
+  narrow: WalletNarrowing = { projects: {}, transactions: {} },
+) {
   const org = await prisma.organisation.findFirst({
     where: { id: organisationId, deletedAt: null },
     select: {
@@ -471,7 +484,7 @@ export async function getWallet(organisationId: string) {
     // they can be released; `archived` says it was removed.
     prisma.build.findMany({
       where: {
-        project: { organisationId },
+        project: { organisationId, ...narrow.projects },
         OR: [LIVE_BUILD, { transactions: { some: { walletMove: WalletMove.LOCK } } }],
       },
       orderBy: [{ project: { createdAt: 'desc' } }, { createdAt: 'asc' }],
@@ -501,7 +514,7 @@ export async function getWallet(organisationId: string) {
       select: activePlanSelect,
     }),
     prisma.transaction.findMany({
-      where: { organisationId, walletMove: { not: null } },
+      where: { AND: [{ organisationId, walletMove: { not: null } }, narrow.transactions] },
       orderBy: [{ occurredAt: 'desc' }, { createdAt: 'desc' }],
       take: 50,
       select: walletRowSelect,

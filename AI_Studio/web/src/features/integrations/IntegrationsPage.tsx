@@ -373,6 +373,24 @@ function SharedConnection({ c, entry, reload }: { c: Connection; entry: Entry; r
     );
 }
 
+/**
+ * The settings a Set up or Change sends, or why it cannot be sent. On a change, an optional field emptied is sent empty so the server
+ * clears it (left out, the old value was kept while the form closed as saved); a required one emptied is refused here, and a secret
+ * left empty keeps the stored one.
+ */
+export function connectionBody(fields: Field[], values: Record<string, string>, current?: { config: Record<string, unknown> }): Record<string, unknown> | string {
+    const body: Record<string, unknown> = {};
+    for (const f of fields) {
+        const v = values[f.key]?.trim() ?? "";
+        if (v) body[f.key] = v;
+        else if (current && !f.secret && String(current.config[f.key] ?? "") !== "") {
+            if (!f.optional) return `${f.label} is needed.`;
+            body[f.key] = "";
+        }
+    }
+    return body;
+}
+
 function ConnectionForm({ entry, data, current, onCancel, onSaved }: { entry: Entry; data?: IntegrationsAnswer; current?: Connection; onCancel: () => void; onSaved: () => void }) {
     const fields = entry.fields ?? [];
     const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(fields.map((f) => [f.key, f.secret ? "" : current ? String(current.config[f.key] ?? "") : (f.initial ?? "")])));
@@ -383,13 +401,10 @@ function ConnectionForm({ entry, data, current, onCancel, onSaved }: { entry: En
     const [error, setError] = useState<string | null>(null);
     const submit = async (ev: FormEvent) => {
         ev.preventDefault();
+        const body = connectionBody(fields, values, current);
+        if (typeof body === "string") return setError(body);
         setBusy(true);
         setError(null);
-        const body: Record<string, unknown> = {};
-        for (const f of fields) {
-            const v = values[f.key]?.trim() ?? "";
-            if (v) body[f.key] = v;
-        }
         if (name.trim()) body.name = name.trim();
         try {
             if (current) await api(`/shared-integrations/${current.id}`, { method: "PATCH", body });

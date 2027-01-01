@@ -21,7 +21,8 @@ export const quarantinedTests = (r: CiReport) => r.tests.filter(isQuarantinedFai
 
 export function headline(r: CiReport): string {
     const s = r.summary;
-    const parts = [`${s.total - s.notRun} tests run`, `${s.passed} passed`];
+    const ran = s.total - s.notRun;
+    const parts = [`${ran} test${ran === 1 ? "" : "s"} run`, `${s.passed} passed`];
     if (s.findings) parts.push(`${s.findings} finding${s.findings === 1 ? "" : "s"}`);
     if (s.failedValidation) parts.push(`${s.failedValidation} could not be validated`);
     if (s.notRun) parts.push(`${s.notRun} not run`);
@@ -127,8 +128,11 @@ export function renderJunit(r: CiReport): string {
             priority: t.priority,
             validationStatus: t.validation,
             validationReason: t.reason ?? null,
-            last: t.heldBack && r.gate.failOnFailedValidation ? { status: "failed", durationMs: 0, error: t.reason ?? null } : t.outcome === "not_run" ? undefined : { status: t.outcome === "passed" || t.outcome === "finding" ? "passed" : "failed", durationMs: t.durationMs, error: t.reason ?? null },
+            last: t.outcome === "not_run" ? undefined : { status: t.outcome === "passed" || t.outcome === "finding" ? "passed" : "failed", durationMs: t.durationMs, error: t.reason ?? null },
+            // A held test's status is an older run's: it fails as held, never as that run's finding.
+            ...(t.heldBack && !t.quarantine && r.gate.failOnFailedValidation ? { held: t.reason ?? "Held back: not run." } : {}),
             ...(t.outcome === "finding" && !meetsThreshold(t.severity ?? "medium", r.gate.failOn) ? { belowGate: `${t.severity ?? "medium"} finding below --fail-on ${r.gate.failOn}: ${t.reason ?? ""}` } : {}),
+            ...(t.outcome === "failed" && !r.gate.failOnFailedValidation ? { belowGate: `Could not be validated; --no-fail-on-failed-validation lets it through: ${t.reason ?? ""}` } : {}),
             ...(t.quarantine ? { quarantine: { reason: t.quarantine.reason } } : {}),
         })),
     );

@@ -70,9 +70,9 @@ export async function POST(request: Request): Promise<NextResponse> {
   const user = await getUser()
   if (!user) return NextResponse.json({ error: 'unauthenticated' }, { status: 401 })
 
-  let body: { id?: string; all?: boolean }
+  let body: { id?: string; all?: boolean; link?: string }
   try {
-    body = (await request.json()) as { id?: string; all?: boolean }
+    body = (await request.json()) as { id?: string; all?: boolean; link?: string }
   } catch {
     return NextResponse.json({ error: 'bad-request' }, { status: 400 })
   }
@@ -80,6 +80,13 @@ export async function POST(request: Request): Promise<NextResponse> {
   try {
     if (body.all) {
       await serverFetch('notifications/read-all', { method: 'POST' })
+    } else if (typeof body.link === 'string') {
+      // Every notice about one record, when its page is shown (see `MarkReadOnView`).
+      const { marked } = await serverFetch<{ marked: number }>('notifications/read-link', {
+        method: 'POST',
+        body: { link: body.link },
+      })
+      return NextResponse.json({ ok: true, marked })
     } else if (body.id) {
       await serverFetch(`notifications/${body.id}/read`, { method: 'POST' })
     } else {

@@ -90,12 +90,17 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.6,
   }))
 
-  const categoryPages: MetadataRoute.Sitemap = categories.map((category) => ({
-    url: canonicalUrl(`/company/blog/category/${category.slug}`),
-    lastModified,
-    changeFrequency: 'weekly',
-    priority: 0.4,
-  }))
+  // Only categories with a live post: an empty one is a page that says "No posts
+  // in this category yet", which is not worth a crawler's visit. The blog's own
+  // category pills draw the same line.
+  const categoryPages: MetadataRoute.Sitemap = categories
+    .filter((category) => category.postCount > 0)
+    .map((category) => ({
+      url: canonicalUrl(`/company/blog/category/${category.slug}`),
+      lastModified,
+      changeFrequency: 'weekly',
+      priority: 0.4,
+    }))
 
   const studies: MetadataRoute.Sitemap = publishedCaseStudies().map((study) => ({
     url: canonicalUrl(`/company/case-studies/${study.slug}`),

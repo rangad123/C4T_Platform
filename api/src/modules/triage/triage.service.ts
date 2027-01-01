@@ -1405,7 +1405,7 @@ export async function applyDecision(
           })
           const now = await tx.bug.findUniqueOrThrow({
             where: { id: d.bugId },
-            select: { status: true, reference: true },
+            select: { status: true, reference: true, duplicateOfId: true },
           })
           if (!earliest)
             throw new ConflictError('This issue has no live report to mark a duplicate of.')
@@ -1422,6 +1422,13 @@ export async function applyDecision(
               duplicateOfId: earliest.bugId,
             })
             duplicateMoved = now.reference
+          } else if (now.duplicateOfId !== earliest.bugId) {
+            // Already a duplicate, of a report in the issue it just left: it now duplicates this
+            // issue's report. The bug page kept naming the old original, in another issue.
+            await tx.bug.update({
+              where: { id: d.bugId },
+              data: { duplicateOfId: earliest.bugId },
+            })
           }
         }
         const members = (await liveMemberIds(tx, issueId)).filter((b) => b !== d.bugId)

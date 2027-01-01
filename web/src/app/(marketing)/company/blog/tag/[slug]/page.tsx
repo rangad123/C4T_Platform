@@ -111,7 +111,7 @@ export default async function BlogTagPage({
               /* Sized by the card — see the note on the blog index grid. */
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(min(320px, 100%), 1fr))',
                 gap: 'var(--space-grid-gap)',
               }}
             >
@@ -139,6 +139,8 @@ export default async function BlogTagPage({
                 aria-label="Pagination"
                 style={{
                   display: 'flex',
+                  // Every page gets a button, so a long blog must wrap on a phone.
+                  flexWrap: 'wrap',
                   justifyContent: 'center',
                   gap: 'var(--space-3)',
                   marginTop: 'var(--space-9)',

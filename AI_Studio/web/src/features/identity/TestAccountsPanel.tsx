@@ -80,17 +80,15 @@ export function TestAccountsPanel({ projectId, onClose, byHand }: { projectId: s
     const [error, setError] = useState("");
     const [done, setDone] = useState(false);
     const [next, setNext] = useState(1);
-    // The names saved on the server: only those have a saved sign-in to show.
-    const [savedNames, setSavedNames] = useState<string[]>([]);
     // The accounts are a project setting (PUT /roles): without ai_studio.project.settings here they are shown to read.
     const noSettings = useHere(projectId).why("ai_studio.project.settings");
     // Each control is switched off on its own (not a disabled fieldset), so the "?" help beside a field still opens.
-    const ro = Boolean(noSettings);
+    // While a save is out too: its answer replaces every row, so a password typed meanwhile would be dropped unsaved.
+    const ro = Boolean(noSettings) || busy;
 
     useEffect(() => {
         if (!saved.data || loaded) return;
         setRows(fromServer(saved.data.roles));
-        setSavedNames(saved.data.roles.map((r) => r.name));
         setNext(saved.data.roles.length);
         setLoaded(true);
     }, [saved.data, loaded]);
@@ -110,7 +108,6 @@ export function TestAccountsPanel({ projectId, onClose, byHand }: { projectId: s
                 body: accountsBody(rows),
             });
             setRows(fromServer(res.roles));
-            setSavedNames(res.roles.map((r) => r.name));
             setNext(res.roles.length);
             setDone(true);
         } catch (e) {
@@ -210,12 +207,13 @@ export function TestAccountsPanel({ projectId, onClose, byHand }: { projectId: s
                                         Remove
                                     </Button>
                                 </div>
-                                {byHand && savedNames.includes(r.name) && r.name !== RESERVED_ACCOUNT && <div className="stack-sm" style={{ borderTop: "1px solid var(--border-default)", paddingTop: 12 }}>{byHand(r.name)}</div>}
+                                {/* Only under the name it was read with: a row renamed to another saved account's name is not that account (its saved sign-in is not this row's). */}
+                                {byHand && r.loaded?.name === r.name && r.name !== RESERVED_ACCOUNT && <div className="stack-sm" style={{ borderTop: "1px solid var(--border-default)", paddingTop: 12 }}>{byHand(r.name)}</div>}
                             </fieldset>
                         ))}
                     </div>
                     <div className="row">
-                        <Button icon={Plus} disabled={rows.length >= MAX_ACCOUNTS || Boolean(noSettings)} tip={noSettings} onClick={() => { setDone(false); setRows((rs) => [...rs, { name: "", username: "", hasPassword: false, hasTotp: false, hasApiToken: false, password: "", totpSecret: "", clearTotp: false, apiToken: "", clearApiToken: false, key: next, loaded: null }]); setNext((n) => n + 1); }}>
+                        <Button icon={Plus} disabled={rows.length >= MAX_ACCOUNTS || ro} tip={noSettings} onClick={() => { setDone(false); setRows((rs) => [...rs, { name: "", username: "", hasPassword: false, hasTotp: false, hasApiToken: false, password: "", totpSecret: "", clearTotp: false, apiToken: "", clearApiToken: false, key: next, loaded: null }]); setNext((n) => n + 1); }}>
                             Add an account
                         </Button>
                         {rows.length >= MAX_ACCOUNTS && <span className="t-meta">That’s the most we can keep ({MAX_ACCOUNTS}).</span>}

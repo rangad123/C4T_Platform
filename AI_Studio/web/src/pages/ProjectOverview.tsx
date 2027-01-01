@@ -158,7 +158,10 @@ export function ProjectOverview({ id }: { id: string }) {
     if (project.error || !p) return <ErrorState error={friendlyError(project.error?.message ?? "Project not found")} onRetry={project.reload} />;
     if (p.projectType === "triage") return <TriagePage id={id} project={project} />;
     if (agents.loading) return <Loading />;
-    if (hasWorkspace(projectShape(p).testingModes, agents.data)) return <Workspace id={id} p={p} needsSecrets={storage.data?.needsSecrets ?? []} />;
+    // Whether an agent project has the Workspace is in this read: without it the page would be the Dashboard of a project that has none.
+    const modes = projectShape(p).testingModes;
+    if (agents.error && modes.includes("agent") && !modes.includes("code")) return <ErrorState error={friendlyError(agents.error.message)} onRetry={agents.reload} />;
+    if (hasWorkspace(modes, agents.data)) return <Workspace id={id} p={p} needsSecrets={storage.data?.needsSecrets ?? []} />;
 
     // The job answer may not say what it explored; a project whose application is a phone app has phone jobs.
     const job = p.latestJob ? phoneJobOf(p.latestJob, p.application?.url) : p.latestJob;

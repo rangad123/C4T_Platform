@@ -2,6 +2,7 @@ import { z } from "zod";
 import { HttpError } from "../http/http-error.js";
 import { IdentityStore, MAX_ROLES, ROLE_NAME, toPublic, type Role } from "./identity-store.js";
 import { SecretBox } from "../secrets/secrets.js";
+import { SessionStore } from "./session-store.js";
 import type { RouteCtx } from "../routes/types.js";
 
 const RoleInput = z.object({
@@ -18,7 +19,9 @@ const RoleInput = z.object({
 
 /** Named test accounts per project. Passwords and secrets are write-only. */
 export function registerIdentityRoutes({ app, p, project }: RouteCtx): void {
-    const store = new IdentityStore(p.db, new SecretBox(p.config.dataDir, p.config.SECRET_KEY));
+    const box = new SecretBox(p.config.dataDir, p.config.SECRET_KEY);
+    const store = new IdentityStore(p.db, box);
+    const sessions = new SessionStore(p.db, box);
 
     app.get("/api/projects/:id/roles", async (req) => {
         const id = (req.params as { id: string }).id;
@@ -45,6 +48,12 @@ export function registerIdentityRoutes({ app, p, project }: RouteCtx): void {
             return { name: r.name, username: r.username, password, ...(totp ? { totpSecret: totp } : {}), ...(apiToken ? { apiToken } : {}) };
         });
         store.set(id, next);
+        // A saved "Signed in by hand" session is kept under the account's name: once the account is removed, or the name now holds
+        // another user name, runs would start signed in as the old person (and a new account of that name would inherit it).
+        for (const [name, old] of saved) {
+            const now = next.find((r) => r.name === name);
+            if (!now || now.username.trim() !== old.username.trim()) sessions.forgetSession(id, name);
+        }
         return { roles: next.map(toPublic) };
     });
 }

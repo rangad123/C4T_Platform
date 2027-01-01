@@ -18,6 +18,7 @@ import { Field } from '@/components/ds/forms/Field'
 import { Input } from '@/components/ds/forms/Input'
 import { Select } from '@/components/ds/forms/Select'
 import { Textarea } from '@/components/ds/forms/Textarea'
+import { TrackedForm } from '@/components/ds/forms/TrackedForm'
 import { formatDateTime, personName, titleCase } from '@/lib/admin/format'
 import { postMessageAction, startThreadAction } from './actions'
 
@@ -40,17 +41,10 @@ const BASE = '/app/customer/communication'
  * form says so rather than failing on submit.
  */
 
+/** Refusals are shown inside the form that was refused; see `./actions`. */
 const NOTICES: Record<string, NoticeCopy> = {
   sent: { tone: 'success', message: 'Your reply has been posted.' },
   started: { tone: 'success', message: 'Your conversation has been started.' },
-  empty: { tone: 'warning', message: 'Write a message before sending.' },
-  'need-project': { tone: 'warning', message: 'Choose which project this is about.' },
-  'no-contacts': {
-    tone: 'warning',
-    message: 'That project has nobody assigned to talk to yet. Try another, or contact support.',
-  },
-  'no-access': { tone: 'error', message: 'You are not part of that conversation.' },
-  failed: { tone: 'error', message: 'That could not be sent. Try again in a moment.' },
 }
 
 interface ThreadRow {
@@ -288,8 +282,9 @@ export default async function CustomerCommunicationPage({
                   This conversation has been closed. Start a new one if you need to follow up.
                 </p>
               ) : (
-                <form
+                <TrackedForm
                   action={postMessageAction}
+                  keepInputOnRefusal
                   style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}
                 >
                   <input type="hidden" name="threadId" value={openThread.id} />
@@ -301,7 +296,7 @@ export default async function CustomerCommunicationPage({
                       Send reply
                     </SubmitButton>
                   </div>
-                </form>
+                </TrackedForm>
               )}
             </div>
           </Panel>
@@ -382,14 +377,20 @@ export default async function CustomerCommunicationPage({
                 </form>
 
                 {projectId ? (
-                  contacts.length === 0 ? (
+                  projectContacts === null ? (
+                    // A failed read, or a project no longer visible: not "nobody assigned".
+                    <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
+                      That project could not be loaded. Choose it again, or refresh in a moment.
+                    </p>
+                  ) : contacts.length === 0 ? (
                     <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
                       That project has nobody assigned to talk to yet. Choose another, or contact
                       support directly.
                     </p>
                   ) : (
-                    <form
+                    <TrackedForm
                       action={startThreadAction}
+                      keepInputOnRefusal
                       style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}
                     >
                       <input type="hidden" name="projectId" value={projectId} />
@@ -418,7 +419,7 @@ export default async function CustomerCommunicationPage({
                           Start the conversation
                         </SubmitButton>
                       </div>
-                    </form>
+                    </TrackedForm>
                   )
                 ) : null}
               </div>

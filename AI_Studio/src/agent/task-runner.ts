@@ -25,7 +25,7 @@ import { NO_REAL_PHONE } from "../engine/mobile/device/choose.js";
 import { scriptRefusal } from "../engine/desktop/policy.js";
 import { desktopUnavailableReason } from "../engine/desktop/probe.js";
 import type { LiveRunEvent, ScriptInput, ScriptRun } from "../engine/validation/runner.js";
-import { laneRounds } from "../engine/validation/lanes.js";
+import { laneRounds, runLimitMs } from "../engine/validation/lanes.js";
 import { sleep } from "./backoff.js";
 import { BeatPacer } from "./beat-pacer.js";
 import { hasDisplay, type CapabilityProbe } from "./capabilities.js";
@@ -636,7 +636,7 @@ export class TaskRunner {
             const perTest = task.testTimeoutMs ?? (runtime === "windows" && task.startTimeoutMs !== undefined ? Math.max(120, Math.ceil(task.startTimeoutMs / 1000) + 90) * 1000 : undefined);
             // Verification attempts (H1) run the whole batch once per attempt; scripts of one account run in rounds, each with its own 2-minute floor.
             const rounds = laneRounds(scripts.map((s) => s.lane), task.workers).length;
-            const limit = (task.timeoutMs ?? (runtime === "taqwright" || runtime === "ios" ? Math.max(10 * 60_000, scripts.length * (perTest !== undefined ? Math.max(4 * 60_000, perTest + 60_000) : 4 * 60_000)) : Math.max(120_000, scripts.length * Math.max(1, task.projects?.length ?? 1) * (task.attempts ?? 1) * (perTest ?? 60_000)) + Math.max(0, rounds - 1) * 120_000)) + WATCHDOG_GRACE_MS;
+            const limit = (task.timeoutMs ?? (runtime === "taqwright" || runtime === "ios" ? Math.max(10 * 60_000, scripts.length * (perTest !== undefined ? Math.max(4 * 60_000, perTest + 60_000) : 4 * 60_000)) : runLimitMs(scripts, Math.max(1, task.projects?.length ?? 1) * (task.attempts ?? 1), perTest) + Math.max(0, rounds - 1) * 120_000)) + WATCHDOG_GRACE_MS;
             let watchdogFired = false;
             const timer = setTimeout(() => {
                 watchdogFired = true;

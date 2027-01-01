@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation'
 import { revalidateHrms } from '@/lib/hrms/revalidate'
 import { requireHrRole } from '@/lib/hrms/hr-session'
 import { hrActionFetch } from '@/lib/hrms/hr-action-fetch'
+import { hrActionDelete } from '@/lib/hrms/hr-action-delete'
 import { ApiError } from '@/lib/api/types'
 import { formString, formTrimmed } from '@/lib/form-data'
 import { combinePhoneFromForm } from '@/lib/phone/combine'
@@ -78,6 +79,9 @@ export async function updateMyFinancialDetails(formData: FormData): Promise<void
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
       redirect(`${BASIC_DETAILS}?edit=financial&error=incorrect`)
+    }
+    if (error instanceof ApiError && error.status === 429) {
+      redirect(`${BASIC_DETAILS}?edit=financial&error=limited`)
     }
     if (error instanceof ApiError && (error.status === 400 || error.status === 422)) {
       redirect(`${BASIC_DETAILS}?edit=financial&error=rejected`)
@@ -163,7 +167,7 @@ export async function saveTimesheetEntry(formData: FormData): Promise<void> {
 
 export async function deleteTimesheetEntry(id: string, formData: FormData): Promise<void> {
   await requireHrRole([...ANY_EMPLOYEE])
-  await hrActionFetch(`hrms/timesheet/entries/${id}`, { method: 'DELETE' })
+  await hrActionDelete(`hrms/timesheet/entries/${id}`)
   revalidateHrms('/employee/timesheet')
   redirect(timesheetPath(formString(formData, 'financialYear'), formString(formData, 'month')))
 }

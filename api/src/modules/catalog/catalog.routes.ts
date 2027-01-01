@@ -7,7 +7,7 @@ import { authenticate } from '../../middleware/authenticate.js'
 import { requirePermission, requireRole } from '../../middleware/authorize.js'
 import { PERMISSIONS } from '../../config/permissions.js'
 import { validate, validatedQuery } from '../../middleware/validate.js'
-import { NotFoundError, ConflictError } from '../../lib/errors.js'
+import { BadRequestError, NotFoundError, ConflictError } from '../../lib/errors.js'
 import { recordAudit } from '../../lib/audit.js'
 import { Role } from '@prisma/client'
 import { ISO_639_1_LANGUAGES } from '../../lib/languages.js'
@@ -630,6 +630,27 @@ async function resolveBrowserOsMirror(
   return version ? { operatingSystemId: version.operatingSystemId } : null
 }
 
+/**
+ * The picked version has to be a version of the picked browser. The form
+ * lists every browser's versions in one select, so "Chrome" with a Firefox
+ * version went through and showed as a Chrome version that does not exist,
+ * on the profile and in what customers see. A version id that does not exist
+ * was a 409 "referenced by other data" instead of a plain refusal.
+ */
+async function assertVersionOfBrowser(
+  browserId: string,
+  browserVersionId: string | null | undefined,
+): Promise<void> {
+  if (!browserVersionId) return
+  const version = await prisma.browserVersion.findUnique({
+    where: { id: browserVersionId },
+    select: { browserId: true },
+  })
+  if (version?.browserId !== browserId) {
+    throw new BadRequestError('That version is not a version of the browser you picked')
+  }
+}
+
 catalogRouter.get('/me/browsers', requireRole(Role.TESTER), async (req, res) => {
   const testerProfileId = await ownProfileId(req.user!.id)
   const rows = await prisma.testerBrowser.findMany({
@@ -653,6 +674,7 @@ catalogRouter.post(
       select: { id: true },
     })
     if (!browser) throw new NotFoundError('Browser')
+    await assertVersionOfBrowser(input.browserId, input.browserVersionId)
 
     const osMirror = await resolveBrowserOsMirror(input.osVersionRefId)
     if (input.osVersionRefId && !osMirror) throw new NotFoundError('OS version')
@@ -713,6 +735,7 @@ catalogRouter.patch(
       select: { id: true },
     })
     if (!browser) throw new NotFoundError('Browser')
+    await assertVersionOfBrowser(input.browserId, input.browserVersionId)
 
     const osMirror = await resolveBrowserOsMirror(input.osVersionRefId)
     if (input.osVersionRefId && !osMirror) throw new NotFoundError('OS version')

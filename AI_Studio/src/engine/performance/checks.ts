@@ -19,7 +19,8 @@
  */
 import type { Page } from "@playwright/test";
 import { guardedContext } from "../discovery/guard-proxy.js";
-import { budgetValueSource } from "./budgets.js";
+import { budgetValueSource, timeTextSource } from "./budgets.js";
+import { RESTORE_SESSION_STORAGE_SOURCE } from "../auth/storage-state.js";
 
 /** First words of every page-speed failure; the finding classifier keys on it. */
 export const PERFORMANCE_FAILURE_PREFIX = "Page speed check failed:";
@@ -39,12 +40,16 @@ export interface PerfSample {
 export const PERF_GOOD = { lcp: 2500, fcp: 1800, ttfb: 800, cls: 0.1, tbt: 200, weight: 3_000_000, requests: 100 } as const;
 export const PERF_POOR = { lcp: 4000, fcp: 3000, ttfb: 1800, cls: 0.25, tbt: 600 } as const;
 export const PERF_RUNS = 3;
+/** The generated test's time limit: each of the PERF_RUNS loads may take its own 60 s (plus the quiet-network wait), after the page was opened. */
+export const PERF_TEST_TIMEOUT_MS = 240_000;
 
 export const PERF_HELPER_SOURCE = String.raw`const PERF_PREFIX = ${JSON.stringify(PERFORMANCE_FAILURE_PREFIX)};
 const PERF_GOOD = ${JSON.stringify(PERF_GOOD)};
 const PERF_POOR = ${JSON.stringify(PERF_POOR)};
 const PERF_RUNS = ${PERF_RUNS};
 ${budgetValueSource("perfValue")}
+${timeTextSource("perfTime")}
+const PERF_RESTORE_SESSION = ${JSON.stringify(RESTORE_SESSION_STORAGE_SOURCE)};
 
 function perfParse(spec) {
     const budgets = Object.assign({}, PERF_GOOD);
@@ -75,16 +80,21 @@ function perfCls(shifts) {
     }
     return worst;
 }
-function perfTime(ms) { return ms >= 1000 ? (ms / 1000).toFixed(1) + " s" : Math.round(ms) + " ms"; }
-function perfBytes(b) { return b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.round(b / 1024) + " KB"; }
+function perfBytes(b, other) {
+    const text = (x) => (x >= 1048576 ? (x / 1048576).toFixed(1) + " MB" : Math.round(x / 1024) + " KB");
+    // As perfTime: never "2.9 MB (budget 2.9 MB)" for a page over its budget.
+    return other !== undefined && text(b) === text(other) && Math.round(b / 1024) !== Math.round(other / 1024) ? Math.round(b / 1024) + " KB" : text(b);
+}
 
 /**
- * One cold load of url in a brand-new browser context (so nothing is cached). With a signed-in session (cookies and local
- * storage captured from the test's own page) the new context starts signed in; without one it starts as a visitor.
+ * One cold load of url in a brand-new browser context (so nothing is cached). With a signed-in session (cookies, local storage and
+ * IndexedDB captured from the test's own page, and its sessionStorage put back before the site's code runs) the new context starts
+ * signed in; without one it starts as a visitor.
  */
-async function perfMeasure(page, url, throttle, state, ownPageHasSignInForm) {
+async function perfMeasure(page, url, throttle, state, ownPageHasSignInForm, session) {
     const browser = page.context().browser();
     const ctx = browser ? await guardedContext(browser, { viewport: page.viewportSize() || { width: 1280, height: 800 }, ignoreHTTPSErrors: true, ...(state ? { storageState: state } : {}) }) : page.context();
+    if (browser && session && session.items.length) await ctx.addInitScript({ content: "(" + PERF_RESTORE_SESSION + ")(" + JSON.stringify([session]) + ");" });
     const p = await ctx.newPage();
     try {
         if (throttle) {
@@ -154,10 +164,13 @@ async function pageSpeedAssert(page, spec, attach) {
     const url = page.url();
     // "signed-in" in the spec: carry this page's session (cookies, local storage) into every fresh measurement context.
     const signedIn = /(^|[\s,;])signed-in($|[\s,;])/i.test(String(spec == null ? "" : spec));
-    const state = signedIn ? await page.context().storageState() : undefined;
+    // IndexedDB too (Firebase-style sign-ins keep their token there), and sessionStorage, which a storage state does not hold
+    // (MSAL-style sign-ins keep their token there): without them the fresh contexts would open the sign-in page.
+    const state = signedIn ? await page.context().storageState({ indexedDB: true }) : undefined;
+    const session = signedIn ? await page.evaluate(() => ({ origin: location.origin, items: Object.keys(sessionStorage).map((name) => ({ name, value: sessionStorage.getItem(name) })) })).catch(() => undefined) : undefined;
     const ownPageHasSignInForm = signedIn ? (await page.locator("input[type=password]:visible").count()) > 0 : false;
     const runs = [];
-    for (let i = 0; i < PERF_RUNS; i++) runs.push(await perfMeasure(page, url, throttle, state, ownPageHasSignInForm));
+    for (let i = 0; i < PERF_RUNS; i++) runs.push(await perfMeasure(page, url, throttle, state, ownPageHasSignInForm, session));
     const median = (k) => {
         const xs = runs.map((r) => r[k]).filter((v) => typeof v === "number" && isFinite(v));
         return xs.length ? perfMedian(xs) : null;
@@ -181,12 +194,12 @@ async function pageSpeedAssert(page, spec, attach) {
         return "low";
     };
     const WORDS = {
-        lcp: (v, b) => "Main content appears after " + perfTime(v) + " (aim for under " + perfTime(b) + ")",
-        fcp: (v, b) => "Nothing is shown for " + perfTime(v) + " (aim for under " + perfTime(b) + ")",
-        ttfb: (v, b) => "The server takes " + perfTime(v) + " to start responding (aim for under " + perfTime(b) + ")",
+        lcp: (v, b) => "Main content appears after " + perfTime(v, b) + " (aim for under " + perfTime(b, v) + ")",
+        fcp: (v, b) => "Nothing is shown for " + perfTime(v, b) + " (aim for under " + perfTime(b, v) + ")",
+        ttfb: (v, b) => "The server takes " + perfTime(v, b) + " to start responding (aim for under " + perfTime(b, v) + ")",
         cls: (v, b) => "The layout shifts while loading, by " + v + " (aim for under " + b + ")",
-        tbt: (v, b) => "Scripts keep the page from answering taps and typing for " + perfTime(v) + " after it first shows (aim for under " + perfTime(b) + ")",
-        weight: (v, b) => "The page downloads " + perfBytes(v) + " (budget " + perfBytes(b) + ")",
+        tbt: (v, b) => "Scripts keep the page from answering taps and typing for " + perfTime(v, b) + " after it first shows (aim for under " + perfTime(b, v) + ")",
+        weight: (v, b) => "The page downloads " + perfBytes(v, b) + " (budget " + perfBytes(b, v) + ")",
         requests: (v, b) => "The page makes " + v + " requests (budget " + b + ")",
     };
     const lines = [];

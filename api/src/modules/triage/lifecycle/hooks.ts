@@ -18,6 +18,18 @@ import { notifyTriage, type TriageEvent } from '../notify/index.js'
 /** Issue states that wait for the member reports' re-test. */
 const AWAITING_VERIFY: TriageIssueStatus[] = [TriageIssueStatus.FIXED, TriageIssueStatus.RETESTING]
 
+/**
+ * Member reports closed without a fix: nothing of theirs is re-tested. A report linked "as a
+ * duplicate" stays in its issue as DUPLICATE, and counting it as not yet verified meant that
+ * issue could never be verified by its reporters.
+ */
+const CLOSED_WITHOUT_FIX: BugStatus[] = [
+  BugStatus.DUPLICATE,
+  BugStatus.REJECTED,
+  BugStatus.WONT_FIX,
+  BugStatus.FEATURE_REQUEST,
+]
+
 function detach(what: string, ids: Record<string, string>, fn: () => Promise<unknown>): void {
   try {
     void fn().catch((err: unknown) => logger.error({ err, ...ids }, `Triage ${what} failed`))
@@ -80,11 +92,14 @@ export async function handleBugStatusChanged(
     }
 
     if (to === BugStatus.VERIFIED && AWAITING_VERIFY.includes(issue.status)) {
-      // Every live report re-tested and verified: the issue is verified.
+      // Every live report that needed a re-test is verified: the issue is verified.
       const notVerified = await tx.triageIssueReport.count({
         where: {
           issueId: issue.id,
-          bug: { deletedAt: null, status: { not: BugStatus.VERIFIED } },
+          bug: {
+            deletedAt: null,
+            status: { notIn: [BugStatus.VERIFIED, ...CLOSED_WITHOUT_FIX] },
+          },
         },
       })
       if (notVerified > 0) return

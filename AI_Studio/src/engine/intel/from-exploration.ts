@@ -127,7 +127,14 @@ function listedEndpoint(text: string, apis: UnderstandingModel["apis"]): string 
 function crawlLinks(steps: string[], journeyPages: string[], pages: AppModel["pages"], apis: UnderstandingModel["apis"], idOf: (path: string) => string | undefined): Array<{ page?: string; endpoint?: string }> {
     const route = journeyPages.map((p) => pages.find((x) => x.id === idOf(p))).filter((p): p is AppModel["pages"][number] => !!p).filter((p, i, xs) => i === 0 || xs[i - 1] !== p);
     if (!route.length) return steps.map(() => ({}));
-    const named = (step: string, control: string) => control.trim().length > 1 && step.toLowerCase().includes(control.trim().toLowerCase());
+    // As whole words: the button "Add" is not named by "Enter the delivery address", nor "Save" by "Open the saved items".
+    const named = (step: string, control: string) => {
+        const c = control.trim().toLowerCase();
+        const s = step.toLowerCase();
+        if (c.length <= 1) return false;
+        for (let i = s.indexOf(c); i >= 0; i = s.indexOf(c, i + 1)) if (!/[\p{L}\p{N}]/u.test(s[i - 1] ?? "") && !/[\p{L}\p{N}]/u.test(s[i + c.length] ?? "")) return true;
+        return false;
+    };
     let at = 0;
     return steps.map((step, i) => {
         const words = wordsOf(step);

@@ -52,8 +52,8 @@ export function isTriggerTokenRoute(method: string, decodedPath: string): boolea
     return (method === "POST" && (RUN_ROUTE.test(decodedPath) || CODE_HOST_HOOK_ROUTE.test(decodedPath))) || (method === "GET" && STATUS_ROUTE.test(decodedPath));
 }
 
-/** For request logs: the token in a trigger or code-host webhook URL is a credential and must never be written down. */
-export const redactTriggerUrl = (url: string): string => url.replace(/(\/api\/(?:triggers|code-host\/github)\/)[^/?#]+/i, "$1[token]");
+/** For request logs: the token in a trigger, code-host webhook or inbound-mail address is a credential and must never be written down. */
+export const redactTriggerUrl = (url: string): string => url.replace(/(\/api\/(?:triggers|code-host\/github|inbound-mail)\/)[^/?#]+/i, "$1[token]");
 
 export const hashToken = (token: string): string => createHash("sha256").update(token).digest("hex");
 export const newToken = (): string => TOKEN_PREFIX + randomBytes(32).toString("base64url");

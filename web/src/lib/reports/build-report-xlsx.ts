@@ -787,7 +787,7 @@ function testersSheet(wb: ExcelJS.Workbook, data: BuildReportData, charts: Chart
     return
   }
 
-  // Test reports filed per tester, when the test cases could be read.
+  // Approved test reports per tester, when the test cases could be read.
   const filed = new Map<string, number>()
   for (const testCase of data.testCases ?? []) {
     for (const report of testCase.reports)
@@ -884,7 +884,7 @@ function testersSheet(wb: ExcelJS.Workbook, data: BuildReportData, charts: Chart
         ]
       : []),
     {
-      header: 'Test reports filed',
+      header: 'Approved test reports',
       width: 14,
       kind: 'integer',
       value: (t) => (data.testCases === null ? 'Unavailable' : (filed.get(t.tester.id) ?? 0)),
@@ -999,7 +999,7 @@ function testsSheet(wb: ExcelJS.Workbook, data: BuildReportData, charts: ChartSp
     summary
       ? summary.testCaseCompletion === null
         ? 'Completion: not applicable, because there are no test cases.'
-        : `Completion: ${summary.testCaseCompletion}% (test reports filed ÷ test cases).`
+        : `Completion: ${summary.testCaseCompletion}% (test cases with an approved result ÷ test cases).`
       : 'Completion: unavailable.',
   ]
   lines.forEach((text, i) =>

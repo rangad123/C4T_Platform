@@ -163,7 +163,7 @@ const NOTICES: Record<string, Notice> = {
   },
   password_google: {
     tone: 'error',
-    text: 'This account signs in with Google and has no password to replace. Use the reset link on the sign-in page to set one.',
+    text: 'This account signs in with Google and has no password to replace. To set one, ask for a reset link on the Forgot password page, /forgot-password.',
   },
   password_limited: { tone: 'error', text: 'Too many wrong passwords. Try again in 15 minutes.' },
   password_failed: {

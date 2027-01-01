@@ -386,7 +386,9 @@ export function CandidateFindings({ projectId, jobId, agentId, byRules, explores
                 Findings to check{list.length ? ` (${list.length})` : ""}
             </h2>
             {got.error ? (
-                <Callout tone="danger">{describeApiError(got.error)}</Callout>
+                <Callout tone="danger" actions={<Button size="sm" onClick={() => void got.reload()}>Try again</Button>}>
+                    {describeApiError(got.error)}
+                </Callout>
             ) : list.length === 0 ? (
                 <p className="t-secondary" data-testid="run-findings-none">
                     {NONE}
@@ -397,6 +399,12 @@ export function CandidateFindings({ projectId, jobId, agentId, byRules, explores
                     {codeHost.data?.connected === false && (
                         <p className="t-meta" data-testid="run-findings-no-repo">
                             No likely cause in the code: no code repository is connected. Connect GitHub in <a href={routes.integrations}>Integrations</a>.
+                        </p>
+                    )}
+                    {/* Unread, File issue is not offered: say why, or it looks as if no finding could be filed. */}
+                    {write && trackers.error && !trackers.data && (
+                        <p className="t-meta" data-testid="run-findings-trackers-unread">
+                            File issue is not shown: the project’s issue trackers could not be read. <Button size="sm" variant="ghost" onClick={() => void trackers.reload()}>Try again</Button>
                         </p>
                     )}
                     {write && trackers.data?.length === 0 && (

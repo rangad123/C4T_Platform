@@ -72,14 +72,19 @@ function endpoints(o: ApiOutcome, ev: EvidenceIndex): ReportSection {
 
 function checkKinds(o: ApiOutcome, ev: EvidenceIndex): ReportSection {
     const groups = KINDS.map(([, label]) => label).concat("Documented answers", "Other").map((label) => [label, o.tests.filter((t) => kindOf(t) === label)] as const).filter(([, ts]) => ts.length);
-    const auth = o.tests.filter((t) => t.checks?.includes("auth"));
-    const authFailed = auth.filter((t) => t.result === "fail");
+    // Only the tests that ran say anything, and only a problem of the application (not a test's own set-up) is a request let through.
+    const auth = o.tests.filter((t) => t.checks?.includes("auth") && t.result !== "not-run");
+    const authFailed = auth.filter(problem);
+    const eps = (ts: ApiTestRow[]) => [...new Set(ts.map(endpoint))];
+    const judged = eps(auth.filter((t) => t.result === "pass" || problem(t)));
     const claims: Claim[] = auth.length
         ? cited(
               "fact",
               authFailed.length
-                  ? `${counted(authFailed.length, "endpoint")} of ${auth.length} did not refuse a request without credentials as expected: ${listed(authFailed.map(endpoint))}.`
-                  : `All ${counted(auth.length, "endpoint")} tested without credentials refused the request.`,
+                  ? `${counted(eps(authFailed).length, "endpoint")} of ${eps(auth).length} did not refuse a request without credentials as expected: ${listed(eps(authFailed))}.`
+                  : judged.length === eps(auth).length
+                    ? `All ${counted(judged.length, "endpoint")} tested without credentials refused the request.`
+                    : `${judged.length} of ${counted(eps(auth).length, "endpoint")} tested without credentials refused the request; the others could not be judged.`,
               ids(auth.map((t) => testRef(ev, t)), authFailed.map((t) => responseRef(ev, t))),
           )
         : [];
@@ -163,12 +168,17 @@ function serverErrors(o: ApiOutcome, ev: EvidenceIndex): ReportSection | null {
 function workflows(o: ApiOutcome, ev: EvidenceIndex): ReportSection | null {
     const wf = o.tests.filter((t) => t.checks?.includes("workflow"));
     if (!wf.length) return null;
-    const failed = wf.filter((t) => t.result === "fail");
+    const failed = wf.filter(problem);
+    const passed = wf.filter((t) => t.result === "pass").length;
     return {
         id: "api-workflows",
         kind: "results",
         title: "Workflows",
-        claims: cited("fact", failed.length ? `${counted(failed.length, "workflow")} of ${wf.length} broke: ${listed(failed.map((t) => t.title))}.` : `All ${counted(wf.length, "workflow")} completed.`, ids(wf.map((t) => testRef(ev, t)))),
+        claims: cited(
+            "fact",
+            failed.length ? `${counted(failed.length, "workflow")} of ${wf.length} broke: ${listed(failed.map((t) => t.title))}.` : passed === wf.length ? `All ${counted(wf.length, "workflow")} completed.` : `${passed} of ${counted(wf.length, "workflow")} completed; the others did not run or could not be judged.`,
+            ids(wf.map((t) => testRef(ev, t))),
+        ),
         table: { columns: [{ key: "title", label: "Workflow" }, { key: "result", label: "Result" }], rows: wf.map((t) => ({ cells: { title: t.title, result: t.result === "pass" ? "Passed" : t.result === "fail" ? "Failed" : "Not run" }, evidence: ids(testRef(ev, t)), tone: t.result === "fail" ? ("bad" as const) : undefined })) },
     };
 }
@@ -247,7 +257,8 @@ export const apiSections: AgentSectionBuilder<ApiOutcome> = {
         const out: Claim[] = [];
         for (const n of o.notTested ?? []) out.push(...cited("fact", n.text, ids(ev.run(n.jobId, "The run that left these calls untested"))));
         const notRun = o.tests.filter((t) => t.result === "not-run");
-        if (notRun.length) out.push(...cited("fact", `${counted(notRun.length, "test")} did not run, so ${listed([...new Set(notRun.map(endpoint))])} ${notRun.length === 1 ? "is" : "are"} not judged.`, ids(notRun.map((t) => testRef(ev, t)))));
+        const notRunEps = [...new Set(notRun.map(endpoint))];
+        if (notRun.length) out.push(...cited("fact", `${counted(notRun.length, "test")} did not run, so ${listed(notRunEps)} ${notRunEps.length === 1 ? "is" : "are"} not judged.`, ids(notRun.map((t) => testRef(ev, t)))));
         const unchecked = o.tests.filter((t) => t.contract === "not-checked" && t.result !== "not-run");
         if (unchecked.length) out.push(...cited("fact", `${counted(unchecked.length, "test")} checked the status only, not the answer's shape against the API document.`, ids(unchecked.map((t) => testRef(ev, t)))));
         const silent = o.tests.filter((t) => t.result !== "not-run" && !t.answered.length);

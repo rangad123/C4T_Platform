@@ -280,6 +280,34 @@ describe("the Security Testing Agent's outcome", () => {
         expect([all["API-001"].jobId, all["WEB-001"].jobId]).toEqual([newer, newer]);
     });
 
+    it("an older run's page counts every problem of a five-line message, as the current result does (round 10, security-3)", async () => {
+        const repo = platform.repo;
+        const hp = repo.createProject({ name: "Header shop", platforms: ["web"], testingModes: ["agent"] }).id as string;
+        await testingAgentsOf(platform).set(hp, ["security"] as never, "test");
+        const appId = repo.createApplication(hp, "https://127.0.0.1:6536", { ...DEFAULT_JOB_OPTIONS });
+        const suite = repo.getOrCreateSuite(hp, "General", "general");
+        const t = repo.insertTest({ projectId: hp, suiteId: suite, jobId: null, spec: headers, framework: "playwright-api", validationStatus: "VALIDATED", meta: { security: true } });
+        const problems = [
+            "- [medium] Content-Security-Policy is missing, so the browser has no allow-list for scripts. Add a Content-Security-Policy header (start with default-src 'self').",
+            "- [low] Other sites can show this page in a frame (clickjacking). Add X-Frame-Options: DENY or SAMEORIGIN, or CSP frame-ancestors naming the allowed sites (not * or https:).",
+            "- [low] X-Content-Type-Options: nosniff is missing, so browsers may guess file types. Add X-Content-Type-Options: nosniff.",
+            "- [low] Referrer-Policy is missing or unsafe, so full page addresses may leak. Add Referrer-Policy: strict-origin-when-cross-origin.",
+            "- [low] Strict-Transport-Security is missing, so browsers may use plain http. Add Strict-Transport-Security: max-age=31536000.",
+        ];
+        const message = `Error: Security check failed: 5 browser security headers missing or weak\n${problems.join("\n")}`;
+        const exec = (jobId: string, status: string, at: string, steps: Array<{ index: number; title: string; status: string; error?: string }>) =>
+            repo.addExecution({ testId: t, scriptId: null, jobId, attempt: 1, status, durationMs: 10, startedAt: at, steps });
+        const older = (await repo.createJob(hp, appId, { ...DEFAULT_JOB_OPTIONS, agentId: "security" } as never)).id;
+        exec(older, "failed", "2026-11-20T10:00:00.000Z", [{ index: 0, title: "Request /", status: "passed" }, { index: 1, title: "Security headers are present", status: "failed", error: message }]);
+        repo.setJobStatus(older, "COMPLETED");
+        const newer = (await repo.createJob(hp, appId, { ...DEFAULT_JOB_OPTIONS, agentId: "security" } as never)).id;
+        exec(newer, "passed", "2026-11-21T10:00:00.000Z", []);
+        repo.setJobStatus(newer, "COMPLETED");
+        const check = (await call(`/api/projects/${hp}/workspace/security/outcome?run=${older}`)).body.checks[0];
+        expect(check).toMatchObject({ result: "problem", severity: "medium" });
+        expect(check.problems.map((p: { text: string }) => p.text)).toEqual(problems.map((l) => l.replace(/^- \[\w+\] /, "")));
+    });
+
     it("says on the Workspace card what it found", async () => {
         const ws = await call(`/api/projects/${pid}/workspace`);
         // The critical and high problems are not hidden behind "no verified findings" (H2).

@@ -215,7 +215,8 @@ function fillPath(path: string, values: Record<string, string>): string | null {
     return ok ? out : null;
 }
 
-export const USERNAME_FIELD = /^(email|e-?mail|username|user_?name|user|login)$/i;
+/** The account name of a sign-in body; "identifier" is Strapi's (POST /api/auth/local takes an email or a username there). */
+export const USERNAME_FIELD = /^(email|e-?mail|username|user_?name|user|login|identifier)$/i;
 export const PASSWORD_FIELD = /^(password|pass|passwd|pwd)$/i;
 
 /**
