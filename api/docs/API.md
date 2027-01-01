@@ -253,18 +253,18 @@ POST /v1/uploads/:fileId/complete
 
 ## Error codes
 
-| HTTP | Code                | Meaning                                                                                                |
-| ---- | ------------------- | ------------------------------------------------------------------------------------------------------ |
-| 400  | `BAD_REQUEST`       | Malformed request                                                                                      |
-| 400  | `MALFORMED_JSON`    | Body is not valid JSON                                                                                 |
-| 401  | `UNAUTHORIZED`      | Missing, invalid or expired token                                                                      |
+| HTTP | Code                | Meaning                                                                                                                                                                  |
+| ---- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 400  | `BAD_REQUEST`       | Malformed request                                                                                                                                                        |
+| 400  | `MALFORMED_JSON`    | Body is not valid JSON                                                                                                                                                   |
+| 401  | `UNAUTHORIZED`      | Missing, invalid or expired token                                                                                                                                        |
 | 401  | `WRONG_PASSWORD`    | `/auth/change-password`, `/hrms/auth/change-password`, the HRMS financial-details reveal and `PATCH /hrms/me/profile` bank details: the password is wrong; not retryable |
-| 403  | `FORBIDDEN`         | Authenticated but not permitted                                                                        |
-| 404  | `NOT_FOUND`         | Missing, or hidden by scoping                                                                          |
-| 409  | `CONFLICT`          | Duplicate, or an invalid state transition                                                              |
-| 422  | `VALIDATION_ERROR`  | Zod failure. `details` lists each field                                                                |
-| 429  | `TOO_MANY_REQUESTS` | Rate limited                                                                                           |
-| 500  | `INTERNAL_ERROR`    | Message suppressed in production; use `requestId` to find the log                                      |
+| 403  | `FORBIDDEN`         | Authenticated but not permitted                                                                                                                                          |
+| 404  | `NOT_FOUND`         | Missing, or hidden by scoping                                                                                                                                            |
+| 409  | `CONFLICT`          | Duplicate, or an invalid state transition                                                                                                                                |
+| 422  | `VALIDATION_ERROR`  | Zod failure. `details` lists each field                                                                                                                                  |
+| 429  | `TOO_MANY_REQUESTS` | Rate limited                                                                                                                                                             |
+| 500  | `INTERNAL_ERROR`    | Message suppressed in production; use `requestId` to find the log                                                                                                        |
 
 A resource the caller may not see returns **404, not 403** — a 403 would confirm the record exists.
 
