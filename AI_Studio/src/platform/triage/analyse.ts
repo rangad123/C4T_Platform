@@ -333,16 +333,17 @@ export async function analyseBug(input: AnalyseInput): Promise<AnalyseResult> {
         recs.at(-1)!.evidence.push(...(roles ?? []).map((r) => r.evidence), ...(flags ?? []).map((f) => f.evidence));
     }
     fromAi("classification", items.classification?.value ?? {});
-    // The card shows one confidence: the AI's own when its view gave the value, else the model's (report completeness and the AI's mean).
-    const sure = (ai: { confidence: number } | undefined, same: boolean) => (ai && same && ai.confidence >= AI_MIN_CONFIDENCE ? ai.confidence : assessment.confidence.value);
+    // The card names who decided and shows one confidence: the AI and its own when its view gave the value (under AI_MIN_CONFIDENCE it does
+    // not count), else the triage rules and the model's.
+    const decided = (view: { confidence: number } | undefined, same: boolean) =>
+        view && same && view.confidence >= AI_MIN_CONFIDENCE ? { confidence: view.confidence, ...aiTag } : { confidence: assessment.confidence.value, model: null, promptVersion: null };
     if (on.severity) {
         recs.push({
             kind: "severity",
             value: { severity: assessment.recommended.severity },
             rationale: assessment.severityReasons.join(" "),
             evidence: [...(assessment.factors[0]?.evidence ?? []), ...(items.severity?.evidence ?? [])],
-            confidence: sure(items.severity, items.severity?.value.severity === assessment.recommended.severity),
-            ...(items.severity?.value.severity === assessment.recommended.severity ? aiTag : { model: null, promptVersion: null }),
+            ...decided(items.severity, items.severity?.value.severity === assessment.recommended.severity),
         });
     }
     if (on.priority) {
@@ -351,8 +352,7 @@ export async function analyseBug(input: AnalyseInput): Promise<AnalyseResult> {
             value: { priority: assessment.recommended.priority, factors: assessment.factors.map((f) => f.sentence) },
             rationale: [...assessment.priorityReasons, ...(items.priority ? [`The AI said: ${items.priority.rationale}`] : [])].join(" "),
             evidence: [...assessment.factors.flatMap((f) => f.evidence), ...(items.priority?.evidence ?? [])],
-            confidence: sure(items.priority, items.priority?.value.priority === assessment.recommended.priority),
-            ...(items.priority?.value.priority === assessment.recommended.priority ? aiTag : { model: null, promptVersion: null }),
+            ...decided(items.priority, items.priority?.value.priority === assessment.recommended.priority),
         });
     }
     fromAi("root_cause", items.root_cause?.value ?? {});
