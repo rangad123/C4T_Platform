@@ -1,6 +1,7 @@
 import {
   type Prisma,
   AssignmentStatus,
+  BuildStatus,
   ExecutionReviewStatus,
   ProjectApplicationStatus,
   ProjectStatus,
@@ -19,7 +20,7 @@ import {
   createNotifications,
   deliverySide,
 } from '../notifications/notifications.service.js'
-import { assertAssignable } from '../testers/testers.service.js'
+import { assertAssignable, profileMayFile } from '../testers/testers.service.js'
 import { assignTesters, isProjectOpenForWork } from '../projects/projects.service.js'
 import { assertTesterOnBuild, testReportLink } from './testing.service.js'
 import type {
@@ -65,6 +66,7 @@ async function buildWithProject(buildId: string) {
     select: {
       id: true,
       name: true,
+      status: true,
       projectId: true,
       acceptsApplications: true,
       project: { select: { title: true, status: true } },
@@ -175,6 +177,7 @@ export async function listOpenBuilds(user: Express.AuthenticatedUser) {
     where: {
       acceptsApplications: true,
       deletedAt: null,
+      status: { not: BuildStatus.CLOSED },
       project: { deletedAt: null, status: { in: OPEN_FOR_WORK } },
     },
     select: {
@@ -211,7 +214,11 @@ export async function apply(
   if (user.role !== Role.TESTER) throw new ForbiddenError('Only testers apply for work')
   const build = await buildWithProject(input.buildId)
   // A build that is not open looks the same as one that does not exist.
-  if (!build.acceptsApplications || !isProjectOpenForWork(build.project.status)) {
+  if (
+    !build.acceptsApplications ||
+    build.status === BuildStatus.CLOSED ||
+    !isProjectOpenForWork(build.project.status)
+  ) {
     throw new NotFoundError('Build')
   }
   await assertAssignable(user.id)
@@ -523,7 +530,7 @@ export async function logTime(
   const build = await buildWithProject(input.buildId)
   const onBuild = await prisma.projectAssignment.findFirst({
     where: { buildId: build.id, testerId: user.id, status: { in: LIVE_ASSIGNMENT } },
-    select: { id: true },
+    select: { invitedAt: true, respondedAt: true },
   })
   if (!onBuild) throw new NotFoundError('Build')
 
@@ -543,6 +550,8 @@ export async function logTime(
       `This project closed on ${closedOn}. Time can be logged only for days up to then.`,
     )
   }
+
+  const profileActive = await profileMayFile(user.id)
 
   // A day has 24 hours across every build, not on each one. Rejected time is not counted: the
   // reviewer has already said it was not worked. The sum and the save are one step under a
@@ -571,6 +580,14 @@ export async function logTime(
     if (existing?.status === TimesheetStatus.APPROVED) {
       throw new ConflictError('That day is already approved and cannot be changed')
     }
+    // No new hours for days before the tester joined the build. One day of slack: a tester behind
+    // UTC can have joined on "yesterday". A day already logged can still be corrected.
+    const joinedOn = (onBuild.respondedAt ?? onBuild.invitedAt).toISOString().slice(0, 10)
+    if (!existing && workDate.getTime() < Date.parse(joinedOn) - DAY_MINUTES * 60_000) {
+      throw new BadRequestError(
+        `You joined this build on ${joinedOn}. Time cannot be logged for days before that.`,
+      )
+    }
     // No new hours before a project is approved or while it is paused, the
     // same gate as filing bugs (owner decision, round 9 question 20). A day
     // already logged can still be corrected.
@@ -579,6 +596,14 @@ export async function logTime(
         build.project.status === ProjectStatus.PAUSED
           ? 'This project is paused, so new time cannot be logged until it resumes.'
           : 'This project has not started yet, so time cannot be logged until it is approved.',
+      )
+    }
+    // Nor while the tester's profile is not active, the same gate as bugs and test results
+    // (owner decision).
+    if (!existing && !profileActive) {
+      throw new ForbiddenError(
+        'Your tester profile is not active, so new time cannot be logged until it is. ' +
+          'You can still correct a day you already logged. To ask about your profile, contact support.',
       )
     }
 

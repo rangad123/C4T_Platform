@@ -37,7 +37,7 @@ const CAN_REPORT: readonly string[] = ['ACCEPTED', 'ACTIVE']
 interface Assignment {
   status: string
   /** Which build THIS row is for — a tester can hold one row per build now. */
-  build: { id: string; name: string }
+  build: { id: string; name: string; status: string }
   project: {
     id: string
     reference: string
@@ -82,11 +82,16 @@ export default async function NewTesterBugPage({
   const assignments = await serverFetchOrNull<readonly Assignment[]>('projects/my-assignments', {
     query: { status: CAN_REPORT.join(','), limit: 100 },
   })
-  const reportable = (assignments ?? []).filter(
+  const onOpenProject = (assignments ?? []).filter(
     (a) =>
       CAN_REPORT.includes(a.status) &&
       a.project !== null &&
       OPEN_TO_REPORTS.includes(a.project.status),
+  )
+  // A closed build takes no new bugs (`assertBuildOpen` in the API).
+  const reportable = onOpenProject.filter((a) => a.build.status !== 'CLOSED')
+  const buildClosed = onOpenProject.some(
+    (a) => a.build.status === 'CLOSED' && a.build.id === params.buildId,
   )
 
   /**
@@ -200,6 +205,17 @@ export default async function NewTesterBugPage({
             icon="alert-triangle"
             title="Your projects could not be loaded"
             description="Refresh in a moment. Nothing has been filed."
+          />
+        ) : buildClosed ? (
+          <EmptyState
+            icon="clipboard-check"
+            title="This build is closed"
+            description="It takes no new bugs. If you still have something to report, message the project team."
+            action={
+              <Button href="/app/tester/communication" variant="primary">
+                Message the team
+              </Button>
+            }
           />
         ) : reportable.length === 0 ? (
           <EmptyState

@@ -160,6 +160,8 @@ export class DeviceTask {
                 ...(dev.emulatorOnly ? { emulatorOnly: true } : {}),
                 ...(dev.realPhone === false ? { noRealPhone: true } : {}),
                 ...(dev.removeInstalledApp ? { removeInstalledApp: true } : {}),
+                ...(dev.cleanStart ? { cleanStart: true } : {}),
+                ...(dev.grantPermissions ? { grantPermissions: dev.grantPermissions } : {}),
                 maxActions: dev.maxActions,
                 maxMinutes: dev.totalMinutes,
                 signal: this.abort.signal,

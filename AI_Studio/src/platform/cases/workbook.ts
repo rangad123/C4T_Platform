@@ -14,7 +14,8 @@
  * Steps are written for every case (sheet item 32), one per line as `n. action => expected` (read back by src/engine/manual/workbook-import.ts
  * stepsFromCell), or the action alone when it has no expected result. Preconditions and expected results are one per line. Test data is
  * one value per line as `Kind: field = value`, a value that cannot be known written as MISSING (sheet item 31); Check is what the check
- * after generation flagged (case-outcome.ts caseFlags) and the case it may be the same as. The Import reads neither of the last two.
+ * after generation flagged (cases/outcome.ts caseFlags) and the case it may be the same as. The Import reads neither of the last two. Rows
+ * are in the order of their numbers, so TC-003-2 is next to TC-003.
  *
  * Safety comes from the writer (src/shared/xlsx.ts `buildXlsx`): every cell is an inline string, so a value that starts with
  * = + - @ is shown as typed and never runs as a formula; text is XML-escaped, characters XML cannot carry are dropped and a cell longer
@@ -24,7 +25,7 @@
  * there are than the Import takes.
  */
 import type { ManualCase } from "../../engine/manual/cases.js";
-import { maybeSameLine, type CaseOutcome, type CaseOutcomeCase } from "./outcome-types.js";
+import { byNumber, maybeSameLine, type CaseOutcome, type CaseOutcomeCase } from "./outcome-types.js";
 import { buildXlsx, type XlsxSheet } from "../../shared/xlsx.js";
 import { REF_PATTERN, refKey } from "./requirement-store.js";
 // The most test case rows a code project's Import reads: the reader's own limit, so the note below and the Import never disagree.
@@ -102,7 +103,10 @@ function sheet(name: (typeof CASE_WORKBOOK_SHEETS)[number], rows: string[][], wi
 
 /** The outcome as the three-sheet .xlsx of SPEC R9. `titles`: the project's requirement titles by refKey, for the Requirement cell. */
 export function buildCaseWorkbook(o: CaseOutcome, titles: ReadonlyMap<string, string> = new Map()): Uint8Array {
-    const cases = o.cases.slice(0, ROW_MAX - 2).map((c) => [c.id, c.title, word(c.type), word(c.priority), c.page, lines(c.preconditions), stepsCell(c), lines(c.expected), requirementCell(c.requirement, titles), dataCell(c), lines([...(c.flags ?? []), maybeSameLine(c, 10)])]);
+    const here = new Set(o.cases.map((c) => c.id));
+    // One run's workbook can name a case that only another run wrote.
+    const alike = (c: CaseOutcomeCase) => maybeSameLine({ maybeSame: c.maybeSame?.map((id) => (here.has(id) ? id : `${id} (from another run)`)) }, 10);
+    const cases = [...o.cases].sort(byNumber).slice(0, ROW_MAX - 2).map((c) => [c.id, c.title, word(c.type), word(c.priority), c.page, lines(c.preconditions), stepsCell(c), lines(c.expected), requirementCell(c.requirement, titles), dataCell(c), lines([...(c.flags ?? []), alike(c)])]);
     if (o.cases.length > CASE_IMPORT_MAX_ROWS) cases.push([tooManyCasesNote(o.cases.length), "", "", "", "", "", "", "", "", "", ""]);
     const pages = o.pages.map((p) => [p.path, p.url, p.purpose]);
     const pagePaths = new Set(o.pages.map((p) => p.path));

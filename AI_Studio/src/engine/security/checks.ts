@@ -30,6 +30,8 @@ import * as tls from "node:tls";
 
 /** First words of every security failure; securityFinding keys on it. */
 export const SECURITY_FAILURE_PREFIX = "Security check failed:";
+/** First words of the note a passing check keeps for what is worth knowing and no hole. */
+export const SECURITY_NOTE_PREFIX = "Worth knowing: ";
 
 export const SECURITY_CHECKS = ["securityHeaders", "cookieFlags", "corsPolicy", "noExposedFiles", "noInfoDisclosure", "tlsCertificate", "openRedirect"] as const;
 export type SecurityCheck = (typeof SECURITY_CHECKS)[number];
@@ -107,6 +109,7 @@ export const LISTING_PATHS = ["/uploads/", "/files/", "/backup/", "/images/", "/
 export const SECURITY_HELPER_SOURCE = String.raw`const SEC_PREFIX = ${JSON.stringify(SECURITY_FAILURE_PREFIX)};
 const SEC_MAX_LINES = ${SECURITY_MAX_LINES};
 const SEC_MAX_CHARS = ${SECURITY_MAX_CHARS};
+const SEC_NOTE = ${JSON.stringify(SECURITY_NOTE_PREFIX)};
 const SEC_PROBE_ORIGIN = ${JSON.stringify(PROBE_ORIGIN)};
 const SEC_PROBE_REDIRECT_HOST = ${JSON.stringify(new URL(PROBE_REDIRECT).hostname)};
 
@@ -224,7 +227,7 @@ function secHeld(cookies, url) {
         .map((c) => c.name + "=1; Path=" + (c.path || "/") + (c.httpOnly ? "; HttpOnly" : "") + (c.secure ? "; Secure" : "") + (c.sameSite ? "; SameSite=" + c.sameSite : ""));
 }
 
-function secCors(calls) {
+async function secCors(calls, attach) {
     const lines = [];
     const allowOf = (c) => String(c.headers["access-control-allow-origin"] || "").trim();
     const credsOf = (c) => String(c.headers["access-control-allow-credentials"] || "").trim().toLowerCase() === "true";
@@ -244,6 +247,8 @@ function secCors(calls) {
         else if (sent !== "null" && allow === sent) lines.push("- [low] " + where + " echoes back any Origin in Access-Control-Allow-Origin. Allow only known origins.");
     }
     if (lines.length === 0) return;
+    // Worth knowing and no hole: a test keeps it as a note and passes. Without attach (the security assessment) it is returned as its info line.
+    if (attach && lines.every((l) => l.startsWith("- [info] "))) return attach("notes", JSON.stringify(lines.map((l) => SEC_NOTE + l.slice(9))));
     secFail(secPlural(lines.length, "permissive cross-origin (CORS) setting"), lines);
 }
 
@@ -346,16 +351,35 @@ async function secTls(calls, expected) {
     secFail(secPlural(lines.length, "problem") + " with the HTTPS certificate", lines);
 }
 
-/** Run one security check over every response received so far. Throws "<prefix> ..." when it fails. */
-async function secAssert(calls, check, expected) {
+/** Run one security check over every response received so far. Throws "<prefix> ..." when it fails; attach(name, json) keeps a note. */
+async function secAssert(calls, check, expected, attach) {
     if (check === "securityHeaders") return secHeaders(calls, expected);
     if (check === "cookieFlags") return secCookies(calls, expected);
-    if (check === "corsPolicy") return secCors(calls);
+    if (check === "corsPolicy") return secCors(calls, attach);
     if (check === "noExposedFiles") return secExposed(calls);
     if (check === "noInfoDisclosure") return secDisclosure(calls);
     if (check === "tlsCertificate") return secTls(calls, expected);
     if (check === "openRedirect") return secRedirect(calls);
     throw new Error("Unknown security check: " + check);
+}
+`;
+
+/** An app's own placeholder for a secret it did not send ("********"); a value masked in part ("****1234") is none. */
+export const PLACEHOLDER = /^[*•·xX.\-]{3,}$/;
+
+/** Pasted into the scripts that check a leaked field again (functional.ts sensitiveFieldSpecs). */
+export const HELD_HELPER_SOURCE = String.raw`/**
+ * The type of what a field still holds; "undefined" when that is nothing: no field, null, "", true/false or a full mask.
+ * A list position in the path means every record of the list, whose order may differ between two reads.
+ */
+function heldType(v, path) {
+    if (path.length === 0) {
+        const empty = v === null || v === undefined || typeof v === "boolean" || (typeof v === "string" && (v.trim() === "" || ${PLACEHOLDER}.test(v.trim())));
+        return empty ? "undefined" : Array.isArray(v) ? "array" : typeof v;
+    }
+    if (v === null || typeof v !== "object") return "undefined";
+    const inside = Array.isArray(v) && /^\d+$/.test(path[0]) ? v : [v[path[0]]];
+    return inside.map((x) => heldType(x, path.slice(1))).find((t) => t !== "undefined") || "undefined";
 }
 `;
 
@@ -374,7 +398,7 @@ export interface SecurityCall {
 }
 
 export interface SecurityRuntime {
-    secAssert(calls: SecurityCall[], check: SecurityCheck, expected?: string | number): Promise<void>;
+    secAssert(calls: SecurityCall[], check: SecurityCheck, expected?: string | number, attach?: (name: string, body: string) => Promise<void> | void): Promise<void>;
     secHeld(cookies: Array<{ name: string; domain: string; path: string; httpOnly: boolean; secure: boolean; sameSite: string }>, url: string): string[];
     secCertLines(info: { cert: Partial<tls.PeerCertificate> & { valid_to: string }; authError?: { code?: string; message?: string } }, host: string, now: number, warnDays: number): string[];
 }

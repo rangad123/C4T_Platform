@@ -51,9 +51,11 @@ hrEmployeeLeavesRouter.post(
       req.hrEmployee!.id,
       req.body.status,
     )
+    // The service lets only a sole administrator decide their own leave.
+    const selfApproval = param(req, 'id') === req.hrEmployee!.id
     await recordHrAudit({
       req,
-      action: 'hr.leave_request.decided',
+      action: selfApproval ? 'hr.leave_request.self_approved' : 'hr.leave_request.decided',
       entityType: 'HrLeaveRequest',
       entityId: request.id,
       after: { status: request.status },
@@ -74,7 +76,10 @@ hrEmployeeLeavesRouter.post(
     )
     await recordHrAudit({
       req,
-      action: 'hr.leave_request.cancelled',
+      action:
+        param(req, 'id') === req.hrEmployee!.id
+          ? 'hr.leave_request.self_cancelled'
+          : 'hr.leave_request.cancelled',
       entityType: 'HrLeaveRequest',
       entityId: request.id,
       after: { status: request.status },

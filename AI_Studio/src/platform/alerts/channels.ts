@@ -28,6 +28,8 @@ export type NoticeEvent = (typeof NOTICE_EVENTS)[number];
 export const DEFAULT_EVENTS: AlertEvent[] = ALERT_EVENTS.filter((e) => e !== "api_breaking_change" && !(NOTICE_EVENTS as readonly string[]).includes(e));
 /** Not derived from a run's test results: sent by `notifyApiDrift` when the live API changed shape between two runs. */
 export const API_DRIFT_EVENT: AlertEvent = "api_breaking_change";
+/** What a message about a scheduled Localization run's new findings calls itself (`notifyNewFindings`): not an event to choose. */
+const NEW_FINDINGS = "new_findings";
 export const CHANNEL_KINDS = ["webhook", "slack", "teams", "email"] as const;
 export type ChannelKind = (typeof CHANNEL_KINDS)[number];
 
@@ -693,34 +695,50 @@ export class AlertService {
      * text is masked first (shared/redact-text.ts): a finding's title or a reason can quote what the application showed.
      */
     async notifyEvent(subject: AlertSubject, n: { event: NoticeEvent; summary: string; items?: Array<{ title: string; reason?: string }>; link?: string }): Promise<SentAlert[]> {
-        const { store } = this.deps;
-        const summary = redactText(n.summary, 500);
-        const items = (n.items ?? []).slice(0, 10).map((i) => ({ title: redactText(i.title, 200), ...(i.reason ? { reason: redactText(i.reason, 300) } : {}) }));
-        const link = n.link ?? subject.link;
-        const title = `${TITLE[n.event]}: ${subject.project.name}`;
         const sent: SentAlert[] = [];
-        for (const ch of store.list(subject.project.id)) {
+        for (const ch of this.deps.store.list(subject.project.id)) {
             if (!ch.enabled || !ch.events.includes(n.event)) continue;
-            const result = await this.send(
-                ch,
-                {
-                    slack: () => ({
-                        text: summary,
-                        blocks: [
-                            { type: "header", text: { type: "plain_text", text: title.slice(0, 150) } },
-                            { type: "section", text: { type: "mrkdwn", text: [esc(summary), ...items.map((i) => `• ${esc(i.title)}${i.reason ? `: ${esc(i.reason)}` : ""}`)].join("\n") } },
-                            { type: "actions", elements: [{ type: "button", text: { type: "plain_text", text: "Open project" }, url: link }] },
-                        ],
-                    }),
-                    webhook: () => ({ event: n.event, events: [n.event], test: false, sentAt: nowIso(), project: subject.project, link, summary, run: null, newlyFailing: [], recovered: [], flaky: [], findings: items, error: null }),
-                    content: () => ({ title, headline: summary, subjectDetail: "", facts: [], findingsHeading: items.length ? "Details" : "", findings: items, link }),
-                },
-                this.deps.delivery,
-            );
-            store.log({ projectId: subject.project.id, channelId: ch.id, channelName: ch.name, channelKind: ch.kind, event: n.event, jobId: null, status: result.ok ? "sent" : "failed", httpStatus: result.status ?? null, attempts: result.attempts, error: result.error ?? null, summary });
-            sent.push({ channelId: ch.id, events: [n.event], ok: result.ok });
+            sent.push({ channelId: ch.id, events: [n.event], ok: await this.notice(ch, subject, { ...n, title: TITLE[n.event] }) });
         }
         return sent;
+    }
+
+    /**
+     * What a scheduled Localization run found that the runs before it had not: it makes no test, so no run event says it. One message to
+     * every channel that hears about runs with problems (`run_failed`), with the findings from the channel's minimum severity up.
+     */
+    async notifyNewFindings(subject: AlertSubject, jobId: string, findings: ReadonlyArray<{ title: string; severity: Severity }>): Promise<void> {
+        for (const ch of this.deps.store.list(subject.project.id)) {
+            const items = findings.filter((f) => severityAtLeast(f.severity, ch.minSeverity ?? this.deps.config.ALERT_MIN_SEVERITY));
+            if (!ch.enabled || !ch.events.includes("run_failed") || !items.length) continue;
+            await this.notice(ch, subject, { event: NEW_FINDINGS, title: "New findings to review", summary: `${subject.project.name}: the scheduled localization run has ${plural(items.length, "new finding")} to review.`, items, jobId });
+        }
+    }
+
+    /** One notice to one channel, its texts masked, and its line in the alert log; whether it was delivered. */
+    private async notice(ch: AlertChannel, subject: AlertSubject, n: { event: string; title: string; summary: string; items?: ReadonlyArray<{ title: string; reason?: string; severity?: Severity }>; link?: string; jobId?: string }): Promise<boolean> {
+        const summary = redactText(n.summary, 500);
+        const items = (n.items ?? []).slice(0, 10).map((i) => ({ title: redactText(i.title, 200), ...(i.severity ? { severity: i.severity } : {}), ...(i.reason ? { reason: redactText(i.reason, 300) } : {}) }));
+        const link = n.link ?? subject.link;
+        const title = `${n.title}: ${subject.project.name}`;
+        const result = await this.send(
+            ch,
+            {
+                slack: () => ({
+                    text: summary,
+                    blocks: [
+                        { type: "header", text: { type: "plain_text", text: title.slice(0, 150) } },
+                        { type: "section", text: { type: "mrkdwn", text: [esc(summary), ...items.map((i) => `• ${esc(i.title)}${i.severity ? ` _(${i.severity})_` : ""}${i.reason ? `: ${esc(i.reason)}` : ""}`)].join("\n") } },
+                        { type: "actions", elements: [{ type: "button", text: { type: "plain_text", text: "Open project" }, url: link }] },
+                    ],
+                }),
+                webhook: () => ({ event: n.event, events: [n.event], test: false, sentAt: nowIso(), project: subject.project, link, summary, run: null, newlyFailing: [], recovered: [], flaky: [], findings: items, error: null }),
+                content: () => ({ title, headline: summary, subjectDetail: "", facts: [], findingsHeading: items.length ? "Details" : "", findings: items, link }),
+            },
+            this.deps.delivery,
+        );
+        this.deps.store.log({ projectId: subject.project.id, channelId: ch.id, channelName: ch.name, channelKind: ch.kind, event: n.event, jobId: n.jobId ?? null, status: result.ok ? "sent" : "failed", httpStatus: result.status ?? null, attempts: result.attempts, error: result.error ?? null, summary });
+        return result.ok;
     }
 
     /** Send a harmless message and report exactly what the receiver answered. One attempt, so the answer is the real one. */

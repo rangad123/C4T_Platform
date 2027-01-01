@@ -3,7 +3,7 @@
  *  - r8-5: two bugs that share only a component (an area, or a path segment such as a locale "en") are not related; the component still
  *    counts next to other facts, and the AI may drop a related pair it calls a different defect (not one a person linked).
  *  - r8-6: the possible-duplicates count (tile and insight) counts open bugs only.
- *  - r9-8: with the duplicates option off, no duplicate count shows: dashboard tiles, insights, tabs and the report workbook.
+ *  - r9-8: with the duplicates option off, no duplicate count shows: dashboard tiles, tabs and the report workbook.
  * Scripted LlmClient, in-memory databases; screens rendered to HTML.
  */
 import { fileURLToPath } from "node:url";
@@ -136,7 +136,6 @@ describe("r8-6: possible duplicates count open bugs only", () => {
         const { db, store } = await project(["new", "duplicate", "duplicate", "new", "verified"], [[3, 2], [4, 5]]);
         const s = await store.summary("p");
         expect(s.tiles.duplicates).toBe(1);
-        expect(s.insights.duplicates).toBe(1);
         db.close();
     });
 });
@@ -146,7 +145,7 @@ describe("r9-8: with the duplicates option off, no duplicate count shows", () =>
     const file = fileURLToPath(new URL("../../../web/src/features/triage/TriagePage.tsx", import.meta.url));
     const summary = (duplicates: boolean) => ({
         tiles: { total: 3, critical: 0, high: 0, medium: 0, low: 0, duplicates: 2, awaitingApproval: 0 },
-        insights: { fixNow: 0, duplicates: 2, invalid: 0, deferred: 0, awaiting: 0 },
+        insights: { invalid: 0 },
         tabs: { all: 3, triaged: 0, needsReview: 0, duplicates: 2, critical: 0, defer: 0 },
         settings: settings(duplicates),
         can: { write: true, approve: true, run: true, export: true },

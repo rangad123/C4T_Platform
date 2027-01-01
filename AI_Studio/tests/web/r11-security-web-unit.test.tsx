@@ -12,15 +12,9 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { answers, closed } from "../fixtures/web-screen.js";
 
-const answers = new Map<string, unknown>();
-vi.mock("../../web/src/lib/hooks.js", () => ({
-    useFetch: (path: string | null) => {
-        const data = path === null ? undefined : [...answers].find(([k]) => path.startsWith(k))?.[1];
-        return { data, error: undefined, loading: path !== null && !data, reload: async () => {} };
-    },
-    useOnFinish: () => {},
-}));
+vi.mock("../../web/src/lib/hooks.js", () => import("../fixtures/web-screen.js"));
 const { view } = await import("../../web/src/features/agent-workspace/agents/security.js");
 
 const check = (x: Record<string, unknown>) => ({ testKey: "API-1", title: `Check ${x.testId}`, area: "headers", layer: "web", result: "passed", reason: null, finding: null, severity: null, problems: [], problemTitle: null, where: [], requested: ["GET /"], jobId: "j2", notAgain: null, dismissed: null, ...x });
@@ -44,15 +38,6 @@ const show = (checks: unknown[], findings: unknown[] = [], roles: unknown[] = []
     return renderToStaticMarkup(createElement(view.Outcome, { projectId: "p1" })).replaceAll("<!-- -->", "");
 };
 const count = (html: string, testId: string) => html.split(`data-testid="${testId}"`).length - 1;
-/** What a visitor reads before opening anything: every fold's content taken out. */
-const closed = (html: string) => {
-    let s = html;
-    for (let was = ""; was !== s; ) {
-        was = s;
-        s = s.replace(/<div class="inner[^"]*">(?:(?!<div\b|<\/div>)[\s\S])*<\/div>|<div\b(?![^>]*class="inner)[^>]*>((?:(?!<div\b|<\/div>)[\s\S])*)<\/div>/g, "$1");
-    }
-    return s.replace(/<[^>]+>/g, " ");
-};
 
 describe("the Security outcome", () => {
     beforeEach(() => answers.clear());

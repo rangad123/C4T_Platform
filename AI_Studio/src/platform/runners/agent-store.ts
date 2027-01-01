@@ -15,7 +15,7 @@
  * columns: everyone downloads the new runner from Settings, Your runner.
  */
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { AGENT_TOKEN_PREFIX, ENROLLMENT_CODE_PREFIX, FINAL_TASK_PHASES, type AgentPhase, type Capabilities, type TaskPhase } from "../../agent-protocol/schema.js";
+import { AGENT_TOKEN_PREFIX, ENROLLMENT_CODE_PREFIX, EXPLORE_AWAY_MS, FINAL_TASK_PHASES, type AgentPhase, type Capabilities, type TaskPhase } from "../../agent-protocol/schema.js";
 import type { Db } from "../db/db.js";
 import { ROLE_PERMISSIONS } from "../auth/permissions.js";
 
@@ -1228,7 +1228,8 @@ export class AgentStore {
     /**
      * Housekeeping that is safe to run from anywhere, any number of times:
      *  - a protocol-2 attempt not accepted in time goes back to the queue without using up an offer;
-     *  - a running task with no heartbeat past its lease goes back to the queue once; after that it fails (lost connection);
+     *  - a running task with no heartbeat past its lease goes back to the queue once; after that it fails (lost connection); an exploration
+     *    never goes back: it keeps its runner and attempt for EXPLORE_AWAY_MS more, so the runner can carry on, and then fails;
      *  - a task nobody picked up for 30 minutes fails (timed out); behind its owner's busy runner, 30 minutes from when it is free, 12 hours at most;
      *  - a task whose job is over (cancelled, or the worker is gone) is cancelled.
      * `changes` names every task it moved, so the caller can say so in the run's events.
@@ -1265,7 +1266,7 @@ export class AgentStore {
             }
             // A record task is never re-offered: a recording cannot move to another computer (adapter_id "record:<agentId>"); the same holds for a phone session ("device:<agentId>") and an exploration ("explore": its browser is on that computer).
             const requeued = move("requeued", "status = 'running' AND lease_until < ? AND offers < ? AND adapter_id NOT LIKE 'record:%' AND adapter_id NOT LIKE 'device:%' AND adapter_id <> 'explore'", [now, MAX_OFFERS], "status = 'queued', agent_id = NULL, lease_until = NULL, phase = 'queued', phase_ms = ?", [now]);
-            const lost = move("lost", "status = 'running' AND lease_until < ? AND (offers >= ? OR adapter_id LIKE 'record:%' OR adapter_id LIKE 'device:%' OR adapter_id = 'explore')", [now, MAX_OFFERS], "status = 'failed', error = 'The runner agent stopped responding while it was running these tests.', finished_ms = ?, lease_until = NULL, phase = 'lost_connection', phase_ms = ?", [now, now]);
+            const lost = move("lost", "status = 'running' AND ((adapter_id = 'explore' AND lease_until < ?) OR (adapter_id <> 'explore' AND lease_until < ? AND (offers >= ? OR adapter_id LIKE 'record:%' OR adapter_id LIKE 'device:%')))", [now - EXPLORE_AWAY_MS, now, MAX_OFFERS], "status = 'failed', error = 'The runner agent stopped responding while it was running these tests.', finished_ms = ?, lease_until = NULL, phase = 'lost_connection', phase_ms = ?", [now, now]);
             // Counted from when it last went into the queue (phase_ms, set by every re-queue), so a task re-offered after a long run still gets its wait.
             // While the owner's runner is busy (a task of theirs running, or one ended within QUEUE_MAX_MS) the task waits, as the run says, up to QUEUE_BUSY_MAX_MS.
             const stale = move(

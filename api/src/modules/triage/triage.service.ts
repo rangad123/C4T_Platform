@@ -655,7 +655,11 @@ export async function listIssues(
   }
   const orderBy: Prisma.TriageIssueOrderByWithRelationInput[] =
     sort === 'priority' || sort === 'severity'
-      ? [{ [sort]: { sort: q.order, nulls: 'last' } }, { lastReportedAt: 'desc' }]
+      ? // Both enums are declared worst first, so descending (worst first) is ascending here.
+        [
+          { [sort]: { sort: q.order === 'desc' ? 'asc' : 'desc', nulls: 'last' } },
+          { lastReportedAt: 'desc' },
+        ]
       : [{ [sort]: q.order }]
 
   if (q.severity || q.priority || q.category) {
@@ -1171,6 +1175,7 @@ async function assertAssignable(projectId: string, organisationId: string, assig
 }
 
 const DUPLICATE_NOTE = 'Linked to a triage issue as a duplicate.'
+const SEPARATED_NOTE = 'Separated from its triage issue, so no longer a duplicate.'
 
 export async function applyDecision(
   user: Express.AuthenticatedUser,
@@ -1230,6 +1235,8 @@ export async function applyDecision(
 
   const commentTargets: string[] = []
   let duplicateMoved: string | null = null // the moved bug's reference
+  // The separated report, when it stopped being a duplicate.
+  let separated = null as Parameters<typeof bugs.notifyStatusMoved>[0] | null
   const events: TriageEvent[] = [] // sent after the commit (PHASE_4_DESIGN §4.2 events 1, 5, 7)
 
   await withProjectLock(projectId, async (tx) => {
@@ -1486,6 +1493,28 @@ export async function applyDecision(
             },
           })
         }
+        // Nor does it stay marked a duplicate of a report it was just said to differ from.
+        const bug = await tx.bug.findUniqueOrThrow({
+          where: { id: d.bugId },
+          select: {
+            id: true,
+            reference: true,
+            reportedById: true,
+            projectId: true,
+            status: true,
+            duplicateOfId: true,
+          },
+        })
+        if (bug.status === 'DUPLICATE' && bug.duplicateOfId && rest.includes(bug.duplicateOfId)) {
+          await bugs.moveBugStatusInTx(tx, {
+            bugId: bug.id,
+            from: 'DUPLICATE',
+            to: 'NEW',
+            changedById: user.id,
+            note: SEPARATED_NOTE,
+          })
+          separated = { ...bug, organisationId: access.organisationId }
+        }
         await refreshDates(tx, issueId)
         break
       }
@@ -1615,6 +1644,11 @@ export async function applyDecision(
       user.id,
       DUPLICATE_NOTE,
     )
+  }
+
+  if (separated) {
+    await refreshTesterAggregates(separated.reportedById)
+    await bugs.notifyStatusMoved(separated, 'DUPLICATE', 'NEW', user.id, SEPARATED_NOTE)
   }
 
   // Request-info reaches each reporter as a normal (non-internal) bug comment,

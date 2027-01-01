@@ -1,6 +1,6 @@
 /**
  * The agent-specific part of each agent's report (CONTRACT.md §4, RQ-D): from that agent's own outcome (agent-outcomes/<agent>.ts) and
- * the report's evidence index (one agent, its runs only), the sections, findings, limitations, objective, key numbers and verdict that
+ * the report's evidence index (one agent, its runs only), the sections, findings, limitations, objective and verdict that
  * speak that agent's trade. The composer (compose.ts, RQ-C) adds the summary, scope, glossary and order. Pure: every fact comes from the
  * outcome, every citation from the index; nothing is invented, and nothing changes a finding's state, severity or confidence.
  */
@@ -21,7 +21,6 @@ export interface AgentSectionBuilder<T> {
     sections(o: T, ev: EvidenceIndex): ReportSection[];
     findings(o: T, ev: EvidenceIndex): ReportFinding[];
     limitations(o: T, ev: EvidenceIndex): Claim[];
-    metrics(o: T): Record<string, number>;
     verdict(o: T): Verdict;
     /** Its findings are already one per problem, so the report looks for no patterns among them (analysis.ts). */
     grouped?: boolean;

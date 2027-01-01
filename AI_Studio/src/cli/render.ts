@@ -1,7 +1,7 @@
 import { SEVERITIES } from "../engine/validation/severity.js";
 import { inert } from "../shared/markdown-inert.js";
 import { buildJunit } from "../platform/reports/junit.js";
-import { isQuarantinedFailure, meetsThreshold, SEVERITY_RANK, type CiReport, type CiTest } from "./model.js";
+import { isQuarantinedFailure, meetsThreshold, notABugTests, SEVERITY_RANK, type CiReport, type CiTest } from "./model.js";
 
 /** Hidden marker that identifies the one sticky pull-request comment of this tool. */
 export const COMMENT_MARKER = "<!-- ai-testing-platform:ci-report -->";
@@ -61,6 +61,12 @@ export function renderConsole(r: CiReport, evidenceFiles: string[]): string {
         for (const t of held.slice(0, 15)) L.push(`  [QUARANTINED] ${t.testId} ${t.title}: ${t.quarantine!.reason}`);
         if (held.length > 15) L.push(`  …and ${held.length - 15} more (see the report files).`);
     }
+    const ruledOut = notABugTests(r.tests);
+    if (ruledOut.length) {
+        L.push("", "Counted as passed (a person marked the problem not a bug):");
+        for (const t of ruledOut.slice(0, 15)) L.push(`  [NOT A BUG] ${t.testId} ${t.title}: ${oneLine(t.notABug!.reason, 300)}`);
+        if (ruledOut.length > 15) L.push(`  …and ${ruledOut.length - 15} more (see the report files).`);
+    }
     if (evidenceFiles.length) L.push("", `Evidence saved: ${evidenceFiles.length} file(s)`);
     L.push("");
     if (r.gate.passed) L.push(`Gate: passed (fail-on ${r.gate.failOn}${r.gate.failOnFailedValidation ? ", failed validations count" : ""}).`);
@@ -103,6 +109,13 @@ export function renderMarkdown(r: CiReport, opts: { comment?: boolean } = {}): s
         if (held.length > 20) M.push("", `…and ${held.length - 20} more.`);
         M.push("");
     }
+    const ruledOut = notABugTests(r.tests);
+    if (ruledOut.length) {
+        M.push("### Marked not a bug, counted as passed", "", "| Test | Reason |", "| --- | --- |");
+        for (const t of ruledOut.slice(0, 20)) M.push(`| ${t.link ? `[${t.testId}](${t.link})` : t.testId} ${cell(t.title)} | ${cell(t.notABug!.reason)} |`);
+        if (ruledOut.length > 20) M.push("", `…and ${ruledOut.length - 20} more.`);
+        M.push("");
+    }
     M.push(`<sub>Target ${r.target} · ${r.mode} · ${secs(r.durationMs)} · ${r.generatedAt}</sub>`);
     return M.join("\n") + "\n";
 }
@@ -133,6 +146,7 @@ export function renderJunit(r: CiReport): string {
             ...(t.heldBack && !t.quarantine && r.gate.failOnFailedValidation ? { held: t.reason ?? "Held back: not run." } : {}),
             ...(t.outcome === "finding" && !meetsThreshold(t.severity ?? "medium", r.gate.failOn) ? { belowGate: `${t.severity ?? "medium"} finding below --fail-on ${r.gate.failOn}: ${t.reason ?? ""}` } : {}),
             ...(t.outcome === "failed" && !r.gate.failOnFailedValidation ? { belowGate: `Could not be validated; --no-fail-on-failed-validation lets it through: ${t.reason ?? ""}` } : {}),
+            ...(t.outcome === "passed" && t.notABug ? { notABug: t.notABug.reason } : {}),
             ...(t.quarantine ? { quarantine: { reason: t.quarantine.reason } } : {}),
         })),
     );
@@ -239,7 +253,7 @@ export function renderHtml(r: CiReport): string {
                   })
                   .join("")}`;
     const rows = r.tests
-        .map((t) => `<tr><td>${esc(t.testId)}</td><td>${esc(t.title)}</td><td>${esc(t.suite)}</td><td class="o-${t.outcome}">${{ passed: "Passed", finding: `Finding${t.severity ? ` (${t.severity})` : ""}`, failed: "Could not validate", not_run: "Not run" }[t.outcome]}${t.quarantine ? " (quarantined)" : ""}</td><td>${t.outcome === "not_run" ? "" : esc(secs(t.durationMs))}</td></tr>`)
+        .map((t) => `<tr><td>${esc(t.testId)}</td><td>${esc(t.title)}</td><td>${esc(t.suite)}</td><td class="o-${t.outcome}">${{ passed: "Passed", finding: `Finding${t.severity ? ` (${t.severity})` : ""}`, failed: "Could not validate", not_run: "Not run" }[t.outcome]}${t.quarantine ? " (quarantined)" : ""}${t.outcome === "passed" && t.notABug ? ` (marked not a bug: ${esc(oneLine(t.notABug.reason))})` : ""}</td><td>${t.outcome === "not_run" ? "" : esc(secs(t.durationMs))}</td></tr>`)
         .join("");
     return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

@@ -4,6 +4,7 @@
  *   - a sign-in page whose ad script loads reCAPTCHA's hidden frame, with blocked stylesheets and console errors, and a step whose field
  *     is ambiguous: the test needs fixing (no captcha, no finding, no severity), for a generated test and for a code test;
  *   - a page that shows a reCAPTCHA widget: the captcha sentence, saying where it was seen, with no severity;
+ *   - an accessibility check that finished on that page keeps what it found; on a challenge page (the widget alone) it says captcha;
  *   - a check of what the page shows that fails: still a finding, with its severity.
  * Port 9850. Runs a browser: node scripts/with-lock.mjs browser -- npx vitest run tests/engine/identity/captcha-verdict.test.ts
  */
@@ -38,6 +39,8 @@ var f = document.createElement("iframe"); f.src = "/recaptcha/api2/aframe"; f.wi
 );
 // A form with a reCAPTCHA box as the widget draws it (304x78).
 const CONTACT = page("Contact", `<h1>Contact us</h1><form id="contact"><textarea></textarea><div class="g-recaptcha" data-sitekey="test" style="width:304px;height:78px"></div><button>Send</button></form>`);
+// A bot wall's page, answered in place of the page asked for: a form with the widget alone. Its unnamed link is not the application's fault.
+const WALL = page("One moment", `<h1>One moment</h1><a href="/x"></a><form id="challenge-form"><input type="hidden" name="r" value="1"><div class="g-recaptcha" data-sitekey="test" style="width:304px;height:78px"></div><button>Go on</button></form>`);
 const CART = page("Cart", `<h1>Cart</h1><p id="msg">2 items</p>`);
 
 let server: http.Server;
@@ -47,7 +50,7 @@ const config = loadConfig({ LLM_DETERMINISTIC_REPAIR: "false" });
 beforeAll(async () => {
     server = http.createServer((req, res) => {
         const p = new URL(req.url ?? "/", FIX).pathname;
-        const body = p === "/login" ? LOGIN : p === "/contact" ? CONTACT : p === "/cart" ? CART : p === "/recaptcha/api2/aframe" ? "<!doctype html><title>a</title>" : undefined;
+        const body = p === "/login" ? LOGIN : p === "/contact" ? CONTACT : p === "/cart" ? CART : p === "/wall" ? WALL : p === "/recaptcha/api2/aframe" ? "<!doctype html><title>a</title>" : undefined;
         res.writeHead(body ? 200 : 404, { "content-type": "text/html; charset=utf-8" });
         res.end(body ?? "not found");
     });
@@ -90,6 +93,8 @@ describe("the verdict of a failed web run", () => {
         const asCode = { ...login, testId: "WEB-900", title: "Login (code test)" };
         const contact = spec("Contact form", [{ action: "navigate", url: "/contact" }, { action: "assert", check: "visible", expected: "Message sent" }]);
         const cart = spec("Cart count", [{ action: "navigate", url: "/cart" }, { action: "assert", check: "text", locator: { by: "css", value: "#msg" }, expected: "3 items" }]);
+        const audited = spec("Contact page audit", [{ action: "navigate", url: "/contact" }, { action: "assert", check: "a11y", expected: "serious" }]);
+        const walled = spec("Walled page audit", [{ action: "navigate", url: "/wall" }, { action: "assert", check: "a11y", expected: "serious" }]);
         const code = renderWithAdapter(asCode, "playwright", { baseUrl: FIX });
         const ctx: EngineContext = { config, llm: blamesTheApp, emit: () => undefined };
         // This machine agrees to run code tests (as a runner started with --allow-custom-scripts does).
@@ -102,6 +107,8 @@ describe("the verdict of a failed web run", () => {
                 { spec: asCode, framework: "playwright", custom: { filename: code.filename, content: code.content } },
                 { spec: contact, framework: "playwright", scenario },
                 { spec: cart, framework: "playwright", scenario },
+                { spec: audited, framework: "playwright", scenario },
+                { spec: walled, framework: "playwright", scenario },
             ],
             { async onAttempt() {}, async onFinal() {} },
         );
@@ -119,6 +126,10 @@ describe("the verdict of a failed web run", () => {
         expect(c.status).toBe("NEEDS_REVIEW");
         expect(c.reason).toBe('This page has a captcha (reCAPTCHA) at /contact; use a saved session or ask the site to turn it off for tests. Seen: a visible reCAPTCHA widget (304×78) inside the form "contact".');
         expect(assessSeverity(c.spec, c.status, c.reason)).toBeUndefined();
+
+        expect(by(audited).status).toBe("NEEDS_REVIEW");
+        expect(by(audited).reason).toMatch(/^Accessibility .*label/s);
+        expect(by(walled).reason).toMatch(/^This page has a captcha \(reCAPTCHA\) at \/wall/);
 
         const f = by(cart);
         expect(f.status, f.reason).toBe("NEEDS_REVIEW");

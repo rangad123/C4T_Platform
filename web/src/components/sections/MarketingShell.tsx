@@ -42,7 +42,9 @@ export function MarketingShell({ children }: { children: ReactNode }) {
       <SkipLink />
       <TopNav items={NAV} />
       <main id="main">{children}</main>
-      <Footer columns={FOOTER_COLUMNS} />
+      {/* No newsletter form until a subscription has somewhere to go: without one, "Subscribe"
+          saved nothing and put the visitor's email in the page address. */}
+      <Footer columns={FOOTER_COLUMNS} newsletter={false} />
 
       {/* Both gate themselves on the client. They deliberately do NOT read the
           cookie here: `cookies()` in this component opted every page on the site

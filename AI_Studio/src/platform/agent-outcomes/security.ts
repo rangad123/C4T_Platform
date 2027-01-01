@@ -21,7 +21,9 @@ import { reproduction } from "../../engine/findings/classify.js";
 import { worstTag } from "../../engine/health/checks.js";
 import { STATE_LABEL, type FindingState } from "../../engine/findings/lifecycle.js";
 import { accessFinding, parseAccessReason } from "../../engine/identity/access.js";
+import { SECURITY_NOTE_PREFIX } from "../../engine/security/checks.js";
 import { securityFinding } from "../../engine/security/specs.js";
+import { SEVERITIES, severityRank } from "../../engine/validation/severity.js";
 import { describeStepWithData } from "../../engine/spec/schema.js";
 import type { ScriptRun } from "../../engine/validation/runner.js";
 import { redactText } from "../../shared/redact-text.js";
@@ -30,99 +32,18 @@ import { CandidateFindingStore, type CandidateFindingRecord } from "../findings/
 import type { Row } from "../db/db.js";
 import { fromCandidate } from "../findings/adapters.js";
 import type { TestRow } from "../repo.js";
-import { dismissedTests } from "./accessibility.js";
-import { counted, type AgentOutcomeCtx, type AgentOutcomeModule } from "./types.js";
+import { foundMoreSince } from "../findings/dismissed.js";
+import { dismissedTests } from "./dismissed.js";
+import { checkOfFinding, isStateful, splitProblem, type CheckResult, type SecurityArea, type SecurityCheckItem, type SecurityFindingItem, type SecurityOutcome, type SecurityProblem, type Severity } from "./security-words.js";
+import { counted, type AgentOutcomeCtx, type WorkspaceOutcomeModule } from "./types.js";
 
-/** behaviour: the checks a test's writing made from what the application did (orchestrator.ts meta security "functional"): a sign-in
- *  secret in an API answer, typed markup stored and shown again, a stated sign-in limit. Judged like access: they depend on the data. */
-export type SecurityArea = "access" | "headers" | "exposure" | "behaviour";
-export type CheckResult = "passed" | "problem" | "could-not-check" | "not-run";
-export type Severity = "critical" | "high" | "medium" | "low";
-
-export interface SecurityProblem {
-    /** Null for what is worth knowing and no hole (the check's "info" lines): listed, not counted by severity. */
-    severity: Severity | null;
-    /** The problem in plain words; `text` is the check's own sentence and its fix. */
-    title: string;
-    text: string;
-    /** The addresses or cookies it was seen on; empty when the check's message does not say (it asked for several addresses). */
-    where: string[];
-}
-
-export interface SecurityCheckItem {
-    testId: string;
-    testKey: string;
-    title: string;
-    area: SecurityArea;
-    /** What it checks: an API call (an access check of the API), or a page and the site's answers. */
-    layer: "api" | "web";
-    result: CheckResult;
-    /** Why it found a problem or could not check, in the run's words. */
-    reason: string | null;
-    /** The finding its problem became: its state in words, `verified` when it is one of `findings`. */
-    finding: { id: string; state: FindingState; label: string; verified: boolean; firstJobId?: string | null; lastJobId?: string | null } | null;
-    /** The worst of its problems; an access problem's from its finding, else its message. Null unless it found a problem. */
-    severity: Severity | null;
-    /** A rule-based check's problems (what came back); empty for an access or behaviour check. */
-    problems: SecurityProblem[];
-    /** An access or behaviour check's failure in plain words (its title says what should be true); null unless it found a problem. */
-    problemTitle: string | null;
-    /** An access or behaviour check's own address, when its title names one. */
-    where: string[];
-    /** Why the newest run could not check it again, when `result` is an older run's; null when it is the newest one's. */
-    notAgain: string | null;
-    /** What it requested, as "GET /path". */
-    requested: string[];
-    /** A page check that depends on the data (stored markup): its own steps, the only way to see it again before it is verified. */
-    steps?: string[];
-    /** The newest of the agent's runs that made or ran it: its link opens that run. */
-    jobId: string | null;
-    /** A problem a person marked "not a bug": who said so and why. It is listed and never counted. */
-    dismissed: string | null;
-}
-
-export interface SecurityFindingItem {
-    id: string;
-    testId: string;
-    testKey: string;
-    title: string;
-    area: SecurityArea;
-    state: FindingState;
-    label: string;
-    severity: string | null;
-    expected: string;
-    observed: string;
-    /** How to see it again: the check's steps in its own words. */
-    steps: string[];
-    /** Verification replays that failed the same way, of all of them. */
-    reproduced: { same: number; of: number };
-    firstSeenAt: string;
-    /** The runs that found it first and last (for the report's evidence scope). */
-    firstJobId?: string | null;
-    lastJobId?: string | null;
-}
-
-export interface SecurityOutcome {
-    runs: number;
-    checks: SecurityCheckItem[];
-    findings: SecurityFindingItem[];
-    /** Rule-based problems and verified access findings by severity; access problems not verified yet apart. */
-    counts: Record<Severity, number> & { notVerified: number };
-}
+export * from "./security-words.js";
 
 /**
  * Verified, for every agent: confirmed (by the engine at high confidence, or a person), then classified and reported
  * (engine/findings/lifecycle.ts). Reproduced alone is not yet.
  */
 export const VERIFIED_STATES: readonly FindingState[] = ["confirmed", "classified", "reported"];
-/**
- * Access and behaviour problems depend on the accounts' and data's state, so they count once a replay verifies them; headers and exposed
- * files are judged by fixed rules, so what they find is a fact at once (the report's `ruleBased`).
- */
-export const isStateful = (area: SecurityArea) => area === "access" || area === "behaviour";
-const SEVERITIES: readonly Severity[] = ["critical", "high", "medium", "low"];
-const rankOf = (s: Severity | null) => (s ? SEVERITIES.indexOf(s) : SEVERITIES.length);
-
 /**
  * The expectation as a person states it: without the engine's settings the access check appends ("… ({"api":true,…})") or an empty
  * "(undefined)" source; the raw text stays on the finding.
@@ -157,12 +78,6 @@ export function problemTitle(text: string): string {
     return text.split(/ \(|, (?:so|which) |\.(?:\s|$)/)[0]!;
 }
 
-/** "X is missing, so Y. Add Z." → what is wrong and why, and the fix the check states. */
-export function splitProblem(text: string): { what: string; fix: string | null } {
-    const parts = text.split(/(?<=\.)\s+(?=[A-Z])/);
-    return parts.length > 1 ? { what: parts[0]!, fix: parts.slice(1).join(" ") } : { what: text, fix: null };
-}
-
 const addressOf = (request: string) => request.replace(/^[A-Z]+ /, "").replace(/ with Origin: .*$/, "");
 
 /** Where a line's problem was seen: what the line names, else the one address the check asked for. The certificate is the whole site's. */
@@ -185,13 +100,13 @@ function problemsOf(reason: string, requested: readonly string[]): SecurityProbl
         const { what, fix } = splitProblem(text);
         const title = problemTitle(text);
         const p = out.get(title) ?? { severity, whats: [], fixes: [], where: [] };
-        if (rankOf(severity) < rankOf(p.severity)) p.severity = severity;
+        if (severityRank(severity) < severityRank(p.severity)) p.severity = severity;
         if (!p.whats.includes(what)) p.whats.push(what);
         if (fix && !p.fixes.includes(fix)) p.fixes.push(fix);
         for (const w of whereOf(text, requested)) if (!p.where.includes(w)) p.where.push(w);
         out.set(title, p);
     }
-    return [...out].map(([title, p]) => ({ title, severity: p.severity, where: p.where, text: [p.whats.length > 1 ? `${p.whats.map((w) => w.replace(/\.$/, "")).join("; ")}.` : p.whats[0]!, ...p.fixes].join(" ") })).sort((a, b) => rankOf(a.severity) - rankOf(b.severity));
+    return [...out].map(([title, p]) => ({ title, severity: p.severity, where: p.where, text: [p.whats.length > 1 ? `${p.whats.map((w) => w.replace(/\.$/, "")).join("; ")}.` : p.whats[0]!, ...p.fixes].join(" ") })).sort((a, b) => severityRank(a.severity) - severityRank(b.severity));
 }
 
 /** An access or behaviour check's failure, from its title (engine/identity/access.ts, engine/security/functional.ts) and what the run said. */
@@ -276,10 +191,9 @@ interface Judged {
     reason: string | null;
     jobId: string | null;
 }
+/** What a passing check kept as worth knowing (engine/security/checks.ts secCors). */
+const noteOf = (reason: string | null) => redactText((reason ?? "").split("\n").filter((l) => l.startsWith(SECURITY_NOTE_PREFIX)).join("\n"), 1500) || null;
 const stepsOf = (t: TestRow) => t.spec.steps.map((s) => redactText(describeStepWithData(s), 300));
-
-/** The check a finding belongs to: an older run's test may have found it. */
-export const checkOfFinding = (o: Pick<SecurityOutcome, "checks">, f: { id: string; testId: string }): SecurityCheckItem | undefined => o.checks.find((c) => c.finding?.id === f.id || c.testId === f.testId);
 
 /** The outcome over these runs; with `run`, that one run's part, each check as that run found it. */
 async function securityOutcome(ctx: AgentOutcomeCtx, runIds: readonly string[], run?: string): Promise<SecurityOutcome> {
@@ -298,7 +212,7 @@ async function securityOutcome(ctx: AgentOutcomeCtx, runIds: readonly string[], 
     for (const t of tests) {
         const own = run ? resultInRun(p, t, run) : undefined;
         const result = own?.result ?? RESULT[t.validationStatus] ?? "not-run";
-        const reason = own ? own.reason : result === "problem" || result === "could-not-check" ? redactText(t.validationReason ?? "", 1500) || null : null;
+        const reason = own ? own.reason : result === "problem" || result === "could-not-check" ? redactText(t.validationReason ?? "", 1500) || null : result === "passed" ? noteOf(t.validationReason) : null;
         const jobId = runIds.find((r) => r === t.jobId || ranIn.has(`${r} ${t.id}`)) ?? null;
         const key = `${t.kind} ${t.title}`;
         sameCheck.set(key, [...(sameCheck.get(key) ?? []), { t, result, reason, jobId }]);
@@ -312,7 +226,9 @@ async function securityOutcome(ctx: AgentOutcomeCtx, runIds: readonly string[], 
         const stateful = isStateful(area);
         const verifiedOf = (m: Judged) => VERIFIED_STATES.includes(findingOf.get(m.t.id)?.state as FindingState);
         // A person's verdict outranks the verification state, and holds for the same answer in a later run, unless that one was confirmed.
-        const dismissed = result !== "problem" ? null : (notABug.get(t.id) ?? (verifiedOf(shown) ? null : (made.map((m) => (reason && m.reason === reason ? notABug.get(m.t.id) : undefined)).find(Boolean) ?? null)));
+        // It ends when the check finds a problem they had not seen.
+        const answerOn = (m: Judged) => (notABug.has(m.t.id) && !foundMoreSince(p.repo.db, m.t.id, m.reason) ? notABug.get(m.t.id) : undefined);
+        const dismissed = result !== "problem" ? null : (answerOn(shown) ?? (verifiedOf(shown) ? null : (made.map((m) => (reason && m.reason === reason ? answerOn(m) : undefined)).find(Boolean) ?? null)));
         // A confirmed access or behaviour finding stays open until a person closes it, whichever run's test it was found by.
         const holder = stateful && !dismissed ? (made.find(verifiedOf) ?? shown) : shown;
         const f = findingOf.get(holder.t.id);
@@ -370,7 +286,7 @@ async function securityOutcome(ctx: AgentOutcomeCtx, runIds: readonly string[], 
     return { runs: runIds.length, checks, findings, counts };
 }
 
-export const outcome: AgentOutcomeModule<SecurityOutcome> = {
+export const outcome: WorkspaceOutcomeModule<SecurityOutcome> = {
     outcome: (ctx) => securityOutcome(ctx, ctx.runs.map((j) => j.id)),
     runOutcome: (ctx, jobId) => securityOutcome(ctx, [jobId], jobId),
     headline: (o) => {
@@ -384,5 +300,9 @@ export const outcome: AgentOutcomeModule<SecurityOutcome> = {
         const open = o.findings.filter((f) => checkOfFinding(o, f)?.result !== "problem").length;
         const passed = [`${o.checks.filter((c) => c.result === "passed").length} of ${counted(o.checks.length, "check")} passed`, ...(open ? [`${counted(open, "confirmed finding")} still open`] : [])].join(", ");
         return [...(found.length ? [found.join(", ")] : []), passed].join(". ");
+    },
+    unresolved: (o) => {
+        const open = o.checks.some((c) => c.result === "problem" && !c.dismissed) || o.findings.some((f) => checkOfFinding(o, f)?.result !== "problem");
+        return open ? "problems" : !o.checks.length || o.checks.some((c) => c.result === "could-not-check" || c.result === "not-run") ? "unclear" : null;
     },
 };

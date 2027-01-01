@@ -1,4 +1,11 @@
-import { Prisma, OrganisationStatus, OrgMemberRole, Role, UserStatus } from '@prisma/client'
+import {
+  Prisma,
+  OrganisationStatus,
+  OrgMemberRole,
+  ProjectStatus,
+  Role,
+  UserStatus,
+} from '@prisma/client'
 import { generateOpaqueToken, hashToken } from '../../lib/tokens.js'
 import { prisma } from '../../lib/prisma.js'
 import {
@@ -11,11 +18,17 @@ import {
 import { buildMeta, buildOrderBy, toSkipTake } from '../../lib/pagination.js'
 import { hasPermission, isAdminSide } from '../../middleware/authorize.js'
 import { PERMISSIONS } from '../../config/permissions.js'
-import { organisationScope, scopedOrganisationFilter } from '../../lib/access/scopes.js'
+import {
+  organisationScope,
+  projectScope,
+  scopedOrganisationFilter,
+} from '../../lib/access/scopes.js'
 import { assertEmailVerified } from '../../lib/access/verification.js'
-import { CUSTOMER_SIDE_ROLES, LIVE_TEAM_ROW } from '../../lib/access/team.js'
+import { assertNotSuspended, CUSTOMER_SIDE_ROLES, LIVE_TEAM_ROW } from '../../lib/access/team.js'
 import { ORG_SORT_FIELDS, type ListOrganisationsQuery } from './organisations.schema.js'
 import { createNotification } from '../notifications/notifications.service.js'
+import { lockWallet } from '../org-finance/org-finance.service.js'
+import { archiveProjects } from '../projects/projects.service.js'
 
 /**
  * `kumar.shubham@corp.com` → `ku•••@corp.com`.
@@ -328,6 +341,13 @@ export async function updateOrganisation(
     select: { id: true, status: true, onboardedAt: true },
   })
   if (!existing) throw new NotFoundError('Organisation')
+  // The label alone archives nothing: members keep their access and projects run on.
+  if (
+    input.status === OrganisationStatus.ARCHIVED &&
+    existing.status !== OrganisationStatus.ARCHIVED
+  ) {
+    throw new BadRequestError('To archive an organisation, use Archive organisation instead')
+  }
 
   const becomingActive =
     input.status === OrganisationStatus.ACTIVE && existing.status !== OrganisationStatus.ACTIVE
@@ -385,30 +405,77 @@ export async function verifyOrganisationOnEmailConfirmed(userId: string): Promis
   })
 }
 
-/** Soft delete. Refuses while active projects still reference the org. */
-export async function archiveOrganisation(user: Express.AuthenticatedUser, id: string) {
-  const live = await prisma.organisation.findFirst({
-    where: { id, deletedAt: null, ...scopedOrganisationFilter(user) },
-    select: { id: true },
-  })
-  if (!live) throw new NotFoundError('Organisation')
-  const activeProjects = await prisma.project.count({
-    where: {
-      organisationId: id,
-      deletedAt: null,
-      status: { in: ['SUBMITTED', 'APPROVED', 'IN_PROGRESS', 'PAUSED'] },
-    },
-  })
-  if (activeProjects > 0) {
-    throw new ConflictError(
-      `This organisation has ${activeProjects} active project(s). Close or cancel them before archiving.`,
-    )
-  }
+/** A project awaiting approval or under way: testers, staff or the customer are waiting on it. */
+const LIVE_PROJECT: ProjectStatus[] = [
+  ProjectStatus.SUBMITTED,
+  ProjectStatus.APPROVED,
+  ProjectStatus.IN_PROGRESS,
+  ProjectStatus.PAUSED,
+]
 
-  return prisma.organisation.update({
-    where: { id },
-    data: { deletedAt: new Date(), status: OrganisationStatus.ARCHIVED },
-    select: { id: true, status: true, deletedAt: true },
+/**
+ * Soft delete, with no way back. Its remaining projects are archived with it, and its
+ * members reach neither (owner decisions). Refused while a
+ * project is live, or while the wallet holds anything: the wallet page closes with the
+ * organisation.
+ */
+export async function archiveOrganisation(user: Express.AuthenticatedUser, id: string) {
+  return prisma.$transaction(async (db) => {
+    // Every wallet move takes this lock, so a top-up either lands before the check below or
+    // finds the organisation archived.
+    await lockWallet(db, id)
+    const org = await db.organisation.findFirst({
+      where: { id, deletedAt: null, ...scopedOrganisationFilter(user) },
+      select: { walletBalanceMinor: true, lockedAmountMinor: true, walletCurrency: true },
+    })
+    if (!org) throw new NotFoundError('Organisation')
+
+    // Archived first and checked after, so a draft submitted meanwhile is refused, not missed.
+    // Only projects the caller can see, as `archiveProject` has it.
+    const projects = await archiveProjects(db, {
+      AND: [{ organisationId: id, status: { notIn: LIVE_PROJECT } }, projectScope(user)],
+    })
+    const left = { organisationId: id, deletedAt: null }
+    const live = await db.project.findMany({
+      where: { AND: [left, projectScope(user)] },
+      orderBy: { createdAt: 'asc' },
+      select: { title: true, reference: true },
+    })
+    if (live.length > 0) {
+      const named = live.slice(0, 5).map((p) => `${p.title} (${p.reference})`)
+      if (live.length > 5) named.push(`${live.length - 5} more`)
+      throw new ConflictError(
+        `Complete, cancel or archive the projects still awaiting approval or under way first: ${named.join(', ')}.`,
+      )
+    }
+    if ((await db.project.count({ where: left })) > 0) {
+      throw new ConflictError(
+        'This organisation has projects you do not have access to. Ask an administrator to archive it.',
+      )
+    }
+
+    // One wallet, in one currency: what is free and what is set aside for builds.
+    const held = org.walletBalanceMinor + org.lockedAmountMinor
+    if (held > 0n) {
+      const money = (minor: bigint) =>
+        new Intl.NumberFormat('en-IN', { style: 'currency', currency: org.walletCurrency }).format(
+          Number(minor) / 100,
+        )
+      const aside =
+        org.lockedAmountMinor > 0n
+          ? `, ${money(org.lockedAmountMinor)} of it set aside for builds`
+          : ''
+      throw new ConflictError(
+        `This organisation's wallet still holds ${money(held)}${aside}. An organisation with money in its wallet cannot be archived. Suspend it instead.`,
+      )
+    }
+
+    const archived = await db.organisation.update({
+      where: { id },
+      data: { deletedAt: new Date(), status: OrganisationStatus.ARCHIVED },
+      select: { id: true, status: true, deletedAt: true },
+    })
+    return { ...archived, archivedProjectIds: projects.map((p) => p.id) }
   })
 }
 
@@ -490,10 +557,10 @@ export async function removeMember(
 
 /**
  * An organisation must always retain at least one OWNER who can act: an open
- * customer-side account. An owner row left on a closed account, or on a tester
- * or member of staff, opens nothing (`assertOrgAccess`), so it is not the
- * owner that remains; the account-side check (`assertNotLastOwnerOfATeam` in
- * users.service.ts) counts the same way. Such a row may itself be removed or
+ * customer-side account that is not suspended. An owner row left on a closed
+ * account, or on a tester or member of staff, opens nothing (`assertOrgAccess`),
+ * so it is not the owner that remains; the account-side check (`assertNotLastOwnerOfATeam` in
+ * users.service.ts) counts the same way, except when everyone else is suspended. Such a row may itself be removed or
  * demoted freely: that leaves the team no worse off.
  */
 async function assertNotLastOwner(
@@ -516,7 +583,7 @@ async function assertNotLastOwner(
       organisationId,
       orgRole: OrgMemberRole.OWNER,
       userId: { not: userId },
-      ...LIVE_TEAM_ROW,
+      user: { ...LIVE_TEAM_ROW.user, status: { not: UserStatus.SUSPENDED } },
     },
   })
   if (otherOwners === 0) {
@@ -640,7 +707,10 @@ async function inviteMemberOnce(
   await assertOrgAccess(user, organisationId, { manage: true })
   // Gates the INVITER's own verification, not the invitee's — the invitee's
   // address is proven by using the emailed link.
-  if (!isAdminSide(user)) await assertEmailVerified(user.id)
+  if (!isAdminSide(user)) {
+    await assertEmailVerified(user.id)
+    await assertNotSuspended(organisationId)
+  }
 
   const email = input.email.trim().toLowerCase()
   const orgRole = input.orgRole ?? OrgMemberRole.MEMBER

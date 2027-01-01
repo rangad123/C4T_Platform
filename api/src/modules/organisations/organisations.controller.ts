@@ -153,6 +153,7 @@ export async function archive(req: Request, res: Response): Promise<void> {
     action: 'organisation.archived',
     entityType: 'Organisation',
     entityId: org.id,
+    after: { archivedProjectIds: org.archivedProjectIds },
   })
   res.json({ data: org })
 }

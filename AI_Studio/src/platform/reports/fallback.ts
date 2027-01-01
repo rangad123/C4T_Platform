@@ -17,6 +17,7 @@ import { issuesOf } from "../agent-outcomes/ux-issues.js";
 import { stoppedTestId } from "./sections/responsive-ui.js";
 import { uxFindingId } from "./sections/ux.js";
 import type { AgentId } from "../testing-agents/agents.js";
+import { SPEED_CHECK_SERVER_ERROR } from "../../engine/performance/latency.js";
 import { SEVERITIES } from "../../engine/validation/severity.js";
 import { claim, hash, type Claim, type EvidenceRef, type ReportFinding, type Severity } from "./agent-report.js";
 import { listWords, plainWords, sentence } from "./writing.js";
@@ -211,7 +212,7 @@ export function fallbackFindings(agentId: AgentId, outcome: unknown, runIds: rea
                     : i.note
                       ? [claim("observation", sentence(plainWords(i.note, 300)), fallbackEv)]
                       : [];
-                findings.push(base({ id: `perf:${i.kind}:${i.testId}`, testId: i.testId, title: `${i.where} is slower than its budget${i.kind === "load" ? " under load" : ""}`, affected: [i.where], claims, evidence: fallbackEv }));
+                findings.push(base({ id: `perf:${i.kind}:${i.testId}`, testId: i.testId, title: SPEED_CHECK_SERVER_ERROR.test(i.note ?? "") ? `${i.where} answers with a server error` : `${i.where} is slower than its budget${i.kind === "load" ? " under load" : ""}`, affected: [i.where], claims, evidence: fallbackEv }));
             }
             break;
         }

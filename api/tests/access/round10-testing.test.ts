@@ -70,6 +70,7 @@ describe('a day has 24 hours across every build', () => {
         buildId: secondBuildId,
         testerId: w.testerActive.id,
         status: AssignmentStatus.ACTIVE,
+        invitedAt: new Date('2026-01-01'),
       },
     })
   })

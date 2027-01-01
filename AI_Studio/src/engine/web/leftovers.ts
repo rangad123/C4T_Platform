@@ -250,6 +250,7 @@ export function findLeftoverUse(steps: readonly Step[], startingIds?: ReadonlySe
         if (!isRemoval && !(s.action === "click" && CHANGE_CONTROL.test(control) && item)) seen.push(...stringsOf(s));
         if (s.action === "click" && ADD_CONTROL.test(control)) added = true;
         if (s.action === "click" && GROW_CONTROL.test(control)) grew = true;
+        if (s.action === "continueAs") signedIn = true;
         if (s.action === "fill") {
             lastFill = [l?.value, s.description].join(" ");
             if (SHARED_ACCOUNT.test(s.value)) signedIn = true;

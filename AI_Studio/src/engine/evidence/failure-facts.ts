@@ -65,8 +65,14 @@ export function failureFacts(message: string | null | undefined, step?: Step): F
 /** The sentence that names a missing API token as the reason (the platform's wording; the UI shows it as it is). */
 export const MISSING_API_TOKEN_REASON = "The test needs the project's API token, and none is saved. Add it where the project keeps it (API access in What the agents need, on the Requirements tab, or the environment the test runs against, under Settings), then run the test again.";
 
-/** The sentence for a 401 when the test signed in for itself (C1) and still was not let in: no token is missing, the sign-in did not hold. */
+/** What older runs stored for a 401 although the test signed in for itself; nothing writes it now, it is only recognised and explained in reports. */
 export const SIGNED_IN_401_REASON = "The application answered 401 (not signed in) although the test signed in first with the project's account. Check that this sign-in works and that the API accepts its session, or save an API token for the project, then run the test again.";
+
+/** The same 401 when the sign-in page did accept the account (the script left no API_NOT_SIGNED_IN note). The first sentence is SIGNED_IN_401_REASON's: older runs stored that one for both. */
+export const SESSION_REFUSED_REASON = `${SIGNED_IN_401_REASON.slice(0, SIGNED_IN_401_REASON.indexOf(". ") + 1)} The sign-in page accepted the account, so the API may not take that sign-in. Save an API token for the project, then run the test again.`;
+
+/** The start of the note an API script leaves when its own sign-in did not work (generators/api.ts); why follows. */
+export const API_NOT_SIGNED_IN = "The API calls were not signed in: ";
 
 /** The run's one setup message for every API test refused with 401 for want of an API token (each test keeps its own reason too). */
 export function apiTokenNeeded(testIds: readonly string[]): string {
@@ -81,11 +87,11 @@ export const isMissingApiToken = (reason: string | null | undefined): boolean =>
 /**
  * The reason a failed API test failed when it asked for a protected answer without any credential: the step that failed followed a
  * request that sends the project's API credential, the application answered 401, and no token (or auth header) is set for this run.
- * signedIn: the script signed in for its calls (C1), so the sentence says that instead of a missing token. Undefined when that is not what happened.
+ * signedIn: the script signs in for its calls (C1), so the sentence says how that went instead of a missing token. Undefined when that is not what happened.
  */
 export function missingApiTokenReason(
     spec: { kind: string; steps: Step[] },
-    run: { status: string; steps: Array<{ index: number; status: string }>; responses: Array<{ status: number }> },
+    run: { status: string; steps: Array<{ index: number; status: string }>; responses: Array<{ status: number }>; notes?: string[] },
     credentials: { apiToken?: string; apiAuthHeader?: string; signedIn?: boolean },
 ): string | undefined {
     if (spec.kind !== "api" || run.status === "passed" || credentials.apiToken || credentials.apiAuthHeader) return undefined;
@@ -95,7 +101,7 @@ export function missingApiTokenReason(
     const last = requests.at(-1);
     const answer = run.responses[requests.length - 1];
     if (!last || !answer || answer.status !== 401 || last.auth === "none") return undefined;
-    return credentials.signedIn ? SIGNED_IN_401_REASON : MISSING_API_TOKEN_REASON;
+    return credentials.signedIn ? (run.notes?.find((n) => n.startsWith(API_NOT_SIGNED_IN)) ?? SESSION_REFUSED_REASON) : MISSING_API_TOKEN_REASON;
 }
 
 type CallAnswer = { method?: string; path?: string; status: number };

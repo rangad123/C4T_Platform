@@ -427,7 +427,7 @@ export default async function HrAdminEmployeeDetailPage({
           employeeId={employee.id}
           detailPath={detailPath}
           financialYear={financialYear}
-          // Nobody decides their own leave: another HR administrator does.
+          // Another HR administrator decides your own leave, unless there is none (LeavesTab asks).
           canDecide={viewer.id !== employee.id}
         />
       ) : section === 'documents' ? (

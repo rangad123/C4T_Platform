@@ -86,7 +86,7 @@ export function requirementFp(r: Omit<RequirementForCases, "id">, platform: stri
 
 /**
  * The cases the project's latest finished requirements-only run wrote, by requirement fingerprint, and that run's id; none before
- * "Forget what we learned" (case-outcome.ts leaves such runs out too). Only this agent's own runs are read: no other agent's outcome.
+ * "Forget what we learned" (cases/outcome.ts leaves such runs out too). Only this agent's own runs are read: no other agent's outcome.
  */
 async function lastCases(repo: Repo, store: ObjectStore, projectId: string): Promise<{ jobId: string; byFp: Map<string, Array<Record<string, unknown>>> } | undefined> {
     const since = await forgottenAt(store, projectId);
@@ -107,7 +107,7 @@ async function lastCases(repo: Repo, store: ObjectStore, projectId: string): Pro
 /**
  * A run from the requirements alone (SPEC R16; `requirementsOnly`): the project's active requirements go to the
  * requirements generator (engine/manual/generate.ts), and each case it writes is announced as the run's `scenario_planned` event, which
- * case-outcome.ts reads as the run's test cases (no page; the tree node is the requirement area). Nothing is saved or run here.
+ * cases/outcome.ts reads as the run's test cases (no page; the tree node is the requirement area). Nothing is saved or run here.
  * With `reuse` (not for "Explore everything again"), a requirement whose fingerprint equals one in the latest finished run of this kind
  * gets that run's cases again, announced the same way with `reusedFrom`; only new or changed requirements go to the model. Each event
  * carries its requirement's fingerprint, and one `cases_reused` event says how many requirements were reused and written.

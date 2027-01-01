@@ -2,8 +2,10 @@ import {
   type Prisma,
   ProjectStatus,
   AssignmentStatus,
+  OrganisationStatus,
   OrgMemberRole,
   BugFieldType,
+  BuildStatus,
   ProjectApplicationStatus,
   Role,
 } from '@prisma/client'
@@ -20,7 +22,7 @@ import {
 } from '../../lib/access/scopes.js'
 import { projectRelations, STAFF_ACCOUNT, type RelationSet } from '../../lib/access/relations.js'
 import { briefBuilds } from '../../lib/access/build-brief.js'
-import { LIVE_TEAM_ROW, teamOwnerIds } from '../../lib/access/team.js'
+import { assertNotSuspended, LIVE_TEAM_ROW, teamOwnerIds } from '../../lib/access/team.js'
 import { authorize, can } from '../../lib/access/policy.js'
 import { assertEmailVerified } from '../../lib/access/verification.js'
 import {
@@ -136,6 +138,7 @@ const buildSummarySelect = {
   id: true,
   name: true,
   isDefault: true,
+  status: true,
   createdAt: true,
   // The tester page shows its "Bugs (others)" tab from this, build ?? project, as bugRelations decides.
   testersCanSeeOtherBugs: true,
@@ -314,6 +317,27 @@ export function isProjectOpenForWork(status: string): boolean {
   return (OPEN_FOR_WORK as readonly string[]).includes(status)
 }
 
+/**
+ * A closed build is done: no new bugs, test results or testers (owner decisions).
+ * Work on bugs already filed and logging hours go on. Staff reopen it by changing the build's status.
+ */
+export async function assertBuildOpen(
+  buildId: string,
+  what: string,
+  next = 'If you still have something to report, message the project team.',
+  db: Prisma.TransactionClient = prisma,
+): Promise<void> {
+  const build = await db.build.findUniqueOrThrow({
+    where: { id: buildId },
+    select: { status: true },
+  })
+  if (build.status === BuildStatus.CLOSED) {
+    throw new ConflictError(`This build is closed, so it takes no new ${what}. ${next}`)
+  }
+}
+
+const REOPEN_FIRST = 'Change its status to reopen it first.'
+
 /** Whether testers can still be added to this project's roster. */
 export function isProjectOpenForRostering(status: string): boolean {
   return (OPEN_FOR_ROSTERING as readonly string[]).includes(status)
@@ -429,18 +453,27 @@ export async function listProjects(user: Express.AuthenticatedUser, query: ListP
 const SEAT_RELEASED: AssignmentStatus[] = [AssignmentStatus.DECLINED, AssignmentStatus.REMOVED]
 
 /**
- * Rows that hold a seat under the project's tester cap: not declined or
- * removed, and on a live build. A build that was archived hands its seats
- * back (owner decision, round 8 question 12).
+ * Rows that hold a seat on a build: not declined or removed, and the account is
+ * still open and still a tester's. Anyone else's row gives them no access.
+ */
+const HOLDS_BUILD_SEAT = {
+  status: { notIn: SEAT_RELEASED },
+  tester: { deletedAt: null, role: Role.TESTER },
+} satisfies Prisma.ProjectAssignmentWhereInput
+
+/**
+ * Rows that hold a seat under the project's tester cap: as above, and on a live
+ * build. A build that was archived hands its seats back (owner decision, round 8
+ * question 12).
  */
 const HOLDS_PROJECT_SEAT = {
-  status: { notIn: SEAT_RELEASED },
+  ...HOLDS_BUILD_SEAT,
   build: { deletedAt: null },
 } satisfies Prisma.ProjectAssignmentWhereInput
 
 /**
  * People on each project: distinct testers on any live build, leaving out anyone
- * who declined or was removed. The same count `maxTesters` is enforced
+ * who declined, was removed or is no longer a tester. The same count `maxTesters` is enforced
  * against in `assignTesters`, so a page showing "3 / 5" agrees with what the
  * next invitation is allowed to do.
  */
@@ -591,6 +624,23 @@ export async function getProject(
 
   const myAssignment = myAssignments.find((a) => a.buildId === activeBuildId) ?? null
 
+  // Being active on SOME build grants the `bug.create` relation
+  // project-wide (see `projectRelations`), but filing must still target
+  // the build the tester is actually active on — the one selected here.
+  // And the project must be open for work: `createBug` refuses a paused,
+  // completed or unapproved one, so offering the button there led to a
+  // report form that could never be filed.
+  // And the tester's profile is active: `createBug` and test results refuse
+  // a tester sent back to pending, who still holds the row.
+  const mayReport =
+    isProjectOpenForWork(project.status) &&
+    can(user, 'bug.create', relations) &&
+    myAssignment !== null &&
+    ACTIVE_ASSIGNMENT_STATUSES.includes(myAssignment.status) &&
+    (await profileMayFile(user.id))
+  const buildClosed =
+    project.builds.find((b) => b.id === activeBuildId)?.status === BuildStatus.CLOSED
+
   const contacts = seesContacts
     ? await projectContacts(id, project.organisation.id, {
         // A tester gets names and roles so they know who to ask; the customer
@@ -653,21 +703,12 @@ export async function getProject(
       // not the right to staff the project.
       canManageTestCases: can(user, 'testcase.manage', relations),
       // Inviting a teammate from the project page is an organisation invitation.
-      canInviteTeam: can(user, 'organisation.manage_members', relations),
-      // Being active on SOME build grants the `bug.create` relation
-      // project-wide (see `projectRelations`), but filing must still target
-      // the build the tester is actually active on — the one selected here.
-      // And the project must be open for work: `createBug` refuses a paused,
-      // completed or unapproved one, so offering the button there led to a
-      // report form that could never be filed.
-      // And the tester's profile is active: `createBug` and test results refuse
-      // a tester sent back to pending, who still holds the row.
-      canReportBug:
-        isProjectOpenForWork(project.status) &&
-        can(user, 'bug.create', relations) &&
-        myAssignment !== null &&
-        ACTIVE_ASSIGNMENT_STATUSES.includes(myAssignment.status) &&
-        (await profileMayFile(user.id)),
+      canInviteTeam:
+        can(user, 'organisation.manage_members', relations) &&
+        (isAdminSide(user) || project.organisation.status !== OrganisationStatus.SUSPENDED),
+      canReportBug: mayReport && !buildClosed,
+      // A test case the team asked to have run again still takes a result on a closed build.
+      canReportRetest: mayReport,
       myAssignmentStatus: myAssignment?.status ?? null,
     },
   }
@@ -765,7 +806,13 @@ export async function createProject(
   // on someone's behalf is unaffected.
   if (user.role === Role.CUSTOMER) await assertEmailVerified(user.id)
 
+  // As the admin form asks, and as `project.create` in the policy table says.
+  if (user.role === Role.SUB_ADMIN && !user.permissions.includes(PERMISSIONS.PROJECT_WRITE)) {
+    throw new ForbiddenError(`Missing required permission: ${PERMISSIONS.PROJECT_WRITE}`)
+  }
+
   const organisationId = await resolveOrganisationId(user, input.organisationId)
+  if (!isAdminSide(user)) await assertNotSuspended(organisationId)
   const { organisationId: _drop, ...data } = input
 
   /**
@@ -819,10 +866,8 @@ export async function createProject(
       // older integration) always has a `buildId` to fall back to.
       builds: { create: { name: 'Original build', isDefault: true } },
       // A staff creator manages the project.
-      // A sub-admin needs project.write, since managing a project grants it there.
       // Others can be added from the Managers section; a customer is never one.
-      ...(user.role === Role.ADMIN ||
-      (user.role === Role.SUB_ADMIN && user.permissions.includes(PERMISSIONS.PROJECT_WRITE))
+      ...(isAdminSide(user)
         ? { managers: { create: { manager: { connect: { id: user.id } } } } }
         : {}),
     },
@@ -844,7 +889,9 @@ function isPlatformSideOf(relations: RelationSet): boolean {
  * A customer reshapes a project, and its builds, only while it is a draft or awaiting approval. Once the
  * project is live the delivery team owns those details: a customer changing a running build's status,
  * instructions, tester cap or bug visibility, or removing the build, would change the work under testers
- * already on it. Adding a new build stays open (owner decision, round 7 question 8).
+ * already on it. The feature list and the extra bug questions lock with them: removing a question also
+ * deletes the answers testers gave. Adding a new build and adding documents stay open
+ * (owner decision, round 7 question 8).
  */
 function assertCustomerMayReshape(status: string): void {
   if (status !== ProjectStatus.DRAFT && status !== ProjectStatus.SUBMITTED) {
@@ -938,6 +985,8 @@ export async function changeStatus(
     if (!customerMayMove) {
       throw new ForbiddenError('Only the delivery team can make that status change')
     }
+    // Dropping a draft stays open to a suspended organisation.
+    if (status === ProjectStatus.SUBMITTED) await assertNotSuspended(project.organisationId)
   }
 
   /*
@@ -978,6 +1027,25 @@ export async function changeStatus(
     throw new ConflictError(
       'This project changed status while you were looking at it. Refresh the page and try again.',
     )
+  }
+  // Nothing leads out of CANCELLED, so an invitation or application still open could never be
+  // accepted. Closed without a notice, as archiving does.
+  if (status === ProjectStatus.CANCELLED) {
+    const now = new Date()
+    await prisma.$transaction([
+      prisma.projectAssignment.updateMany({
+        where: { projectId: id, status: AssignmentStatus.INVITED },
+        data: { status: AssignmentStatus.REMOVED, removedAt: now },
+      }),
+      prisma.projectApplication.updateMany({
+        where: { projectId: id, status: ProjectApplicationStatus.PENDING },
+        data: {
+          status: ProjectApplicationStatus.WITHDRAWN,
+          decisionNote: 'This project was cancelled, so the application was closed.',
+          decidedAt: now,
+        },
+      }),
+    ])
   }
   const updated = await prisma.project.findUniqueOrThrow({
     where: { id },
@@ -1038,24 +1106,35 @@ export async function archiveProject(user: Express.AuthenticatedUser, id: string
   })
   if (!project) throw new NotFoundError('Project')
 
+  const [archived] = await prisma.$transaction((db) => archiveProjects(db, { id }))
+  if (!archived) throw new NotFoundError('Project')
+  return archived
+}
+
+/** What archiving a project does, to every open project matching `where` (archiving its organisation uses it too). */
+export async function archiveProjects(
+  db: Prisma.TransactionClient,
+  where: Prisma.ProjectWhereInput,
+) {
   const now = new Date()
-  const [archived] = await prisma.$transaction([
-    prisma.project.update({
-      where: { id },
-      data: { deletedAt: now, status: ProjectStatus.CANCELLED },
-      select: { id: true, status: true, deletedAt: true },
-    }),
-    // As for an archived build: applications still waiting are closed, with a note the tester
-    // sees on Apply, and nobody named as the decider (owner decision, round 9 question 45).
-    prisma.projectApplication.updateMany({
-      where: { projectId: id, status: ProjectApplicationStatus.PENDING },
-      data: {
-        status: ProjectApplicationStatus.WITHDRAWN,
-        decisionNote: 'This project was archived, so the application was closed.',
-        decidedAt: now,
-      },
-    }),
-  ])
+  const archived = await db.project.updateManyAndReturn({
+    where: { AND: [where, { deletedAt: null }] },
+    data: { deletedAt: now, status: ProjectStatus.CANCELLED },
+    select: { id: true, status: true, deletedAt: true },
+  })
+  // As for an archived build: applications still waiting are closed, with a note the tester
+  // sees on Apply, and nobody named as the decider (owner decision, round 9 question 45).
+  await db.projectApplication.updateMany({
+    where: {
+      projectId: { in: archived.map((p) => p.id) },
+      status: ProjectApplicationStatus.PENDING,
+    },
+    data: {
+      status: ProjectApplicationStatus.WITHDRAWN,
+      decisionNote: 'This project was archived, so the application was closed.',
+      decidedAt: now,
+    },
+  })
   return archived
 }
 
@@ -1142,6 +1221,7 @@ export async function addFeature(
     throw new NotFoundError('Project')
   }
   authorize(user, 'project.manage_materials', resolved.relations)
+  if (!isPlatformSideOf(resolved.relations)) assertCustomerMayReshape(resolved.project.status)
 
   const buildId = await resolveBuildId(projectId, requestedBuildId)
 
@@ -1216,6 +1296,7 @@ export async function addBugCustomField(
     throw new NotFoundError('Project')
   }
   authorize(user, 'project.manage_materials', resolved.relations)
+  if (!isPlatformSideOf(resolved.relations)) assertCustomerMayReshape(resolved.project.status)
 
   const buildId = await resolveBuildId(projectId, input.buildId)
 
@@ -1277,6 +1358,7 @@ export async function removeBugCustomField(
     throw new NotFoundError('Project')
   }
   authorize(user, 'project.manage_materials', resolved.relations)
+  if (!isPlatformSideOf(resolved.relations)) assertCustomerMayReshape(resolved.project.status)
 
   const field = await prisma.bugCustomField.findFirst({
     where: { id: fieldId, build: { projectId } },
@@ -1298,6 +1380,7 @@ export async function removeFeature(
     throw new NotFoundError('Project')
   }
   authorize(user, 'project.manage_materials', resolved.relations)
+  if (!isPlatformSideOf(resolved.relations)) assertCustomerMayReshape(resolved.project.status)
 
   const feature = await prisma.feature.findFirst({
     where: { id: featureId, projectId },
@@ -1379,8 +1462,7 @@ async function resolveAssignmentConfigurations(
  *
  * Maximum testers counts PEOPLE on the project, not roster rows — a tester
  * already on one build who joins another does not consume a second seat.
- * REMOVED/DECLINED testers freed up their slot, and so did rows on an
- * archived build; everything else still holds one. A tester coming back from
+ * Who holds one is `HOLDS_PROJECT_SEAT`. A tester coming back from
  * REMOVED/DECLINED needs a seat again, which is why both inviting and the
  * roster status change call this.
  *
@@ -1432,7 +1514,7 @@ async function assertBuildSeatsFor(
   const cap = build?.maxTesters ?? null
   if (cap === null) return
   const seated = await db.projectAssignment.findMany({
-    where: { buildId, status: { notIn: SEAT_RELEASED } },
+    where: { buildId, ...HOLDS_BUILD_SEAT },
     select: { testerId: true },
   })
   const onBuild = new Set(seated.map((row) => row.testerId))
@@ -1479,6 +1561,7 @@ export async function assignTesters(
   }
 
   const buildId = await resolveBuildId(projectId, requestedBuildId)
+  await assertBuildOpen(buildId, 'testers', REOPEN_FIRST)
 
   // Validate every tester before writing any of them, so a partial batch never
   // half-applies.
@@ -1683,7 +1766,8 @@ export async function respondToAssignment(
     select: {
       id: true,
       status: true,
-      project: { select: { title: true, createdById: true, status: true } },
+      project: { select: { title: true, status: true } },
+      build: { select: { status: true } },
     },
   })
   if (!assignment) throw new NotFoundError('Assignment')
@@ -1704,10 +1788,13 @@ export async function respondToAssignment(
       'This project is paused, completed or cancelled, so it is not taking testers now',
     )
   }
+  if (response === AssignmentStatus.ACCEPTED && assignment.build.status === BuildStatus.CLOSED) {
+    throw new BadRequestError('This build is closed, so it is not taking testers now')
+  }
   if (response === AssignmentStatus.ACCEPTED) await assertMayTakeWork(testerId)
 
   /*
-    The tester's note goes to the project owner with the answer, as the form
+    The tester's note goes to the project's managers with the answer, as the form
     says. It used to be written over the row's `notes`, which hold what the
     inviter asked of the tester, so the note reached nobody and the inviter's
     instructions vanished from the tester's own page.
@@ -1731,8 +1818,9 @@ export async function respondToAssignment(
     return row
   })
 
-  await createNotification({
-    userId: assignment.project.createdById,
+  // The managers who staff the project, or whoever can staff it when it has none (owner
+  // decision). Not the customer: the note is between the two.
+  await createNotifications(await deliverySide(projectId, PERMISSIONS.PROJECT_ASSIGN), {
     type: 'PROJECT_ASSIGNED',
     title: `A tester ${response === AssignmentStatus.ACCEPTED ? 'accepted' : 'declined'} "${assignment.project.title}"`,
     body: notes,
@@ -1801,6 +1889,7 @@ export async function updateAssignment(
           'Testers cannot be added to a paused, completed or cancelled project',
         )
       }
+      await assertBuildOpen(buildId, 'testers', REOPEN_FIRST, tx)
       await assertAssignable(testerId, tx)
     }
     if (revived) {
@@ -1881,7 +1970,7 @@ export async function listMyAssignments(
         respondedAt: true,
         completedAt: true,
         notes: true,
-        build: { select: { id: true, name: true } },
+        build: { select: { id: true, name: true, status: true } },
         project: {
           select: {
             id: true,
@@ -2097,12 +2186,13 @@ export async function updateBuild(
 
 /**
  * Duplicate a build's own configuration onto a new build of the same
- * project — §7 "Copy Build". Copies the descriptive fields (test type,
- * dates, targets, instructions, …) and the Feature list, since those define
- * what the NEW build tests. Deliberately does NOT copy testers, bugs,
- * materials, test cases/reports/reviews or payment records — those are
- * history that belongs to the build that produced them, not a template to
- * hand the copy a head start on.
+ * project — §7 "Copy Build". API only: no page offers it. Copies the
+ * descriptive fields (test type, targets, instructions, …) and the Feature
+ * list, since those define what the NEW build tests. Does NOT copy the dates
+ * or the client's own bug questions and their on/off switch, so set those on
+ * the copy. Deliberately does NOT copy testers, bugs, materials, test
+ * cases/reports/reviews or payment records — those are history that belongs to
+ * the build that produced them, not a template to hand the copy a head start on.
  */
 export async function copyBuild(
   user: Express.AuthenticatedUser,

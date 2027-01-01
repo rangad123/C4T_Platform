@@ -24,6 +24,7 @@ import type { DraftSpec } from "../api/test-specs.js";
 import { describeStep, type Step } from "../spec/schema.js";
 import type { ApiEndpointModel } from "../understanding/app-model.js";
 import type { CapturedCall } from "../web/correlation.js";
+import { PLACEHOLDER } from "./checks.js";
 
 /** At most this many sign-in attempts in a rate-limit check (spec C11). */
 export const RATE_LIMIT_MAX_ATTEMPTS = 7;
@@ -64,10 +65,7 @@ export interface SensitiveHit {
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** An app's own placeholder for a secret it did not send ("********"). AI Studio's own capture mask ("[hidden]") still counts: a real value was there. */
-const PLACEHOLDER = /^[*•·xX.\-]{3,}$/;
-
-/** The dotted paths of credential-like fields with a value (a non-empty string or a number; null, "", false and a placeholder hold nothing). */
+/** The dotted paths of credential-like fields with a value (a non-empty string or a number; null, "", false and a PLACEHOLDER hold nothing; AI Studio's own capture mask "[hidden]" counts: a real value was there). */
 function credentialFields(v: unknown, at: string, out: string[], depth = 0): void {
     if (out.length >= 10 || depth > 8) return;
     if (Array.isArray(v)) return v.slice(0, 20).forEach((x, i) => credentialFields(x, at ? `${at}.${i}` : String(i), out, depth + 1));
@@ -159,7 +157,7 @@ export function credentialRequirement(reqs: readonly StatedRequirement[]): State
     return reqs.find((r) => /\b(password|credential|sign-in secret)s?\b/i.test(r.text) && /\b(never|not|no)\b/i.test(r.text) && /\b(respon[sc]e|returned|answer)s?\b/i.test(r.text));
 }
 
-/** A saved test per GET hit (a write's answer is not sent again just to look at it): read it again, and no credential field is there. */
+/** A saved test per GET hit (a write's answer is not sent again just to look at it): read it again, and no credential field holds a value (`source` on the jsonType step: generators/api.ts accepts an empty or masked one). */
 export function sensitiveFieldSpecs(hits: readonly SensitiveHit[], reqs: readonly StatedRequirement[] = []): DraftSpec[] {
     const req = credentialRequirement(reqs);
     const source = req?.id ?? "standard security rule: credentials are never returned in a response";

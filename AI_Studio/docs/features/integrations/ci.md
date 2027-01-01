@@ -58,6 +58,8 @@ With `--server` and neither `--specs` nor `--analyze`, the command re-runs the e
 
 * `--fail-on <critical|high|medium|low|any|none>` (default `high`) — findings at that severity **or higher** fail the gate. `any`
   fails on every finding, `none` never fails on findings.
+* A finding a person marked **Not a bug** counts as passed, and every output says so with the reason; a new failure of that test fails
+  the gate again ([bug-verification.md](../runs/bug-verification.md#actions)). Not for `--env` runs, which keep no findings.
 * `--fail-on-failed-validation` (default **on**; turn off with `--no-fail-on-failed-validation`) — a test that could not be made
   to pass (the page changed, a button is gone, …) fails the gate, because the pipeline can no longer vouch for that behaviour.
 * Tests that were **not run** (for example mobile tests without an emulator, or a first draft waiting for approval) do not fail
@@ -113,7 +115,7 @@ All optional. Parent folders are created.
 
 | Flag | Output |
 | --- | --- |
-| `--junit <file>` | JUnit XML, the same writer as the platform's `/api/projects/:id/junit`. It follows the gate: findings at or above `--fail-on` are failures of type `application-finding`, findings below it are passing cases with the finding in `<system-out>`; broken tests and held tests are `test-failure`; other never-run tests `<skipped/>`. |
+| `--junit <file>` | JUnit XML, the same writer as the platform's `/api/projects/:id/junit`. It follows the gate: findings at or above `--fail-on` are failures of type `application-finding`, findings below it are passing cases with the finding in `<system-out>`; a finding a person marked **Not a bug** is a passing case with their reason in `<system-out>` ([when that holds](../runs/bug-verification.md#actions)); broken tests and held tests are `test-failure`; other never-run tests `<skipped/>`. |
 | `--json <file>` | The versioned machine-readable report (below). |
 | `--sarif <file>` | SARIF 2.1.0 with **one result per finding** (see below). |
 | `--html <file>` | One self-contained page (no scripts, nothing fetched, screenshots embedded, light/dark). |
@@ -144,6 +146,7 @@ All optional. Parent folders are created.
     "category": "accessibility",     // security | server-error | accessibility | visual-change | functional-defect (findings only)
     "reason": "…", "durationMs": 1830, "attempts": 1,
     "failedStep": { "number": 2, "title": "…" },
+    "notABug": { "reason": "…" },             // outcome passed: it failed, and a person marked the problem not a bug
     "link": "http://platform/#/tests/…",      // remote modes
     "evidence": [{ "kind": "screenshot", "file": "WEB-102-screenshot.png" }]
   }]

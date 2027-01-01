@@ -59,7 +59,7 @@ A cancelled run on an agent keeps no partial results: see "Cancelling a run" in 
 
 ### Failures that are not test failures
 
-If the agent says `ok: false`, disappears (no heartbeat for 60 seconds, twice) or never shows up, the run fails as a **runner problem** with a plain message ("The runner agent stopped responding while it was running these tests."). The platform never invents a failing verdict for a test in that case: it stops the job, exactly as it does when a tool is missing locally. After 60 seconds without a heartbeat a task is offered once more (to the same or another agent); a second loss fails it. A task nobody picks up for 30 minutes fails (counted from when it last went into the queue, so a re-offered task gets its full wait); a queued task with no capable agent online fails after about 90 seconds. Cancelling a job cancels its task.
+If the agent says `ok: false`, disappears (no heartbeat for 60 seconds, twice) or never shows up, the run fails as a **runner problem** with a plain message ("The runner agent stopped responding while it was running these tests."). The platform never invents a failing verdict for a test in that case: it stops the job, exactly as it does when a tool is missing locally. After 60 seconds without a heartbeat a task is offered once more (to the same or another agent); a second loss fails it. An exploration is not offered again: it waits 10 minutes more for its runner ([explore-on-runner.md](explore-on-runner.md)). A task nobody picks up for 30 minutes fails (counted from when it last went into the queue, so a re-offered task gets its full wait); a queued task with no capable agent online fails after about 90 seconds. Cancelling a job cancels its task.
 
 ### Cleanup of test data
 

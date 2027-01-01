@@ -32,13 +32,14 @@ Nothing is marked as passing without a real run. A "passed but weak" test has re
 
 Before any job is created the description is checked; a refusal is an HTTP 422 with a plain reason and nothing is queued:
 
-- paying for something, card details, placing an order;
+- paying with a full card number written in the description, whatever the setting: put your payment provider's test card in **Notes for the AI** instead;
+- paying for something, card details, placing an order, while tests that change data are switched off for the project. When they are on, the test may pay under the same rule as the tests the AI plans: test data only, never a real card number;
 - deleting accounts or data, and naming a data-changing call (POST, PUT, PATCH, DELETE), while tests that change data are switched off for the project;
 - using someone else's password or account, and attacks (brute force, hijacking, injection);
 - no AI model set up: "The AI model isn't set up yet..." (422);
 - no application address yet (400), unknown or production environment (404 / 422), an API test with no known operations (422).
 
-These rules are word-based and deliberately cautious. They are a first filter, not a security boundary: the authoring agent's own rules (never payment, never destructive actions) still apply, and the test only ever touches the application you configured (outbound addresses go through the same guard as everything else).
+These rules are word-based and deliberately cautious. They are a first filter, not a security boundary: the authoring agent's own rules (never a real card number, no payment unless the project allows tests that change data, never another destructive action) still apply, and the test only ever touches the application you configured (outbound addresses go through the same guard as everything else).
 
 ## How it works
 
@@ -47,6 +48,7 @@ These rules are word-based and deliberately cautious. They are a first filter, n
 - Code: `src/engine/authoring/` (`describe.ts` reads the sentence and refuses, `api.ts` turns the model's plan into API steps, `plain.ts` runs the whole thing), `src/platform/authoring/plain-run.ts` (environment, sign-in, which test is rebuilt), `src/platform/authoring/routes.ts`, UI in `web/src/features/authoring/`.
 - The agent is bounded like an analysis scenario (at most 24 tool steps). No images are sent: AI judgement of screenshots stays an opt-in of its own.
 - The sentence and the agent's explanation are stored with the test (`generationMeta.plain`, `explanation`), so a later re-validation can repair the test with its original intent.
+- A web test whose words pay or delete gets the tag `changes-data`, so it is skipped on a production environment.
 - A plain-English job does not count as a run of the suite: it adds no point to trends and raises no alert.
 
 ## Limits

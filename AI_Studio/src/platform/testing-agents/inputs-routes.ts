@@ -31,6 +31,7 @@ export { sameSite };
 import { secretBoxOf } from "../ai/config.js";
 import { isCaseAgentProject } from "../cases/agent.js";
 import { CleanupStore } from "../environments/cleanup-store.js";
+import { MAIN_ACCOUNT, SessionStore } from "../environments/session-store.js";
 import type { Row } from "../db/db.js";
 import { HttpError } from "../http/http-error.js";
 import { assertAllowedTarget } from "../http/net-guard.js";
@@ -131,6 +132,14 @@ export async function missingForExploration(p: Platform, row: Row, have: { openA
 export const agentInputsStoreOf = (p: Pick<Platform, "db" | "config">): AgentInputsStore => new AgentInputsStore(p.db, secretBoxOf(p.config));
 
 type Saved = Omit<SavedAgentInputs, "updatedAt">;
+
+/**
+ * Forgets the main account's "Signed in by hand" session when its user name goes from `before` to another one (or none): runs would start
+ * signed in as the old person. Kept when no user name was saved before: that session may be the new one's own.
+ */
+export function forgetOldSession(p: Pick<Platform, "db" | "config">, projectId: string, before: string | undefined, now: string | undefined): void {
+    if (before?.trim() && before.trim() !== now?.trim()) new SessionStore(p.db, secretBoxOf(p.config)).forgetSession(projectId, MAIN_ACCOUNT);
+}
 
 /** The inputs the project saved, when they were saved for the same site as `url` (nothing otherwise). */
 export function savedInputsFor(p: Pick<Platform, "db" | "config">, projectId: string, url: string): Partial<Saved> {
@@ -299,6 +308,7 @@ export function registerAgentInputRoutes(ctx: RouteCtx): void {
         ) as Credentials;
         const openApiUrl = body.openApiUrl === undefined ? before.openApiUrl : body.openApiUrl.trim() ? await httpUrl(body.openApiUrl, "OpenAPI document URL") : undefined;
         const allowMutatingApiTests = body.allowMutatingApiTests ?? before.allowMutatingApiTests;
+        forgetOldSession(p, id, full.credentials?.username, username);
         // The project's saved inputs: only this route writes them.
         store.save(id, { site: full.url, credentials, openApiUrl, allowMutatingApiTests, keepThumbnails: body.keepThumbnails, exploreByObjectives: body.exploreByObjectives });
 

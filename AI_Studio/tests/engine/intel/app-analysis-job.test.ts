@@ -79,6 +79,21 @@ describe("the analysis after an exploration", () => {
     }, 60_000);
 });
 
+describe("the run of a fixed-rule agent", () => {
+    it("ends without asking the AI, with no warning, and still keeps what the crawl saw", async () => {
+        const pid = platform.repo.createProject({ name: "Rules", platforms: ["web"], testingModes: ["agent"] }).id as string;
+        const app = platform.repo.createApplication(pid, "https://shop.test", {});
+        let calls = 0;
+        const never = { modelName: "never", usage: {}, object: () => (calls++, new Promise(() => undefined)), text: () => (calls++, new Promise(() => undefined)) } as unknown as LlmClient;
+        await platform.repo.createJob(pid, app, { ...DEFAULT_JOB_OPTIONS, mode: "generate", agentId: "accessibility", startedBy: { kind: "key" } } as never);
+        const job = platform.repo.claimNextJob(60_000, "w-rules")!;
+        await runJob({ repo: platform.repo, store: platform.store, config: platform.config, llm: platform.llm, makeLlm: () => never }, job, "w-rules");
+        expect([platform.repo.getJob(job.id)!.status, calls]).toEqual(["COMPLETED", 0]);
+        expect(platform.db.all<{ kind: string; level: string }>("SELECT kind, level FROM agent_events WHERE job_id = ? AND (kind LIKE 'analysis%' OR level <> 'info')", job.id)).toEqual([{ kind: "analysis_done", level: "info" }]);
+        expect((await new AppIntelStore(platform.sql).latest(pid))!.model.pages.map((p) => p.path)).toEqual(["/cart"]);
+    }, 20_000);
+});
+
 describe("the time limit during the analysis", () => {
     it("stops only the analysis: an exploration that finished in time ends completed, with a warning", async () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aitp-analysis-job-time-"));

@@ -2,7 +2,7 @@
  * Writing rules for agent reports (report-quality CONTRACT.md §4, RQ-C), enforced in code where code can: one copy of each claim and
  * finding, no stock filler, raw engine text turned into plain words, and technical terms the report uses explained once. Pure, no I/O.
  */
-import type { Claim, ReportFinding } from "./agent-report.js";
+import type { AgentReport, Claim, ReportFinding } from "./agent-report.js";
 
 const SPACE = /\s+/g;
 /** Text as compared for duplicates: case, spacing, quotes and the end mark do not make two sentences different. */
@@ -238,3 +238,19 @@ export function listWords(items: readonly string[], max = 5): string {
     const parts = rest > 0 ? [...shown, `${rest} more`] : shown;
     return parts.length <= 1 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
 }
+
+/** A finding's next steps: its own recommendation, else the report's recommendations that list it in `findingIds` (compose.ts, analysis.ts). */
+export function findingNext(r: Pick<AgentReport, "recommendations">, f: ReportFinding): Claim[] {
+    return f.recommendation ? [f.recommendation] : r.recommendations.filter((c) => c.findingIds?.includes(f.id));
+}
+
+/** How sure the problem is and why, in words. */
+export const howSure = (f: ReportFinding) => {
+    // A basis that only restates the replay count ("3 of 3 attempts failed the same way") is the Repeated line: said once.
+    const basis = f.reproduction?.of && f.confidenceBasis?.includes(`${f.reproduction.same} of ${f.reproduction.of}`) ? null : f.confidenceBasis;
+    const state = f.verified ? (f.stateLabel ?? "Confirmed") : f.stateLabel;
+    return [state, !f.verified && !f.ruleBased ? "Not confirmed by a repeat yet" : null, basis ?? (f.ruleBased ? "A fixed rule’s result, so it needs no repeat" : null)].filter((x): x is string => Boolean(x)).map(sentence).join(" ");
+};
+
+/** What the problem is and means: the agent's own sentence on its impact; an impact that is only likely stands behind what was seen. */
+export const meaning = (f: ReportFinding): Claim[] => (f.impact && f.impact.kind !== "hypothesis" ? [f.impact] : [...f.claims, ...(f.impact ? [f.impact] : [])]);

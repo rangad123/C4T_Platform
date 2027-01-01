@@ -5,16 +5,10 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { answers } from "../fixtures/web-screen.js";
 
-const answers = new Map<string, unknown>();
 let aiReady = true;
-vi.mock("../../web/src/lib/hooks.js", () => ({
-    useFetch: (path: string | null) => {
-        const data = path === null ? undefined : [...answers].find(([k]) => path.startsWith(k))?.[1];
-        return { data, error: undefined, loading: path !== null && !data, reload: async () => {} };
-    },
-    useOnFinish: () => {},
-}));
+vi.mock("../../web/src/lib/hooks.js", () => import("../fixtures/web-screen.js"));
 vi.mock("../../web/src/features/aiconfig/aiconfig.js", () => ({ useMyAi: () => ({ data: {} }), aiReadyOf: () => aiReady }));
 // The run's progress is another screen's, with its own tests.
 vi.mock("../../web/src/features/agent-workspace/RunStatus.js", () => ({ RunProgress: () => null, RunStatus: () => null }));

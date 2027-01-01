@@ -91,6 +91,7 @@ export function assessOnRunner(p: Platform, settings: SecuritySettings): NonNull
         }
         const emit = (e: { kind: string; message: string }) => {
             if (e.kind === "explore_on_runner") update({ state: "DISCOVERING", progress: 10, progressText: `${e.message.replace(/\.$/, "")}: it opens the application and makes the read-only checks from there.` });
+            else if (e.kind === "explore_runner_silent" || e.kind === "explore_runner_back") update({ progressText: e.message });
         };
         // The runner's progress lines (its heartbeat's log) become the assessment's own progress, so the page shows it live.
         let shown = "";

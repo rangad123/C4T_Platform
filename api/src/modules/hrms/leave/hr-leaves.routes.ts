@@ -3,6 +3,7 @@ import { param } from '../../../lib/http.js'
 import { validate, validatedQuery } from '../../../middleware/validate.js'
 import { hrAuthenticate, requireHrRole, HR_ADMIN_ROLES } from '../hr-auth.middleware.js'
 import { recordHrAudit } from '../../../lib/hrms/hr-audit.js'
+import { hasOtherAdministrator } from '../employees/hr-employees.service.js'
 import * as service from './hr-leaves.service.js'
 import {
   listAllLeaveRequestsQuery,
@@ -41,6 +42,11 @@ hrLeavesRouter.get(
     res.json({ data: items, meta })
   },
 )
+
+/** Whether this administrator may approve or cancel their own leave: only while no other one is active. */
+hrLeavesRouter.get('/own-approval', requireHrRole(...HR_ADMIN_ROLES), async (req, res) => {
+  res.json({ data: { allowed: !(await hasOtherAdministrator(req.hrEmployee!.id)) } })
+})
 
 hrLeavesRouter.get('/balances', validate({ query: financialYearQuery }), async (req, res) => {
   const { financialYear } = validatedQuery<FinancialYearQuery>(res)

@@ -156,7 +156,7 @@ const CHECKS = [
     severity: 'blocker',
     file: 'src/app/(marketing)/legal/[slug]/page.tsx',
     find: 'Scaffold',
-    why: 'Terms, Privacy, Cookies, DPA and the Accessibility Statement are still scaffolds. The cookie banner links to /legal/cookies, and the Trust page promises a DPA. These need real legal text, not drafted copy.',
+    why: 'Cookies, DPA and the Accessibility Statement are still scaffolds, and the cookie banner links to /legal/cookies. These need real legal text, not drafted copy.',
   },
   // `social-profiles` was retired here. It warned that the Organization JSON-LD
   // `sameAs` array held two hand-written, unverified URLs. The client has since

@@ -42,7 +42,11 @@ export const CAPTCHA_PROBE_SOURCE = String.raw`function captchaProbe() {
             if (el.checkVisibility ? !el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) : getComputedStyle(el).visibility === "hidden") continue;
             var form = el.closest("form");
             var name = form ? (form.getAttribute("name") || form.id || form.getAttribute("action") || "") : "";
-            return { kind: kinds[k][0], w: Math.round(r.width), h: Math.round(r.height), inForm: !!form, form: String(name).slice(0, 60), path: String(location.pathname).slice(0, 200) };
+            // A challenge page's form holds the widget alone (and hidden fields); one with something to fill in is the site's own form.
+            var fields = form ? Array.from(form.querySelectorAll("input, textarea, select")).some(function (f) {
+                return !el.contains(f) && !/^(hidden|submit|button|image|reset|checkbox|radio)$/.test(f.type) && f.getClientRects().length > 0;
+            }) : false;
+            return { kind: kinds[k][0], w: Math.round(r.width), h: Math.round(r.height), inForm: !!form, form: String(name).slice(0, 60), fields: fields, path: String(location.pathname).slice(0, 200) };
         }
     }
     return null;
@@ -55,6 +59,8 @@ export interface CaptchaSeen {
     h: number;
     inForm: boolean;
     form?: string;
+    /** Its form also has a field a person fills in: a form of the site, not a challenge page (older scripts do not say). */
+    fields?: boolean;
     path: string;
 }
 

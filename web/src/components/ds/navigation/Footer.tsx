@@ -39,10 +39,9 @@ export interface FooterProps {
  *     Publishing a certification the company does not hold is a
  *     misrepresentation, not a placeholder. Add it back only against evidence.
  *
- *  3. THE NEWSLETTER FORM HAS NO DESTINATION YET. It renders and validates the
- *     email type, but submitting does nothing — subscriptions need somewhere to
- *     go (the same open decision as the contact form). Wire it to a server
- *     action once that is settled.
+ *  3. THE NEWSLETTER FORM HAS NO DESTINATION YET, so `MarketingShell` turns it
+ *     off: submitting saves nothing and reloads the page with the email in its
+ *     address. Wire it to a server action before turning it back on.
  *
  * `onNavigate` is gone: every link carries a real href and renders next/link.
  */
@@ -337,13 +336,7 @@ export function Footer({ columns, newsletter = true, style, className }: FooterP
             <Link href="/legal/terms" className="c4t-inverse-link" style={{ color: 'inherit' }}>
               Terms
             </Link>
-            <Link
-              href="/legal/accessibility-statement"
-              className="c4t-inverse-link"
-              style={{ color: 'inherit' }}
-            >
-              Accessibility statement
-            </Link>
+            {/* The accessibility statement is linked here once its text is ready. */}
           </div>
         </div>
       </div>

@@ -35,7 +35,7 @@ function Verdict({ t, isMobile }: { t: Detail; isMobile: boolean }) {
                 <Callout tone="success" title="This test is passing">
                     {/* When it ran is in the header ("Last run … ago"); the verdict says only how long it took. */}
                     {last ? `Its last run took ${duration(last.durationMs)}.` : "It ran successfully."}
-                    {reason?.startsWith("AI judgement note") && <span style={{ display: "block", marginTop: 6 }}>{cleanReason(reason)}</span>}
+                    {/^(?:AI judgement note|Worth knowing: )/m.test(reason ?? "") && <span style={{ display: "block", marginTop: 6 }}>{cleanReason(reason)}</span>}
                 </Callout>
             );
         case "NEEDS_REVIEW":

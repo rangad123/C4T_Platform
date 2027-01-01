@@ -137,7 +137,7 @@ const SECTIONS: readonly SidebarSection[] = [
         href: '/app/admin/catalog',
         label: 'Catalog',
         icon: 'layout-grid',
-        permission: 'tester.read',
+        permission: ['tester.read', 'catalog.write'],
       },
     ],
   },
@@ -177,7 +177,10 @@ export default async function AdminLayout({ children }: { children: React.ReactN
    */
   const sections = SECTIONS.map((section) => ({
     ...section,
-    links: section.links.filter((link) => !link.permission || hasPermission(user, link.permission)),
+    links: section.links.filter(
+      (link) =>
+        !link.permission || [link.permission].flat().some((code) => hasPermission(user, code)),
+    ),
   })).filter((section) => section.links.length > 0)
 
   return (

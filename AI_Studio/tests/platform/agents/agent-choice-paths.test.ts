@@ -46,7 +46,7 @@ const PLAN: StoredPlan = {
     version: 1,
     createdAt: new Date().toISOString(),
     model: { url: SITE, origin: SITE, pages: [], navigation: [], apis: [], authentication: { required: false, mechanisms: [], loggedIn: false }, externalDependencies: [], documentedTestCases: [], stats: { pagesVisited: 0, pagesSkipped: 0, apisFound: 0, durationMs: 1 }, siteType: "ecommerce", purpose: "A shop", features: [], journeys: [] } as never,
-    scenarios: IDEAS,
+    scenarios: [IDEAS[0]!, { ...IDEAS[1]!, handOver: [{ account: "employee", does: "submits it" }, { account: "manager", does: "approves it" }] }],
     analysed: true,
     specBaseTrusted: false,
     accessReach: [],
@@ -125,6 +125,14 @@ describe("a scheduled exploration of a Test Case Generation project", () => {
     });
 });
 
+describe("reading a plan", () => {
+    it("says which test account does what for a test that passes from one person to another, and nothing for the others", async () => {
+        const { pid, planJob } = await projectWithPlan("Read", ["test-generation"], { functionalTests: true });
+        const { body } = await asKey("GET", `/api/projects/${pid}/plans/${planJob}`);
+        expect(body.ideas.map((i: { whoDoesWhat?: string }) => i.whoDoesWhat)).toEqual([undefined, "Who does what, each signed in with their own test account: 1. “employee”: submits it; 2. “manager”: approves it."]);
+    });
+});
+
 describe("creating tests from a plan", () => {
     it("leaves out a check whose agent was removed since the plan, and says so in the job's events", async () => {
         // A mixed project: a Test Case Generation project (agent mode only) makes no tests from a plan at all (tests/platform/agents/case-agent-plan-only.test.ts).
@@ -135,6 +143,19 @@ describe("creating tests from a plan", () => {
         const o = platform.repo.getJob(r.body.jobId)!.options;
         expect(o).toMatchObject({ fromPlan: planJob, securityChecks: false, accessChecks: false, accessibility: true, functionalTests: true, targets: ["web"] });
         expect(eventsOf(r.body.jobId).find((e) => e.kind === "agent_checks_dropped")?.message).toMatch(/Basic security checks, Access checks/);
+    });
+
+    it("follows today's change-data switch when it is off, and never turns it on", async () => {
+        const create = async (name: string, planned: boolean, today: boolean) => {
+            const { pid, planJob } = await projectWithPlan(name, ["test-generation"], { functionalTests: true, allowMutatingApiTests: planned }, true);
+            platform.repo.createApplication(pid, SITE, { ...DEFAULT_JOB_OPTIONS, allowMutatingApiTests: today });
+            const r = await asKey("POST", `/api/projects/${pid}/plans/${planJob}/create`, {});
+            expect(r.status, JSON.stringify(r.body)).toBe(202);
+            return [platform.repo.getJob(r.body.jobId)!.options.allowMutatingApiTests, platform.repo.getLatestApplicationPublic(pid)?.config?.allowMutatingApiTests];
+        };
+        expect(await create("Switched off since", true, false)).toEqual([false, false]);
+        expect(await create("Still on", true, true)).toEqual([true, true]);
+        expect(await create("Planned without", false, true)).toEqual([false, false]);
     });
 
     it("counts no journeys without the Test Case Generation Agent, and says why when nothing is left", async () => {

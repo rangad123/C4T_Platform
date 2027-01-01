@@ -1,5 +1,6 @@
 import { ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
+import { artifactUrl } from "../../api";
 import { Badge, Disclosure } from "../../components/ui";
 import type { Tone } from "../../lib/labels";
 
@@ -25,7 +26,10 @@ export interface ResultRow {
     details?: ReactNode;
 }
 
-export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+export { plural } from "../../lib/format";
+
+/** The first pages by name, then how many more. */
+export const pagesLine = (pages: string[], max = 10) => pages.slice(0, max).join(", ") + (pages.length > max ? ` and ${pages.length - max} more` : "");
 
 export function ResultList({ rows, testId }: { rows: ResultRow[]; testId?: string }) {
     return (
@@ -77,6 +81,38 @@ export function ResultGroup({ title, note, rows, testId, rowTestId }: { title: s
             )}
             <ResultList rows={rows} testId={rowTestId} />
         </div>
+    );
+}
+
+/** Folded, with its count in the label; nothing when it is empty. */
+export function Fold({ label, count, note, testId, children }: { label: string; count: number; note?: string; testId?: string; children: ReactNode }) {
+    if (!count) return null;
+    return (
+        <div data-testid={testId}>
+            <Disclosure label={`${label} (${count})`}>
+                {note ? (
+                    <div className="stack-sm">
+                        <p className="t-meta" style={{ margin: 0 }}>
+                            {note}
+                        </p>
+                        {children}
+                    </div>
+                ) : (
+                    children
+                )}
+            </Disclosure>
+        </div>
+    );
+}
+
+const thumb = { display: "block", width: 160, maxWidth: "100%", height: 100, objectFit: "cover", objectPosition: "top", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-sm)" } as const;
+
+/** A kept picture, small; it opens in full. */
+export function Shot({ id, alt }: { id: string; alt: string }) {
+    return (
+        <a href={artifactUrl(id)} target="_blank" rel="noreferrer" aria-label={`Open ${alt}`}>
+            <img src={artifactUrl(id)} alt={alt} loading="lazy" width={160} height={100} style={thumb} />
+        </a>
     );
 }
 

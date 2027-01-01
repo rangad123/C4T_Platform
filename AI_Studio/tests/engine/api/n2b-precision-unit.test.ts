@@ -20,6 +20,7 @@ import { generateApiSpecs } from "../../../src/engine/api/test-specs.js";
 import type { EngineContext } from "../../../src/engine/context.js";
 import { cleanSchema } from "../../../src/engine/database/probe.js";
 import { persistenceCheck } from "../../../src/engine/database/checks.js";
+import { API_NOT_SIGNED_IN, SESSION_REFUSED_REASON } from "../../../src/engine/evidence/failure-facts.js";
 import { severityOf } from "../../../src/engine/findings/score.js";
 import { FindingViewSchema } from "../../../src/engine/findings/view.js";
 import { ACCESS_API_HELPER_SOURCE, ACCESS_HELPER_SOURCE, generateApiListSpecs } from "../../../src/engine/identity/access.js";
@@ -401,7 +402,7 @@ const API_016 = TestSpecSchema.parse({
 const noAi = { object: async () => { throw new Error("no AI call is expected"); } } as never;
 const apiTest = (n: number, steps: Step[]) => TestSpecSchema.parse({ testId: `API-${String(n).padStart(3, "0")}`, title: `API test ${n}`, kind: "api", steps, expectedResults: ["ok"], source: { origin: "openapi" } });
 const getCart: Step[] = [{ action: "request", method: "GET", path: "/api/cart/items", auth: "default", description: "Read the cart" }, { action: "assertResponse", check: "statusClass", expected: "2xx", description: "Readable" }] as Step[];
-async function validateApi(specs: TestSpec[], runs: Record<string, ScriptRun>, events: Array<{ kind: string; message: string }> = []) {
+async function validateApi(specs: TestSpec[], runs: Record<string, ScriptRun>, events: Array<{ kind: string; message: string }> = [], signIn: { apiToken?: string; credentials?: { username: string; password: string } } = { apiToken: "store-token-n2d" }) {
     const config = loadConfig({});
     const ctx = { config, llm: noAi, emit: (e: { kind: string; message: string }) => void events.push(e) } as unknown as EngineContext;
     const scripts: Record<string, string> = {};
@@ -414,7 +415,7 @@ async function validateApi(specs: TestSpec[], runs: Record<string, ScriptRun>, e
     };
     const outcomes = await validateBatch(
         ctx,
-        { scratchDir: config.scratchDir, env: { baseUrl: "http://127.0.0.1:7651", headless: true, apiToken: "store-token-n2d" }, render: { baseUrl: "http://127.0.0.1:7651" }, model: { pages: [], apis: [] } as never, maxRepairAttempts: 2, workers: 2, executor: executor as never },
+        { scratchDir: config.scratchDir, env: { baseUrl: "http://127.0.0.1:7651", headless: true, ...signIn }, render: { baseUrl: "http://127.0.0.1:7651" }, model: { pages: [], apis: [] } as never, maxRepairAttempts: 2, workers: 2, executor: executor as never },
         specs.map((spec) => ({ spec, framework: "playwright-api" as const })),
         { async onAttempt() {}, async onFinal() {} },
     );
@@ -458,6 +459,26 @@ describe("6. a test that ends a session never uses the shared credentials (API-0
         }
         expect(new Set(reasons.map((r) => r[1])).size).toBe(1);
         expect(events.filter((e) => e.kind === "api_token_refused")).toHaveLength(1);
+    });
+
+    it("a token refused from the start is said once as an event of the run, and each test keeps its own reason", async () => {
+        const events: Array<{ kind: string; message: string }> = [];
+        const { outcomes } = await validateApi([1, 2].map((n) => apiTest(n, getCart)), { "API-001": refused("API-001"), "API-002": refused("API-002") }, events);
+        expect(events.filter((e) => e.kind === "api_token_refused").map((e) => e.message)).toEqual([expect.stringMatching(/project's API token in 2 API tests\./)]);
+        expect(outcomes.every((o) => !/stopped being accepted/.test(o.reason ?? ""))).toBe(true);
+    });
+
+    it("no token, and the script's own sign-in: why it failed is the test's reason and one event; without a note the sign-in page accepted the account", async () => {
+        const credentials = { username: "demo@example.com", password: "Pw-0123456789" };
+        const note = `${API_NOT_SIGNED_IN}the sign-in details were not accepted.`;
+        const events: Array<{ kind: string; message: string }> = [];
+        const a = await validateApi([1, 2].map((n) => apiTest(n, getCart)), { "API-001": { ...refused("API-001"), notes: [note] }, "API-002": { ...refused("API-002"), notes: [note] } }, events, { credentials });
+        expect(a.outcomes.map((o) => [o.status, o.reason])).toEqual([["FAILED_VALIDATION", note], ["FAILED_VALIDATION", note]]);
+        expect(events.filter((e) => e.kind === "api_sign_in_failed").map((e) => e.message)).toEqual([note]);
+        const signedIn: Array<{ kind: string; message: string }> = [];
+        const b = await validateApi([apiTest(1, getCart)], { "API-001": refused("API-001") }, signedIn, { credentials });
+        expect(b.outcomes[0]!.reason).toBe(SESSION_REFUSED_REASON);
+        expect(signedIn.filter((e) => e.kind === "api_sign_in_failed")).toEqual([]);
     });
 
     it("a 403 counts only for a call the token was served earlier in the run; one it never had permission for stays its own result (review 2, finding 5)", async () => {

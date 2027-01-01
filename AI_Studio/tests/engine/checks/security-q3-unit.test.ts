@@ -6,6 +6,8 @@
 import { describe, expect, it } from "vitest";
 import { evaluateSecurity, loadSecurityRuntime, PROBE_ORIGIN, SESSION_COOKIE, type SecurityCall } from "../../../src/engine/security/checks.js";
 import { generateSecuritySpecs } from "../../../src/engine/security/specs.js";
+import { apiGenerator } from "../../../src/engine/generators/api.js";
+import { TestSpecSchema } from "../../../src/engine/spec/schema.js";
 import { INPUT_HELPER_SOURCE } from "../../../src/engine/inputs/checks.js";
 import type { AppModel } from "../../../src/engine/understanding/app-model.js";
 import { modelFor } from "../../fixtures/checks-app.js";
@@ -63,6 +65,18 @@ describe("CORS (security-7)", () => {
     it("probes the project's API address (not other hosts) with a made-up origin and with Origin: null", () => {
         expect(requests(model(), "https://api.shop.test")).toEqual([`/ ${PROBE_ORIGIN}`, "/ null", `https://api.shop.test/v1/me ${PROBE_ORIGIN}`, "https://api.shop.test/v1/me null"]);
         expect(requests(model())).toEqual([`/ ${PROBE_ORIGIN}`, "/ null"]);
+    });
+
+    it("* with credentials, which browsers refuse, is a note of a passing test; beside a real hole it is listed with it", async () => {
+        const wildcard = call({ url: "https://api.shop.test/v1/me", sent: { origin: PROBE_ORIGIN }, headers: { "access-control-allow-origin": "*", "access-control-allow-credentials": "true" } });
+        const notes: unknown[] = [];
+        const run = (calls: SecurityCall[]) => loadSecurityRuntime().secAssert(calls, "corsPolicy", undefined, (name, body) => void notes.push(name, JSON.parse(body)));
+        await run([wildcard]);
+        expect(notes).toEqual(["notes", [expect.stringMatching(/^Worth knowing: \/v1\/me sends Allow-Origin \* together with Allow-Credentials, which browsers refuse/)]]);
+        const echo = call({ url: "https://api.shop.test/v1/you", sent: { origin: PROBE_ORIGIN }, headers: { "access-control-allow-origin": PROBE_ORIGIN } });
+        await expect(run([wildcard, echo])).rejects.toThrow(/2 permissive cross-origin \(CORS\) settings\n- \[low\].*\n- \[info\]/);
+        const spec = generateSecuritySpecs(model()).find((s) => /CORS/.test(s.title))!;
+        expect(apiGenerator.render(TestSpecSchema.parse({ ...spec, testId: "API-001" }), { baseUrl: "https://shop.test" } as never).content).toMatch(/secAssert\(calls, "corsPolicy", undefined, \(name, body\) => test\.info\(\)\.attach\(name/);
     });
 
     it("'null' trusted with credentials is the null rule; an address that echoes every origin is reported once", async () => {

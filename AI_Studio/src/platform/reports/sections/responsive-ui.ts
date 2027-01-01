@@ -311,21 +311,6 @@ export const responsiveSections: AgentSectionBuilder<ResponsiveOutcome> = {
         if (pictured) out.push(claim("recommendation", `Look through the ${counted(pictured, "picture")} kept at the smaller sizes: they are not compared with anything, so only a person can spot a layout defect in them.`, [], "rules"));
         return out;
     },
-    metrics: (o) => {
-        const cells = o.pages.flatMap((p) => Object.values(p.cells));
-        return {
-            pages: o.pages.length,
-            viewports: o.viewports.length,
-            compared: cells.filter(judged).length,
-            picturedOnly: cells.filter((c) => c.status === "pictured").length,
-            couldNotRun: cells.filter((c) => c.status === "could-not-run").length,
-            screenshots: cells.filter((c) => c.shot).length,
-            layoutProblems: o.issues.length + open(o).findings.length,
-            testedSizes: testedSizes(o).length,
-            testedPages: testedPages(o).length,
-            notStarted: o.notStarted.length,
-        };
-    },
     verdict: (o) => {
         if (!o.runs) return "not-run";
         if (o.issues.length || open(o).findings.length) return "problems-found";

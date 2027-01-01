@@ -29,12 +29,14 @@ async function collectRtlFacts(opts: { percent: number; px: number }): Promise<R
     .filter((el) => H.analyzable(el) && !intentionalLtr(el)) as HTMLElement[];
   const toRect = (r: DOMRect): Rect => ({ left: r.left, right: r.right, top: r.top, width: r.width, height: r.height });
   const flagged = new Set<Element>();
+  // E11: sel()'s shared candidate counts (T119), one map per stretch without a wait, in which the DOM cannot change.
+  let counts = new Map<Node, Map<string, number>>();
 
   for (const el of elements) {
     const s = getComputedStyle(el);
     // Physical left alignment set on this element (not inherited) pushes RTL text to the wrong side.
     if (H.hasDirectText(el) && s.direction === 'rtl' && s.textAlign === 'left' && (!H.parent(el) || getComputedStyle(H.parent(el)!).textAlign !== 'left')) {
-      facts.textAlign.push({ selector: H.sel(el), value: s.textAlign, text: (el.textContent ?? '').trim().slice(0, 80) });
+      facts.textAlign.push({ selector: H.sel(el, counts), value: s.textAlign, text: (el.textContent ?? '').trim().slice(0, 80) });
     }
     if ((s.display === 'flex' || s.display === 'inline-flex') && s.flexDirection.startsWith('row')) {
       const kids = Array.from(el.children).filter((c) => H.analyzable(c) && !['absolute', 'fixed'].includes(getComputedStyle(c).position));
@@ -43,8 +45,8 @@ async function collectRtlFacts(opts: { percent: number; px: number }): Promise<R
       const sameRow = rects.every((r) => Math.abs(r.top + r.height / 2 - (rects[0].top + rects[0].height / 2)) < rects[0].height / 2);
       // DOM order running left-to-right means the row was not mirrored.
       if (sameRow && rects.every((r, i) => i === 0 || r.left >= rects[i - 1].right - 1)) {
-        facts.order.push({ selector: H.sel(el), direction: s.direction, flexDirection: s.flexDirection,
-          children: kids.map((c, i) => ({ selector: H.sel(c), left: rects[i].left, right: rects[i].right })) });
+        facts.order.push({ selector: H.sel(el, counts), direction: s.direction, flexDirection: s.flexDirection,
+          children: kids.map((c, i) => ({ selector: H.sel(c, counts), left: rects[i].left, right: rects[i].right })) });
         flagged.add(el);
       }
     }
@@ -75,6 +77,7 @@ async function collectRtlFacts(opts: { percent: number; px: number }): Promise<R
     for (const [el, style] of saved) style === null ? el.removeAttribute('style') : el.setAttribute('style', style);
   }
   const changedNodes = [...changed];
+  counts = new Map();
   const unstable = (el: Element) => !el.isConnected || changedNodes.some((n) => el.contains(n));
 
   const containerWidth = html.getBoundingClientRect().width;
@@ -109,7 +112,7 @@ async function collectRtlFacts(opts: { percent: number; px: number }): Promise<R
       if (parentDrift !== undefined && Math.abs(drift - parentDrift) < opts.px) continue;
       if (drift > thresholdPx || widthDifference > thresholdPx || heightDifference > thresholdPx) {
         flagged.add(el);
-        facts.mirroring.push({ selector: H.sel(el), containerWidth, drift, widthDifference, heightDifference, thresholdPx, rtl: toRect(b), ltr: toRect(a) });
+        facts.mirroring.push({ selector: H.sel(el, counts), containerWidth, drift, widthDifference, heightDifference, thresholdPx, rtl: toRect(b), ltr: toRect(a) });
       }
     } catch {
       // Skip nodes that fail to measure.

@@ -19,6 +19,7 @@ import {
     type ReleaseSuggestion,
 } from "../../engine/quarantine/rules.js";
 import { HttpError } from "../http/http-error.js";
+import { dismissedTests } from "../findings/dismissed.js";
 import { quarantineGate, recentExecutions, type HistoryRow, type QuarantineEntry, type QuarantineStore } from "./quarantine-store.js";
 import type { Repo, TestRow } from "../repo.js";
 import { collectResults, detectFlaky, type FlakyTest, type TestResult } from "./trends.js";
@@ -179,4 +180,17 @@ export function gateJob(repo: Repo, job: JobRow, gate: QuarantineGate = quaranti
     const held = collectResults(repo, job, gate).filter((r) => r.q);
     if (held.length === 0) return null;
     return { held, passed: held.filter((r) => r.s === "p").length, failed: held.filter((r) => r.s !== "p").length };
+}
+
+/**
+ * The problems of a run that a person marked "not a bug" (findings/dismissed.ts): they count as passed in its verdict. Quarantined tests
+ * are not among them (gateJob leaves those out). A run against a named environment or on extra browsers has none: the findings describe
+ * the project's main runs.
+ */
+export function dismissedInJob(repo: Repo, job: JobRow): Array<TestResult & { reason: string }> {
+    const mode = job.options.mode ?? "generate";
+    if (mode !== "validate" && mode !== "generate") return [];
+    const found = collectResults(repo, job, quarantineGate(repo.db, Date.now(), job.projectId)).filter((r) => r.s === "r" && !r.q);
+    const dismissed = dismissedTests(repo, job.projectId, found.flatMap((r) => repo.getTest(r.id) ?? []));
+    return found.flatMap((r) => (dismissed.has(r.id) ? [{ ...r, reason: dismissed.get(r.id)! }] : []));
 }

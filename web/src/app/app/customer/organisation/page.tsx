@@ -33,6 +33,7 @@ import {
 import { INVITE_NOTICES, InviteTeamMemberForm } from './InviteTeamMemberForm'
 import { loadTermOptions, withStored } from '@/lib/catalog/target-options'
 import { ORG_MEMBER_ROLES } from '@/lib/domain/enums'
+import { isSuspended, SUSPENDED_NOTICE } from '@/lib/suspended-organisation'
 
 const ROOT = { label: 'Customer', href: '/app/customer' }
 const DETAIL_PATH = '/app/customer/organisation'
@@ -104,6 +105,7 @@ const NOTICES: Record<string, NoticeCopy> = {
   missing: { tone: 'error', message: 'That record is no longer there. Reload the page.' },
   failed: { tone: 'error', message: 'That did not save. Try again in a moment.' },
   ...INVITE_NOTICES,
+  ...SUSPENDED_NOTICE,
 }
 
 /** A row of `GET /v1/organisations/:id/invitations`. */
@@ -192,6 +194,8 @@ export default async function CustomerOrganisationPage({
   }
 
   const isOwner = organisation.orgRole === 'OWNER'
+  const suspended = isSuspended(organisation)
+  const canInvite = isOwner && !suspended
   /* Resolved server-side so the city list loads on first paint: the record
      stores the state's NAME, and the city lookup needs its ISO code. */
   const orgStateCode = organisation.countryCode
@@ -271,14 +275,16 @@ export default async function CustomerOrganisationPage({
             }}
           >
             {/* A new link, valid for another 14 days; the old one stops working. */}
-            <form action={inviteTeamMemberAction}>
-              <input type="hidden" name="id" value={organisation.id} />
-              <input type="hidden" name="email" value={row.email} />
-              <input type="hidden" name="orgRole" value={row.orgRole} />
-              <SubmitButton variant="secondary" size="sm" pendingLabel="Resending…">
-                Resend
-              </SubmitButton>
-            </form>
+            {canInvite ? (
+              <form action={inviteTeamMemberAction}>
+                <input type="hidden" name="id" value={organisation.id} />
+                <input type="hidden" name="email" value={row.email} />
+                <input type="hidden" name="orgRole" value={row.orgRole} />
+                <SubmitButton variant="secondary" size="sm" pendingLabel="Resending…">
+                  Resend
+                </SubmitButton>
+              </form>
+            ) : null}
             {row.state === 'PENDING' ? (
               <form action={revokeInvitationAction}>
                 <input type="hidden" name="id" value={organisation.id} />
@@ -360,7 +366,7 @@ export default async function CustomerOrganisationPage({
       subtitle={organisation.slug}
       tabs={<SectionTabs basePath={DETAIL_PATH} tabs={SECTIONS} active={section} />}
     >
-      <Notice code={notice} notices={NOTICES} />
+      <Notice code={notice ?? (suspended ? 'org-suspended' : undefined)} notices={NOTICES} />
 
       {section === 'profile' ? (
         <>
@@ -522,7 +528,7 @@ export default async function CustomerOrganisationPage({
             description="Who can sign in for your organisation. An owner can edit the profile and submit projects; a member can only work inside them."
             flush
             actions={
-              isOwner ? (
+              canInvite ? (
                 <Button
                   href={`${DETAIL_PATH}?section=members&edit=add-member`}
                   variant="primary"
@@ -556,7 +562,7 @@ export default async function CustomerOrganisationPage({
             )}
           </Panel>
 
-          {isOwner ? (
+          {canInvite ? (
             <Modal
               open={edit === 'add-member'}
               closedHref={`${DETAIL_PATH}?section=members`}

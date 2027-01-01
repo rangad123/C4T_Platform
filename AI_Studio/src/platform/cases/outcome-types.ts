@@ -60,7 +60,7 @@ export interface CaseOutcomeCase {
     requirement: string;
     /** Its valid, invalid and boundary test data (sheet item 31). */
     testData?: CaseOutcomeData[];
-    /** What the check after generation found missing (case-outcome.ts caseFlags): no steps, no requirement, unmarked missing data. */
+    /** What the check after generation found missing (cases/outcome.ts caseFlags): no steps, no requirement, unmarked missing data. */
     flags?: string[];
     /** The TC ids of cases that may be this one in other words (case-similarity.ts mayBeSame): a hint, both are kept and counted. */
     maybeSame?: string[];
@@ -109,6 +109,10 @@ export function casesLine({ cases, pages, areas }: CaseOutcomeCounts["counts"]):
     const places = [pages || !areas ? counted(pages, "page") : "", areas ? counted(areas, "requirement area") : ""].filter(Boolean);
     return `${counted(cases, "test case")} for ${places.join(" and ")}`;
 }
+
+const numbers = new Intl.Collator("en", { numeric: true });
+/** By number, so TC-003-2 is beside TC-003. */
+export const byNumber = (a: Pick<CaseOutcomeCase, "id">, b: Pick<CaseOutcomeCase, "id">): number => numbers.compare(a.id, b.id);
 
 /** The mark of a case that may be another one in other words; "" without one. Past `max`, the others are counted. */
 export function maybeSameLine({ maybeSame = [] }: Pick<CaseOutcomeCase, "maybeSame">, max = Infinity): string {

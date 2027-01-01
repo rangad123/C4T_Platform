@@ -14,6 +14,7 @@ import { z } from "zod";
 import { withStatedSources } from "../api/stated-source.js";
 import type { EngineContext } from "../context.js";
 import { jsonText, pairs, recordOf } from "../llm/free-keys.js";
+import type { RoleLogin } from "../identity/access.js";
 import type { KnowledgeRule } from "../planning/planner.js";
 import { StepSchema, type Scenario, type Step, type TestSpec } from "../spec/schema.js";
 import { sameValueAs } from "./same-value.js";
@@ -93,6 +94,8 @@ export async function repairWeb(args: {
     attempt?: number;
     /** The run's known secrets: what the app shows in the browser while the test is re-authored is masked with them. */
     secrets?: readonly string[];
+    /** The accounts a test that hands over between people signs in (its continueAs steps). */
+    accounts?: readonly RoleLogin[];
     /** The scenario's rules: the re-written test still checks them (a repair fixes how a test checks, never what it must check). */
     rules?: KnowledgeRule[];
     /** The ids of the job's requirements: an expected result naming one the scenario covers is stated (author.ts statedSource). */
@@ -162,6 +165,7 @@ export async function repairWeb(args: {
         scenario: args.scenario,
         credentials: args.credentials,
         ...(args.secrets ? { secrets: [...args.secrets] } : {}),
+        ...(args.accounts?.length ? { accounts: args.accounts } : {}),
         ...(args.rules?.length ? { rules: args.rules } : {}),
         ...(args.requirementIds?.length ? { requirementIds: args.requirementIds } : {}),
         ...rewriteDataRules(spec, args.allowPurchases),

@@ -1,4 +1,6 @@
+import { serverFetchOrNull } from '@/lib/api/server'
 import { requireRole } from '@/lib/auth/session'
+import { isSuspended } from '@/lib/suspended-organisation'
 import { ProjectWizard, type WizardParams } from '@/components/projects/ProjectWizard'
 import { createProjectFromWizard } from './actions'
 
@@ -21,6 +23,9 @@ export default async function NewProjectWizardPage({
 }) {
   await requireRole(['CUSTOMER'])
   const params = await searchParams
+  const organisations = await serverFetchOrNull<readonly { status: string }[]>('organisations/mine')
+  // Said before four steps are filled in, not after: the API would refuse the create.
+  const suspended = isSuspended(organisations?.[0])
 
   return (
     <ProjectWizard
@@ -29,7 +34,7 @@ export default async function NewProjectWizardPage({
       root={{ label: 'Customer', href: '/app/customer' }}
       projectsHref="/app/customer/projects"
       action={createProjectFromWizard}
-      params={params}
+      params={suspended ? { ...params, error: params.error ?? 'org-suspended' } : params}
     />
   )
 }

@@ -9,15 +9,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DETAILS_EXPIRED, expiredReason } from "../../src/engine/retention/rules.js";
 import type { PreflightItem, PreflightResult } from "../../src/engine/preflight/types.js";
+import { answers, closed } from "../fixtures/web-screen.js";
 
-const answers = new Map<string, { data?: unknown; error?: Error }>();
-vi.mock("../../web/src/lib/hooks.js", async (orig) => ({
-    ...(await orig<typeof import("../../web/src/lib/hooks.js")>()),
-    useFetch: (path: string | null) => {
-        const a = path === null ? undefined : [...answers].find(([k]) => path.startsWith(k))?.[1];
-        return { data: a?.data, error: a?.error, loading: path !== null && !a, reload: async () => undefined };
-    },
-}));
+vi.mock("../../web/src/lib/hooks.js", async (orig) => ({ ...(await orig<object>()), ...(await import("../fixtures/web-screen.js")) }));
 (globalThis as { location?: unknown }).location ??= { hash: "" };
 
 const { cleanReason, DETAILS_GONE, friendlyError, plainExpired } = await import("../../web/src/lib/labels.js");
@@ -30,11 +24,6 @@ const { CandidateFindings } = await import("../../web/src/features/runs/Candidat
 
 const render = (node: ReactNode, permissions = ["ai_studio.tests.generate", "ai_studio.tests.write", "ai_studio.tests.run"]) =>
     renderToStaticMarkup(createElement(ProjectAccessProvider, { projectId: "p1", project: { id: "p1", access: { permissions } } as never, children: node })).replaceAll("<!-- -->", "");
-/** The markup a person sees before opening any fold: each closed <details> leaves its summary only. */
-const closed = (html: string): string => {
-    const out = html.replace(/<details(?![^>]* open)[^>]*>(?:(?!<details|<\/details>)[\s\S])*<\/details>/g, (d) => (/<summary[^>]*>([\s\S]*?)<\/summary>/.exec(d)?.[1] ?? ""));
-    return out === html ? html : closed(out);
-};
 
 const zero = { pagesDiscovered: 0, apisDiscovered: 0, journeysIdentified: 0, scenariosPlanned: 0, testsGenerated: 0, testsValidated: 0, testsFailedValidation: 0, testsNeedingReview: 0, scenariosSkipped: 0 };
 const done = { discovery: "done", understanding: "done", planning: "done", generation: "done", validation: "done" };
@@ -79,8 +68,8 @@ describe("a finished run's progress", () => {
 
 describe("under a run that failed", () => {
     const page = (jobs: unknown[], over: Record<string, unknown> = {}) => {
-        answers.set("/projects/p1/workspace/ux/runs/", { data: { from: "start" } });
-        answers.set("/projects/p1/workspace/ux/runs", { data: jobs });
+        answers.set("/projects/p1/workspace/ux/runs/", { from: "start" });
+        answers.set("/projects/p1/workspace/ux/runs", jobs);
         return render(createElement(RunResults, { projectId: "p1", agentId: "ux", job: jobs[0] as never, children: "THE RESULTS", ...over }));
     };
     it("with no run that has results there is the one notice and no empty result", () => {
@@ -108,7 +97,7 @@ describe("under a run that failed", () => {
     });
     it("localization findings are never hidden: a run that finished has results whatever its steps recorded, a stopped scan has what it found", () => {
         const l10n = (over: Record<string, unknown>) => failed({ agentId: "localization", progress: { ...done, validation: "failed" }, ...over });
-        const nothing = l10n({ headline: "Nothing to review, 0 pages in 0 languages" });
+        const nothing = l10n({ headline: null });
         expect(page([nothing])).not.toContain("THE RESULTS");
         expect(page([nothing, l10n({ jobId: "good", status: "COMPLETED", error: null, progress: {}, headline: "3 findings to review, 2 pages in 3 languages" })])).toMatch(/good">an earlier run<[^]*THE RESULTS/);
         expect(page([l10n({ headline: "1 finding to review, 0 pages in 0 languages" })])).toContain("THE RESULTS");
@@ -117,7 +106,7 @@ describe("under a run that failed", () => {
         expect(page([failed(), run({ jobId: "good" })], { single: true })).not.toContain("THE RESULTS");
     });
     it("a list of runs that could not be read hides nothing", () => {
-        answers.set("/projects/p1/workspace/ux/runs", { error: new Error("down") });
+        answers.set("/projects/p1/workspace/ux/runs", new Error("down"));
         expect(render(createElement(RunResults, { projectId: "p1", agentId: "ux", job: failed() as never, children: "THE RESULTS" }))).toContain("THE RESULTS");
     });
     it("a run that finished has no notice", () => {
@@ -149,9 +138,9 @@ describe("the checks before a run", () => {
 describe("the findings list on an agent's page", () => {
     const rec = { id: "f1", state: "confirmed", groupId: null, testId: "t1", seenCount: 1, finding: { observed: "The total is wrong.", capture: "captured", expected: { text: "12", source: null }, objective: null, actions: { stepCount: 1 }, replays: [], evidence: { screenshots: [], requests: [], console: [] } }, review: { label: "Confirmed high bug", severity: "high", confidence: "high", confidenceBasis: "", steps: [], reproduction: { same: 2, of: 3 }, personMay: { confirm: false, notABug: true }, stateRank: 0, stateLabel: "Confirmed" } };
     const list = (props: Record<string, unknown>, permissions?: string[]) => {
-        answers.set("/projects/p1/candidate-findings", { data: { findings: [rec] } });
-        answers.set("/projects/p1/integrations", { data: [] });
-        answers.set("/projects/p1/code-host", { data: { connected: false } });
+        answers.set("/projects/p1/candidate-findings", { findings: [rec] });
+        answers.set("/projects/p1/integrations", []);
+        answers.set("/projects/p1/code-host", { connected: false });
         return render(createElement(CandidateFindings, { projectId: "p1", explores: false, ...props } as never), permissions);
     };
     it("is folded under what a person can do there; the actions and what is missing for them are inside", () => {

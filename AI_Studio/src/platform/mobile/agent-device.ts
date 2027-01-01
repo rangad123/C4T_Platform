@@ -529,6 +529,9 @@ export interface StartDeviceOptions {
     timeouts?: RemoteDeviceTimeouts;
     /** The project wants an emulator even when a real phone is connected (its phone setting). */
     emulatorOnly?: boolean;
+    /** The project's start of every phone test, for a repair's `restart`. */
+    cleanStart?: boolean;
+    grantPermissions?: string[];
     /** The person who started the session (an exploration's: who started the job); undefined: read from the job. */
     startedBy?: string | null;
 }
@@ -576,6 +579,8 @@ export async function startDeviceTask(svc: AgentService, o: StartDeviceOptions):
                 maxActions,
                 totalMinutes: maxMinutes,
                 ...(o.emulatorOnly ? { emulatorOnly: true } : {}),
+                ...(o.cleanStart ? { cleanStart: true } : {}),
+                ...(o.grantPermissions ? { grantPermissions: o.grantPermissions } : {}),
                 ...(personal && token?.allowRealPhone !== true ? { realPhone: false } : {}),
                 ...(personal ? { removeInstalledApp: true } : {}),
             },
@@ -659,6 +664,8 @@ export async function openDeviceSession(opts: OpenDeviceOptions, host: DeviceHos
         ...(host.jobId ? { jobId: host.jobId } : {}),
         ...(host.startedBy !== undefined ? { startedBy: host.startedBy } : {}),
         ...(opts.emulatorOnly ? { emulatorOnly: true } : {}),
+        ...(opts.cleanStart ? { cleanStart: true } : {}),
+        ...(opts.grantPermissions ? { grantPermissions: opts.grantPermissions } : {}),
         ...(opts.maxActions ? { maxActions: opts.maxActions } : {}),
         ...(opts.maxMinutes ? { maxMinutes: opts.maxMinutes } : {}),
         ...(host.timeouts ? { timeouts: host.timeouts } : {}),

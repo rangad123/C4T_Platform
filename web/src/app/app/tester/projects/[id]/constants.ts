@@ -22,6 +22,8 @@ export interface ProjectBuild {
   id: string
   name: string
   isDefault: boolean
+  /** `CLOSED` takes no new bugs or test results. */
+  status: string
   createdAt: string
   /** This build's own "testers can see others' bugs"; null follows the project's setting. */
   testersCanSeeOtherBugs?: boolean | null
@@ -83,6 +85,8 @@ export interface ProjectDetail {
     canAssignTesters: boolean
     canManageMaterials: boolean
     canReportBug: boolean
+    /** As `canReportBug`, but also on a closed build: for cases with `awaitingRetest`. */
+    canReportRetest: boolean
     myAssignmentStatus: string | null
   }
 }
@@ -222,4 +226,6 @@ export interface TestCaseRow {
   }[]
   _count: { reports: number }
   scenario: { id: string; title: string } | null
+  /** The team asked for this case to be run again after a fix. */
+  awaitingRetest: boolean
 }

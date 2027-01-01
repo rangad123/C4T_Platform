@@ -1,4 +1,5 @@
-import { OrgMemberRole, Role, type Prisma } from '@prisma/client'
+import { OrganisationStatus, OrgMemberRole, Role, type Prisma } from '@prisma/client'
+import { ForbiddenError } from '../errors.js'
 import { prisma } from '../prisma.js'
 
 /** The accounts a customer team is made of; testers and platform staff stay out of it. */
@@ -21,4 +22,23 @@ export async function teamOwnerIds(organisationId: string): Promise<string[]> {
     select: { userId: true },
   })
   return owners.map((o) => o.userId)
+}
+
+/**
+ * A suspended organisation's own people start nothing new: no project, no
+ * submission, no invitation. Everything already running goes on, and staff
+ * acting for the organisation are not held to this, so callers ask it for the
+ * customer side only.
+ */
+export async function assertNotSuspended(organisationId: string): Promise<void> {
+  const org = await prisma.organisation.findUnique({
+    where: { id: organisationId },
+    select: { status: true },
+  })
+  if (org?.status === OrganisationStatus.SUSPENDED) {
+    // The website looks for "organisation is suspended" in this sentence (web/src/lib/suspended-organisation.ts).
+    throw new ForbiddenError(
+      'Your organisation is suspended, so you cannot create or submit projects or invite people. Contact your account manager.',
+    )
+  }
 }

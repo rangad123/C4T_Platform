@@ -34,6 +34,27 @@ const JWT_VALUE = /^eyJ[\w-]+\.[\w-]+\.[\w-]*$/;
  */
 const recordId = (name: string) => /(?:[a-z0-9]I[dD]|[_-][iI][dD])$/.test(name) && !SECRET_NAME.test(name.replace(/card|session/gi, ""));
 
+/**
+ * A coupon's "code" ({"code": "SAVE10"}) is kept, or the call that applies it could not be tested. "code" is also what one-time and OAuth
+ * codes are called, so only when everything says coupon: the call's own address, a page and address that are not about signing in, no
+ * field beside it that goes with such a code, and a value with letters in it (never only digits).
+ */
+const COUPON_ADDRESS = /coupon|promo|voucher|discount/i;
+const SIGN_IN_ADDRESS = /auth|log[-_]?in|log[-_]?on|sign|sso|otp|mfa|2fa|factor|verif|token|session|passw|passcode|callback|invit|activat|regist|reset|recover|magic|sms|gift|(?:^|[^a-z])(?:pin|code)(?:[^a-z]|$)/i;
+const BESIDE_ONE_TIME_CODE = /phone|mobile|e-?mail|state|grant|client|redirect|verifier|nonce|scope|challenge|otp|user|provider/i;
+const COUPON_VALUE = /^(?=.*[a-z])[a-z0-9_-]{3,20}$/i;
+type Keep = (name: string, value: unknown) => boolean;
+const keepNothing: Keep = () => false;
+
+/** Every field name in a JSON value. */
+const fieldNames = (v: unknown): string[] => (v && typeof v === "object" ? Object.entries(v).flatMap(([k, x]) => [...(Array.isArray(v) ? [] : [k]), ...fieldNames(x)]) : []);
+
+function couponCodes(u: URL, page: string, body: unknown): Keep {
+    const names = [...u.searchParams.keys(), ...fieldNames(body)];
+    if (!COUPON_ADDRESS.test(u.pathname) || SIGN_IN_ADDRESS.test(u.hostname + u.pathname) || SIGN_IN_ADDRESS.test(page) || names.some((n) => BESIDE_ONE_TIME_CODE.test(n) || (SECRET_NAME.test(n) && !/^code$/i.test(n) && !recordId(n)))) return keepNothing;
+    return (name, value) => /^code$/i.test(name) && typeof value === "string" && COUPON_VALUE.test(value);
+}
+
 export const REDACTED = "[redacted]";
 /** How far into a JSON body the redaction and the shape description go, and how many array items a sample keeps. */
 const MAX_SAMPLE_DEPTH = 4;
@@ -41,18 +62,18 @@ const MAX_SAMPLE_ITEMS = 3;
 const MAX_SHAPE_DEPTH = 3;
 
 /** The query string of an address with every secret-looking parameter's value replaced ("" when there is none). */
-export function redactQuery(u: URL): string {
+export function redactQuery(u: URL, keep: Keep = keepNothing): string {
     const params = new URLSearchParams(u.search);
-    for (const name of new Set(params.keys())) if (SECRET_NAME.test(name) || params.getAll(name).some((v) => JWT_VALUE.test(v))) params.set(name, "redacted");
+    for (const name of new Set(params.keys())) if ((SECRET_NAME.test(name) && !params.getAll(name).every((v) => keep(name, v))) || params.getAll(name).some((v) => JWT_VALUE.test(v))) params.set(name, "redacted");
     const text = params.toString();
     return text ? `?${text}` : "";
 }
 
 /** A copy of a JSON value that is safe to keep as a sample: secret fields replaced, arrays shortened. */
-function sampleOf(value: unknown, depth = 0): unknown {
+function sampleOf(value: unknown, keep: Keep, depth = 0): unknown {
     if (depth > MAX_SAMPLE_DEPTH || value === null || typeof value !== "object") return value;
-    if (Array.isArray(value)) return value.slice(0, MAX_SAMPLE_ITEMS).map((item) => sampleOf(item, depth + 1));
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, (SECRET_NAME.test(k) && !recordId(k)) || (typeof v === "string" && JWT_VALUE.test(v)) ? REDACTED : sampleOf(v, depth + 1)]));
+    if (Array.isArray(value)) return value.slice(0, MAX_SAMPLE_ITEMS).map((item) => sampleOf(item, keep, depth + 1));
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, (SECRET_NAME.test(k) && !recordId(k) && !keep(k, v)) || (typeof v === "string" && JWT_VALUE.test(v)) ? REDACTED : sampleOf(v, keep, depth + 1)]));
 }
 
 /** A JSON-Schema-like description of a value's shape, as far as one example shows it. */
@@ -291,6 +312,7 @@ export class NetworkInterceptor {
         const method = req.method();
         const path = normalizeApiPath(u.pathname);
         const sent = jsonBody(req.postData());
+        const keep = couponCodes(u, pagePath, sent);
         // Every GraphQL operation is an endpoint of its own: one /graphql address carries reads and writes alike.
         const graphql = graphqlOf(sent ?? { query: u.searchParams.get("query"), operationName: u.searchParams.get("operationName"), extensions: u.searchParams.get("extensions") }, method);
         const key = `${method} ${u.origin}${path}${graphql ? `#${graphql.operation}` : ""}`;
@@ -314,11 +336,13 @@ export class NetworkInterceptor {
             statuses: union(before?.statuses, [res.status()]),
             responseSchema: body && take ? shapeOf(body) : before?.responseSchema,
             requestSchema: sent === undefined || !take ? before?.requestSchema : shapeOf(sent),
-            sampleRequestBody: sent === undefined || !take ? before?.sampleRequestBody : sampleOf(sent),
-            examplePath: (firstOk ? undefined : before?.examplePath) ?? u.pathname + redactQuery(u),
+            sampleRequestBody: sent === undefined || !take ? before?.sampleRequestBody : sampleOf(sent, keep),
+            examplePath: (firstOk ? undefined : before?.examplePath) ?? u.pathname + redactQuery(u, keep),
             queryParams: union(before?.queryParams, [...u.searchParams.keys()]),
             requiresAuth: before?.requiresAuth || Boolean(authorization || headers["x-api-key"]) || undefined,
             sentCookie: before?.sentCookie || cookie || undefined,
+            // A GET only: a POST that streams its answer (a chat reply) ends, and can be tested.
+            ...(before?.stream || (ok && method === "GET" && /^text\/event-stream\b/i.test(type)) ? { stream: true } : {}),
             source: "network",
             usedIn: union(before?.usedIn, [pagePath]),
         });

@@ -6,7 +6,8 @@ import { requireRoute } from '@/lib/seo/routes'
  *
  * A placeholder body so every registered URL resolves, redirects can be tested
  * and the sitemap is real. Styled entirely from tokens, so it inherits the site
- * floor and type scale rather than looking like a different site.
+ * floor and type scale rather than looking like a different site. It does not
+ * show the route's description: that describes the finished page, not this one.
  */
 export function Scaffold({ path }: { path: string }) {
   const route = requireRoute(path)
@@ -24,16 +25,9 @@ export function Scaffold({ path }: { path: string }) {
         Scaffold · design pending
       </p>
 
-      <h1 className="c4t-display-md" style={{ marginBottom: 'var(--space-5)' }}>
+      <h1 className="c4t-display-md" style={{ marginBottom: 'var(--space-10)' }}>
         {route.title}
       </h1>
-
-      <p
-        className="c4t-body-lg"
-        style={{ color: 'var(--text-secondary)', marginBottom: 'var(--space-10)' }}
-      >
-        {route.description}
-      </p>
 
       <dl
         style={{
@@ -52,10 +46,6 @@ export function Scaffold({ path }: { path: string }) {
         <dt style={{ color: 'var(--text-muted)' }}>Group</dt>
         <dd style={{ margin: 0 }}>{route.group}</dd>
       </dl>
-
-      <p className="c4t-body-sm" style={{ color: 'var(--text-muted)' }}>
-        Copy for this page is written and waiting in the handoff content.md.
-      </p>
 
       <Link
         href="/"

@@ -100,13 +100,20 @@ runner uses no AI account of its own, and nothing about AI is set up on your com
 
 ## When something goes wrong
 
-- **Your runner goes away** (closed, asleep, off the network): the exploration ends with "Your runner stopped answering while it
-  explored, so the exploration ended. Its browser went with it, so the work is not moved to another computer. Start the
-  exploration again." It is never moved to another computer. Tests already saved are kept.
+- **Your runner goes away for a short time** (asleep, off the network): the exploration waits for it. About a minute after the last
+  word from the runner the page says "Your runner “Office laptop” is not answering. The exploration waits up to 10 minutes for it and
+  then ends. Check that the computer is on and online, or stop the exploration now." When the runner is back it carries on with the same
+  attempt, and the page says so. Meanwhile the runner keeps working and sends its AI calls and saves again for up to 15 minutes.
+- **Your runner does not come back** within those 10 minutes (`EXPLORE_AWAY_MS`): the exploration ends with "Your runner stopped
+  answering while it explored and did not come back within 10 minutes, so the exploration ended. Its browser is on that computer, so the
+  work is not moved to another one. Start the exploration again." Tests already saved are kept, and anything the runner still sends is
+  refused. A runner that crashed and was started again does not take the exploration up; stop it on the page instead of waiting.
+- **A runner program from before this change** sends its calls again for only two and a half minutes: a longer loss can still end the
+  exploration on its side, with its own reason. Update it in Settings, Your runner.
 - **Stop exploring** on the page stops the child process on your runner. Tests already created are kept.
 - **The platform restarts** (a deploy) while you explore: the exploration carries on on your runner. The platform hands the job over
   ("The platform is restarting...") and the next platform process takes it up from the same runner task ("Picked up again"). Nothing is
-  explored twice. While the platform is away, the runner sends its AI calls and saves again for up to about two and a half minutes. Each
+  explored twice. While the platform is away, the runner sends its AI calls and saves again for up to 15 minutes. Each
   save is numbered, and the platform applies each number once (explore_task_state, migration 58, keeps what it needs between processes:
   the tests it made, the last save and its answers, the provider names). An agent run is not taken up again: its runner task is stopped.
 - **Fencing.** Every call from the runner carries the task and its attempt. A call for a task that is not running on that runner's
@@ -126,7 +133,7 @@ Recordings "on the server" stay refused in runners mode, with a sentence (record
 - **External security scanners** do not run on a runner (see above).
 
 - **A crash** (the platform killed, not stopped) still ends the exploration: only a graceful stop hands it over.
-- **A platform away for longer than about two and a half minutes** ends the exploration on the runner. Start it again.
+- **A platform away for longer than 15 minutes** ends the exploration on the runner. Start it again.
 - **Images counted on usage rows.** A look at screenshots made on a runner is labelled vision, but its image count is 0 (the tokens are right).
 
 ## Where it is proven
@@ -134,6 +141,8 @@ Recordings "on the server" stay refused in runners mode, with a sentence (record
 - `tests/platform/runner/explore-frames-on-runner.test.ts` (Watch live: no picture kept while nobody watches, a watched picture reaches the page with
   `onRunner`, fencing, the size and JPEG checks, an older runner's sentence, and the real runner sending pictures of its browser while the test
   watches) and `tests/platform/runner/remote-frames-unit.test.ts` (the runner takes no picture until it is told someone watches).
+- `tests/platform/runner/runner-handover.test.ts` ("an exploration whose runner loses its network": back in time, not back, stopped while silent)
+  and `tests/platform/runner/remote-sink-refusal-unit.test.ts` (the runner sends a call again for longer than the platform waits).
 - `tests/engine/explore/explore-restart.test.ts`: a graceful restart while a runner explores. The job is handed over with its task left running. The next
   platform process answers a repeated save as before, takes the next one, and finishes the job from the same task, every test made once.
 - `tests/engine/explore/explore-sink.test.ts` (chunked uploads, numbered saves, the state read back after a hand-over, sending again while the platform is

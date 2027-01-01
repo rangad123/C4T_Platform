@@ -13,7 +13,7 @@ import { DEFAULT_TRIAGE_SETTINGS, type BugRow, type Decision, type TriageSummary
 
 const summary = (tiles: Partial<TriageSummary["tiles"]>, over: Partial<TriageSummary> = {}): TriageSummary => ({
     tiles: { total: 39, critical: 0, high: 0, medium: 0, low: 0, duplicates: 0, awaitingApproval: 0, ...tiles },
-    insights: { fixNow: 0, duplicates: 0, invalid: 0, deferred: 0, awaiting: 0 },
+    insights: { invalid: 0 },
     tabs: { all: 39, triaged: 39, needsReview: 0, duplicates: 0, critical: 0, defer: 0 },
     newOrChanged: 0,
     openBugs: 39,

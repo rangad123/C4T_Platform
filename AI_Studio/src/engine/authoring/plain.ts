@@ -195,7 +195,8 @@ export async function runPlainAuthoring(ctx: EngineContext, req: PlainRequest, s
                 // The sentence itself is the test's intent; the title is its first line.
                 description,
                 category: PLAIN_CATEGORY,
-                ...keptOf(["plain-english", scenario!.type]),
+                // Words refused while tests that change data are off (paying, deleting): the tag keeps the test off production (environments/env.ts).
+                ...keptOf(["plain-english", scenario!.type, ...(refusalFor(description, { allowChanges: false }) ? ["changes-data"] : [])]),
                 source: { ...base.source, origin: PLAIN_ORIGIN },
             });
             const extra = { scenario, authoring: outcome.status, explanation: outcome.explanation };

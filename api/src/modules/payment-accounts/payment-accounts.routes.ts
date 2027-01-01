@@ -74,6 +74,12 @@ const upsertBody = z
         : Boolean(d.accountNumber),
     { message: 'Account number is required for a bank account', path: ['accountNumber'] },
   )
+  // Without it an Indian bank transfer cannot be made. Details saved before this rule stay usable:
+  // only a save, which replaces them in full, asks for it.
+  .refine((d) => d.paymentType !== 'IND_BANK_ACCOUNT' || Boolean(d.ifscCode), {
+    message: 'IFSC code is required for an Indian bank account',
+    path: ['ifscCode'],
+  })
   .refine((d) => (d.paymentType !== 'PAYPAL' ? true : Boolean(d.paypalEmail)), {
     message: 'PayPal email is required for a PayPal payout method',
     path: ['paypalEmail'],

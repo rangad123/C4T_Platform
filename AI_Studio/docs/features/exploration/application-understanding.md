@@ -63,7 +63,9 @@ and a page the sign-in opened no longer opens either, the session has ended: it 
 explores the rest signed out and says so.
 
 Without an AI key the deterministic sources are still processed, and the analysis notes that rules were not read from documents, tests
-or pages. AI work uses the
+or pages. A run of a fixed-rule agent (Accessibility, Security, Responsive UI, Localization, Performance, and UX without the AI screen
+review) asks the AI nothing: it updates what the crawl saw, keeps the rules read before, and leaves new text and a changed repository for
+the next run that reads with AI, or for **Read again**. AI work uses the
 key chosen by the person who started the analysis.
 
 A database schema file is SQL (`CREATE TABLE`) or a Prisma schema, at most 1 MB, at most 20 per project. It is stored and read as text,

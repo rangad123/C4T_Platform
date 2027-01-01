@@ -10,6 +10,7 @@ import { Avatar } from '@/components/admin/Avatar'
 import { Button } from '@/components/ds/core/Button'
 import { EmptyState } from '@/components/ds/admin/EmptyState'
 import { formatDate } from '@/lib/admin/format'
+import { isSuspended, SUSPENDED_NOTICE } from '@/lib/suspended-organisation'
 import { Notice, type NoticeCopy } from '@/components/admin/Notice'
 import { SubmitButton } from '@/components/ds/core/SubmitButton'
 import { resendVerificationEmail } from './profile/actions'
@@ -81,6 +82,7 @@ function buildNarrative(
  * role that account already has — said here rather than left to guess.
  */
 const NOTICES: Record<string, NoticeCopy> = {
+  ...SUSPENDED_NOTICE,
   /** Sent by `/app/ai-studio` to an account without the `ai_studio.access` grant. */
   'ai-studio-no-access': {
     tone: 'warning',
@@ -110,6 +112,7 @@ export default async function CustomerDashboardPage({
 
   const recentProjects = projects ?? []
   const organisation = organisations?.[0]
+  const suspended = isSuspended(organisation)
 
   const projectCount = Object.values(stats?.projects ?? {}).reduce((sum, n) => sum + n, 0)
   const inProgressCount = stats?.projects.IN_PROGRESS ?? 0
@@ -135,7 +138,7 @@ export default async function CustomerDashboardPage({
           gap: 'var(--space-8)',
         }}
       >
-        <Notice code={notice} notices={NOTICES} />
+        <Notice code={notice ?? (suspended ? 'org-suspended' : undefined)} notices={NOTICES} />
 
         {/* Where a new sign-up lands, so the one step left is said here and
             not only on the profile page. */}
@@ -244,11 +247,15 @@ export default async function CustomerDashboardPage({
             <EmptyState
               icon="briefcase"
               title="No projects yet"
-              description="Set up your first test and it will appear here."
+              description={
+                suspended ? undefined : 'Set up your first test and it will appear here.'
+              }
               action={
-                <Button href="/app/customer/projects/new" variant="primary" iconLeft="plus">
-                  Set up a test
-                </Button>
+                suspended ? undefined : (
+                  <Button href="/app/customer/projects/new" variant="primary" iconLeft="plus">
+                    Set up a test
+                  </Button>
+                )
               }
             />
           ) : (

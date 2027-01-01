@@ -106,6 +106,7 @@ async function predictOverflow(o: { expansion: number; percent: number; px: numb
   const dims = (x: ReturnType<typeof snap>) => ({ scrollWidth: x.scrollWidth, clientWidth: x.clientWidth, scrollHeight: x.scrollHeight, clientHeight: x.clientHeight });
   const text = (el: Element) => (el.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 120);
   const out: PredictFact[] = [];
+  const counts = new Map<Node, Map<string, number>>(); // E11: the DOM does not change from here to the return, so sel() counts each candidate once (T119)
   const selfFlagged = new Set<Element>();
 
   for (const el of elements) {
@@ -122,7 +123,7 @@ async function predictOverflow(o: { expansion: number; percent: number; px: numb
       selfFlagged.add(el);
       // Expansion would end in ellipsis/clamp truncation whose full text stays in the tooltip: intentional accessible truncation (same rule as the overflow check).
       if ((s.textOverflow === 'ellipsis' || (s.getPropertyValue('-webkit-line-clamp') || 'none') !== 'none') && H.fullTextSource(el, (el.textContent ?? '').trim().replace(/\s+/g, ' ')) === 'title') continue;
-      if (!only || only.has(el)) out.push({ kind: kindOf(s), via: 'self', selector: H.sel(el), text: text(el), overflowX: s.overflowX, overflowY: s.overflowY, deltaX, deltaY, thresholdX, thresholdY, before: dims(b), after: dims(a) });
+      if (!only || only.has(el)) out.push({ kind: kindOf(s), via: 'self', selector: H.sel(el, counts), text: text(el), overflowX: s.overflowX, overflowY: s.overflowY, deltaX, deltaY, thresholdX, thresholdY, before: dims(b), after: dims(a) });
     }
   }
   for (const el of elements) {
@@ -139,7 +140,7 @@ async function predictOverflow(o: { expansion: number; percent: number; px: numb
     const deltaY = Math.max(0, a.rect.bottom - ap.rect.bottom, ap.rect.top - a.rect.top);
     const thresholdX = threshold(bp.clientWidth), thresholdY = threshold(bp.clientHeight);
     if ((deltaX > thresholdX || deltaY > thresholdY) && (!only || only.has(el))) {
-      out.push({ kind: kindOf(ps), via: 'parent', selector: H.sel(el), parent: H.sel(parent), text: text(el), overflowX: ps.overflowX, overflowY: ps.overflowY, deltaX, deltaY, thresholdX, thresholdY, before: dims(b), after: dims(a) });
+      out.push({ kind: kindOf(ps), via: 'parent', selector: H.sel(el, counts), parent: H.sel(parent, counts), text: text(el), overflowX: ps.overflowX, overflowY: ps.overflowY, deltaX, deltaY, thresholdX, thresholdY, before: dims(b), after: dims(a) });
     }
   }
   if (only || !retry.size) return out;

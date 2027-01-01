@@ -26,5 +26,14 @@ export interface AgentOutcomeModule<T = unknown> {
     headline(outcome: T): string | null;
 }
 
+/** What an outcome leaves to do: problems nobody has dealt with, or a part without an answer (neither failed nor fine); null for neither. */
+export type Unresolved = "problems" | "unclear" | null;
+
+/** An agent's module as the Workspace and the Projects list read it (testing-agents/workspace.ts needsAttention). */
+export interface WorkspaceOutcomeModule<T = unknown> extends AgentOutcomeModule<T> {
+    /** Judged from what `headline` counts, so the mark and the line never disagree. */
+    unresolved(outcome: T): Unresolved;
+}
+
 /** "1 page", "3 pages". */
 export const counted = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;

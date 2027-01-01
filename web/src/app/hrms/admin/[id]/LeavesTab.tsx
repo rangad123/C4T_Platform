@@ -6,6 +6,7 @@ import { Table, type TableColumn } from '@/components/ds/admin/Table'
 import { StatusBadge } from '@/components/admin/StatusBadge'
 import { Button } from '@/components/ds/core/Button'
 import { ConfirmSubmit } from '@/components/admin/ConfirmSubmit'
+import { OWN_LEAVE_NOTE, mayApproveOwnLeave } from '@/lib/hrms/own-leave'
 import { cancelEmployeeLeave, decideLeaveRequest } from './actions'
 
 interface BalanceRow {
@@ -36,6 +37,7 @@ export async function LeavesTab({
   employeeId: string
   detailPath: string
   financialYear: string
+  /** False on the viewer's own record: there, only a sole administrator may approve or cancel. */
   canDecide: boolean
 }) {
   const [balances, requests] = await Promise.all([
@@ -44,6 +46,11 @@ export async function LeavesTab({
     }),
     serverFetchOrNull<RequestRow[]>(`hrms/employees/${employeeId}/leaves/requests`),
   ])
+
+  const actsOnOwn =
+    !canDecide &&
+    (requests ?? []).some((row) => row.status === 'PENDING' || row.status === 'APPROVED') &&
+    (await mayApproveOwnLeave())
 
   const balanceColumns: readonly TableColumn<BalanceRow>[] = [
     { key: 'type', header: 'Leave type', render: (row) => row.leaveType.name },
@@ -70,7 +77,7 @@ export async function LeavesTab({
       align: 'right',
       interactive: true,
       render: (row) =>
-        row.status === 'PENDING' && canDecide ? (
+        row.status === 'PENDING' && (canDecide || actsOnOwn) ? (
           <span style={{ display: 'inline-flex', gap: 'var(--space-3)' }}>
             <form action={decideLeaveRequest.bind(null, employeeId)}>
               <input type="hidden" name="financialYear" value={financialYear} />
@@ -80,16 +87,18 @@ export async function LeavesTab({
                 Approve
               </Button>
             </form>
-            <form action={decideLeaveRequest.bind(null, employeeId)}>
-              <input type="hidden" name="financialYear" value={financialYear} />
-              <input type="hidden" name="requestId" value={row.id} />
-              <input type="hidden" name="status" value="REJECTED" />
-              <Button type="submit" variant="secondary" size="sm" iconLeft="x">
-                Reject
-              </Button>
-            </form>
+            {canDecide ? (
+              <form action={decideLeaveRequest.bind(null, employeeId)}>
+                <input type="hidden" name="financialYear" value={financialYear} />
+                <input type="hidden" name="requestId" value={row.id} />
+                <input type="hidden" name="status" value="REJECTED" />
+                <Button type="submit" variant="secondary" size="sm" iconLeft="x">
+                  Reject
+                </Button>
+              </form>
+            ) : null}
           </span>
-        ) : row.status === 'APPROVED' && canDecide ? (
+        ) : row.status === 'APPROVED' && (canDecide || actsOnOwn) ? (
           <form action={cancelEmployeeLeave.bind(null, employeeId)}>
             <input type="hidden" name="financialYear" value={financialYear} />
             <input type="hidden" name="requestId" value={row.id} />
@@ -124,7 +133,7 @@ export async function LeavesTab({
         )}
       </Panel>
 
-      <Panel title="Requests">
+      <Panel title="Requests" description={actsOnOwn ? OWN_LEAVE_NOTE : undefined}>
         {requests === null ? (
           <EmptyState icon="alert-triangle" title="The leave requests could not be loaded" />
         ) : requests.length > 0 ? (

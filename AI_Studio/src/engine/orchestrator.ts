@@ -52,13 +52,13 @@ import { ProbeReuse, type KnownApis, type KnownPages } from "./memory/probe-reus
 import { EVENT_PAGES_REUSED, explorationReuseOn } from "./llm/without-ai.js";
 import { levelSettings, visionOn, type ExplorationBudgets, type ExploreLevel } from "./levels.js";
 import { buildScreenMap, coverWithTests, rolePagesOf, type CrawlTransition, type RoleCrawl } from "./screenmap/map.js";
-import { asRole, roleCredentials, roleDifferences } from "./identity/role-differences.js";
+import { asRole, handOverAccounts, roleCredentials, roleDifferences, switchableAccounts } from "./identity/role-differences.js";
 import { refusedBy } from "./memory/notes.js";
 import { createTestData, makeRunTag } from "./testdata/generate.js";
 import { parseRequirements, parseRequirementsDeterministic, type Requirement } from "./requirements/parse.js";
 import { assertCredentialsStayHome } from "./spec/credential-origin.js";
 import { TestSpecSchema, type Scenario, type Step, type TestSpec } from "./spec/schema.js";
-import { scenarioAccountLane } from "./validation/lanes.js";
+import { mergeLanes, roleLane, scenarioAccountLane } from "./validation/lanes.js";
 import { analyzeApplication } from "./understanding/analyzer.js";
 import type { ApiEndpointModel, AppModel } from "./understanding/app-model.js";
 import { validateBatch, type TestUnderValidation, type ValidationOutcome } from "./validation/validator.js";
@@ -456,6 +456,8 @@ export function mergeApis(openapi: ApiEndpointModel[], observed: ApiEndpointMode
         if (same) {
             // Only the pages that call it: whether it needs sign-in stays the document's, since apps send their token to public calls too.
             same.usedIn = [...new Set([...same.usedIn, ...o.usedIn])];
+            // A document often calls a stream plain JSON (a framework's default): what was seen decides.
+            if (o.stream) same.stream = true;
             continue;
         }
         out.push(o);
@@ -537,6 +539,8 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
         let apiAccess: ApiAccessRow[] = [];
         /** Record ids each account's documented list endpoints hold (same-level API checks). */
         let apiLists: ApiListRow[] = [];
+        /** The accounts a planned test may hand over between: with data changes on, those that can sign in (as far as the access survey tried). */
+        const handOverTo = () => (dataChanges ? handOverAccounts(req.roles?.filter((r) => !accessReach.length || accessReach.some((a) => a.who === r.name)), authState.loggedIn ? creds : undefined) : []);
         const from = req.plan ?? req.resume;
         // Site memory informs the prompts below and the change summary, and (reuse on) where the sign-in page is.
         const memory = await openMemory(ctx, sink, { origin, enabled: req.useMemory !== false, secrets: secretValues(req) });
@@ -857,6 +861,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                 }
                 // The project's testing agents leave out the Test Case Generation Agent: no journeys are planned, only the checks run.
                 if (req.functionalTests === false) ctx.emit({ stage: "planning", kind: "functional_tests_off", message: "No functional test cases are planned: this project's testing agents do not include the Test Case Generation Agent." });
+                const handOver = handOverTo().map((a) => a.name);
                 scenarios =
                     req.functionalTests === false
                         ? []
@@ -871,6 +876,7 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
                               digestElementsPerPage: levelSettings(req).digestElementsPerPage,
                               roles: req.roles?.map((r) => r.name),
                               roleDifferences: roleDifferences(accessReach),
+                              ...(handOver.length ? { handOver } : {}),
                               warnings: summary.errors,
                               ...(testData ? { testData: { tag: testData.tag } } : {}),
                               allowPurchases: dataChanges,
@@ -1277,24 +1283,30 @@ async function runWebAndApiGeneration(ctx: EngineContext, req: GenerationRequest
             // One lane per account: scenarios that sign in as the same account share its state on the server (cart, discount,
             // profile), so they are written one at a time; signed-out ones and other accounts' run beside them, up to CONCURRENCY.
             const laneOf = (scenario: Scenario): string | undefined => scenarioAccountLane(scenario, roleCredentials(scenario, req.roles, creds?.username)?.name, Boolean(creds && authState.loggedIn));
-            const sharing = scenarios.filter((s, _, all) => laneOf(s) !== undefined && all.filter((o) => laneOf(o) === laneOf(s)).length > 1).length;
+            // A hand-over holds the lane of each of its accounts.
+            const lanes = mergeLanes(scenarios.map((s) => (s.handOver ? s.handOver.map((p) => roleLane(p.account)) : [laneOf(s)])));
+            const sharing = lanes.filter((l, _, all) => l !== undefined && all.filter((o) => o === l).length > 1).length;
             if (sharing) ctx.emit({ stage: "generation", kind: "account_lanes", message: `${sharing} scenarios that sign in as the same account are written one at a time` });
-            const results = await mapLanes(scenarios, ctx.config.CONCURRENCY, laneOf, async (scenario) => {
+            const results = await mapLanes(scenarios, ctx.config.CONCURRENCY, (_s, i) => lanes[i], async (scenario) => {
                 throwIfAborted(ctx.signal);
                 ctx.emit({ stage: "generation", kind: "scenario_started", message: `${scenario.scenarioId} ${scenario.title}`, data: { scenarioId: scenario.scenarioId } });
                 const runId = await sink.startAgentRun("web-authoring", `${scenario.scenarioId} ${scenario.title}`);
                 try {
                     // A role scenario is written signed in as its own test account, and its script runs as that account.
-                    const asAccount = roleCredentials(scenario, req.roles, creds?.username);
+                    const asAccount = scenario.handOver ? undefined : roleCredentials(scenario, req.roles, creds?.username);
+                    // A hand-over signs in only with continueAs, as the project's own accounts (never a newly registered one the other knows nothing of).
+                    const accounts = scenario.handOver ? handOverTo().filter((a) => scenario.handOver!.some((p) => p.account === a.name)) : [];
+                    const missing = scenario.handOver?.find((p) => !accounts.some((a) => a.name === p.account));
                     const scenarioRules = rulesForScenario(scenario, req.appKnowledge);
-                    const as = await authoringAccount(scenario, { objective: false, roleAccount: Boolean(asAccount), signsInAsMain: laneOf(scenario) === "main" });
-                    const outcome = await authorWebSpec({
+                    const as = scenario.handOver ? { scenario } : await authoringAccount(scenario, { objective: false, roleAccount: Boolean(asAccount), signsInAsMain: laneOf(scenario) === "main" });
+                    const outcome: AuthorOutcome = missing ? { status: "blocked", steps: [], testData: {}, explanation: dataChanges ? `It needs the test account “${missing.account}”, which is not set up or could not sign in. Check it in Settings → Sign-in, then create the test again.` : "It changes data as more than one person, and this project does not allow tests that change data." } : await authorWebSpec({
                         ctx,
                         browser,
                         baseUrl: origin,
                         model,
                         scenario: as.scenario,
-                        credentials: as.credentials ?? (asAccount ? asAccount.credentials : creds && authState.loggedIn ? creds : undefined),
+                        ...(accounts.length ? { accounts } : {}),
+                        credentials: scenario.handOver ? undefined : as.credentials ?? (asAccount ? asAccount.credentials : creds && authState.loggedIn ? creds : undefined),
                         onAction: (a) => sink.agentAction(runId, a),
                         vision: wantVision,
                         maxSteps: levelSettings(req).authoringMaxSteps,
@@ -2305,16 +2317,6 @@ export function objectivePursuits(
         }
     }
     return { objectives, overCap, pursuits, skipped };
-}
-
-/**
- * The test accounts a test writer may switch between with continueAs (workflows-3), when there are two people or more among them: the
- * project's own sign-in as "main" (a name no test account may take; a script signs it in with TEST_USERNAME / TEST_PASSWORD), then the
- * named test accounts a script can read the details of. None otherwise.
- */
-export function switchableAccounts(roles: readonly RoleLogin[] | undefined, main: Credentials | undefined): RoleLogin[] {
-    const accounts = [...(main ? [{ name: "main", ...main }] : []), ...(roles ?? []).filter((r) => r.name !== "main" && /^[a-z][a-z0-9_-]{0,59}$/.test(r.name))];
-    return new Set(accounts.map((a) => a.username)).size >= 2 ? accounts : [];
 }
 
 /**

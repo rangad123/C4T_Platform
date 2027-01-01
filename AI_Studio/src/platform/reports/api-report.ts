@@ -52,7 +52,7 @@ export function apiDetailHtml(o: ApiOutcome, r?: Pick<AgentReport, "findings">):
     for (const t of o.tests) if (t.evidence && t.evidence.request.body !== null) bodies.set(String(t.evidence.request.body), [...(bodies.get(String(t.evidence.request.body)) ?? []), t.testKey]);
     const bodyList = [...bodies].map(([b, keys]) => `<li><span class="mono">${keys.map(esc).join(", ")}</span><pre class="mono">${esc(b)}</pre></li>`).join("");
     // A verified finding is a key finding of the report; without the report, it is named here with its state.
-    const unlinked = o.findings.filter((f) => !r || !no((x) => x.findingId === f.id || x.id === f.id || x.testId === f.testId));
+    const unlinked = o.findings.filter((f) => !r || !no((x) => x.findingId === f.id || x.id === f.id || x.testId === f.testId || !!x.testIds?.includes(f.testId)));
     const findings = unlinked.map((f) => `<li>${esc(f.title)} <span class="mute">${esc(f.stateLabel)}${f.severity ? `, ${esc(f.severity)} severity` : ""}${f.reproduced.of ? `, failed the same way ${f.reproduced.same} of ${f.reproduced.of} times` : ""}</span><br><span class="mute">Expected: ${esc(f.expected)}</span><br><span class="mute">What happened: ${esc(f.observed)}</span></li>`).join("");
     return `<p><strong>${esc(o.headline)}</strong></p>
 ${o.tests.length ? `<div class="tw"><table><thead><tr><th>Test</th><th>Endpoint</th><th>Check</th><th>Expected</th><th>Answered</th><th>API document</th><th>Result</th>${r ? "<th>Finding</th>" : ""}</tr></thead><tbody>\n${rows}\n</tbody></table></div>` : `<p>No API test was made in ${o.run ? "this run" : "its runs"}.</p>`}

@@ -1,5 +1,5 @@
 /**
- * The web's copy of the shared report model (src/platform/reports/agent-report.ts, types only: the web does not import server files).
+ * The web's copy of the shared report model (src/platform/reports/agent-report.ts, types only).
  * Keep it identical to the server file's type block; tests/platform/reports/agent-report-html-unit.test.ts fails when they differ.
  */
 import type { AgentId } from "../../testing-agents/testing-agents";
@@ -123,8 +123,6 @@ export interface ReportSection {
     title: string;
     claims: Claim[];
     table?: ReportTable;
-    /** ReportFinding ids shown in this section, in order. */
-    findings?: string[];
 }
 
 export type Verdict = "problems-found" | "no-problems-found" | "incomplete" | "not-run";
@@ -154,8 +152,6 @@ export interface AgentReport {
         /** Always "rules" today. */
         author: Author;
     };
-    /** Key numbers (also the old headline's counts), for the scorer and the card. */
-    metrics: Record<string, number>;
     /** Agent-specific order (RQ-D); the composer adds summary/limitations/glossary. */
     sections: ReportSection[];
     /** De-duplicated, most important first. */

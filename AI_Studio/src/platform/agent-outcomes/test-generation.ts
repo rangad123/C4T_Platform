@@ -3,7 +3,7 @@ import { AppIntelStore } from "../knowledge/app-intel-store.js";
 import { caseOutcomeOf, type AppModelReader } from "../cases/outcome.js";
 import { casesLine, outcomeCounts, type CaseOutcome } from "../cases/outcome-types.js";
 import { caseRunOutcomeOf } from "../cases/run-outcome.js";
-import { type AgentOutcomeCtx, type AgentOutcomeModule } from "./types.js";
+import { type AgentOutcomeCtx, type WorkspaceOutcomeModule } from "./types.js";
 
 /**
  * The newest application model that is not another agent's: each exploration ends by updating the model from what it saw
@@ -20,9 +20,11 @@ const caseAppModel =
         return v ? (await store.version(projectId, v.version))?.model : undefined;
     };
 
-/** Test Case Generation: the tree and its test cases (case-outcome.ts), from its own runs only. */
-export const outcome: AgentOutcomeModule<CaseOutcome> = {
+/** Test Case Generation: the tree and its test cases (cases/outcome.ts), from its own runs only. */
+export const outcome: WorkspaceOutcomeModule<CaseOutcome> = {
     outcome: (ctx) => caseOutcomeOf(ctx.p, ctx.projectId, caseAppModel(ctx)),
     runOutcome: (ctx, jobId) => caseRunOutcomeOf(ctx.p, ctx.projectId, jobId),
     headline: (o) => (o.runs.length ? casesLine(outcomeCounts(o)) : null),
+    // It writes test cases and judges nothing: only how its run ended can need a look.
+    unresolved: () => null,
 };

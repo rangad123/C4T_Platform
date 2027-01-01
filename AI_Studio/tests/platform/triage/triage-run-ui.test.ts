@@ -26,7 +26,7 @@ let projectId = "";
 const run = (over: Partial<Run>): Run => ({ id: "r1", status: "running", total: 3, done: 0, failed: 0, message: null, startedAt: "2026-12-05T09:00:00.000Z", finishedAt: null, startedBy: null, model: "triage-model", live: null, ...over });
 const summary = (newOrChanged: number, latest: Run | null): TriageSummary => ({
     tiles: { total: 3, critical: 0, high: 0, medium: 0, low: 0, duplicates: 0, awaitingApproval: 0 },
-    insights: { fixNow: 0, duplicates: 0, invalid: 0, deferred: 0, awaiting: 0 },
+    insights: { invalid: 0 },
     tabs: { all: 3, triaged: 0, needsReview: 0, duplicates: 0, critical: 0, defer: 0 },
     newOrChanged,
     openBugs: 3,

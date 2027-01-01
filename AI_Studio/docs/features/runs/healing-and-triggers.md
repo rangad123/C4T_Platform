@@ -154,6 +154,9 @@ GET /api/triggers/<token>/status/<jobId>
 20), `error` (the run could not complete; `message` says why) or `cancelled`. `passed` is `null` until the run has
 finished. A token can only read the runs it started (anything else is `404`).
 
+`notABug` lists the tests that failed only on a problem a person marked **Not a bug**, each with their `reason` (present only when there
+are some). They count as passed, as in the JUnit file ([bug-verification.md](bug-verification.md)).
+
 Once finished, `notRun` lists (up to 20, present only when there are some) the tests the run was given and did not run,
 each with `why`: waiting for approval, held because a shared part it uses changed after approval, or not runnable here.
 They are not counted as passed or failed, and an older result of theirs is never reported. A test **held because a shared

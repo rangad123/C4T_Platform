@@ -162,11 +162,12 @@ const POLICY: Record<Action, Rule> = {
 
   // ─── Bug ───────────────────────────────────────────────────────────────────
   /**
-   * `bug:reporter` does not look at the roster, on purpose. A tester removed from the project (or
-   * whose work there is over) keeps every right below that `bug:reporter` grants on their own bugs,
-   * reading, commenting, and verifying or reopening once fixed among them: verification belongs to
-   * the person who found the bug (owner decision, round 9 question 11). Filing a new bug still needs
-   * an active assignment (`bug.create`).
+   * `bug:reporter` needs an account that is still a tester's, staff's, or on the project's own
+   * customer team (relations.ts), but does not look at the roster, on purpose. A tester removed
+   * from the project (or whose work there is over) keeps every right below that `bug:reporter`
+   * grants on their own bugs, reading, commenting, and verifying or reopening once fixed among
+   * them: verification belongs to the person who found the bug (owner decision, round 9 question
+   * 11). Filing a new bug still needs an active assignment (`bug.create`).
    */
   'bug.read': {
     relations: [

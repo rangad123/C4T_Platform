@@ -28,3 +28,19 @@ describe("key pages of an app routed by a query value", () => {
         expect(picked).toHaveLength(1);
     });
 });
+
+describe("pages whose scripts failed while exploring", () => {
+    const failed = (path: string, type: PageType) => ({ ...page(path, type), consoleErrors: ["boom"] });
+    const paths = (pages: PageModel[], max: number) => selectKeyPages(model(pages), max).map((k) => k.page.path);
+    const shop = [page("/", "home", 0), page("/login", "login"), failed("/reports", "other"), failed("/stock", "other"), failed("/prices", "other"), page("/about", "other")];
+
+    it("are all checked when there is room, past the limit for their type", () => {
+        expect(paths(shop, 10).sort()).toEqual(["/", "/login", "/prices", "/reports", "/stock"]);
+    });
+
+    it("never push out another type of page, and one template stays one page", () => {
+        expect(paths(shop, 3).sort()).toEqual(["/", "/login", "/prices"]);
+        expect(paths(shop, 4)).toHaveLength(4);
+        expect(paths([failed("/item/1", "detail"), failed("/item/2", "detail")], 10)).toEqual(["/item/1"]);
+    });
+});

@@ -132,6 +132,10 @@ export function loadLatencyRuntime(): LatencyRuntime {
 export const LATENCY_ADVICE =
     "Look at what the endpoint does per request: slow database queries, missing indexes, work that could be cached, or calls to other services. Compare with how long it takes when nothing else is running.";
 
+/** The check's words for a call that answered with a server error: a failure, never slowness. */
+export const SPEED_CHECK_SERVER_ERROR = /fails instead of answering/;
+export const SPEED_CHECK_SERVER_ERROR_ADVICE = "Look in the server’s log for the error at the time of the run.";
+
 export const LATENCY_BASIS = "API endpoint answers slowly";
 
 export interface LatencyGenOptions {
@@ -181,7 +185,7 @@ export function generateLatencySpecs(endpoints: ApiEndpointModel[], opts: Latenc
 
 /** A failed run is a latency finding only when the failing step is the latency check and its error is the check's own message. */
 export function latencyFinding(spec: TestSpec, run: ScriptRun): string | undefined {
-    return stepFinding(spec, run, (s) => s?.action === "assertResponse" && s.check === "latency", LATENCY_FAILURE_PREFIX, () => LATENCY_ADVICE);
+    return stepFinding(spec, run, (s) => s?.action === "assertResponse" && s.check === "latency", LATENCY_FAILURE_PREFIX, (message) => (SPEED_CHECK_SERVER_ERROR.test(message) ? SPEED_CHECK_SERVER_ERROR_ADVICE : LATENCY_ADVICE));
 }
 
 /** Worst severity of a latency finding reason (undefined if it is not one). */

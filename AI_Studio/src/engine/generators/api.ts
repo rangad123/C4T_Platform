@@ -19,10 +19,11 @@ import { CONTRACT_HELPER_SOURCE } from "../contracts/check.js";
 import { RELATION_HELPER_SOURCE } from "../validation/relation.js";
 import { PARALLEL_HELPER_SOURCE } from "../api/concurrency.js";
 import { DRIFT_HELPER_SOURCE } from "../contracts/drift.js";
+import { API_NOT_SIGNED_IN } from "../evidence/failure-facts.js";
 import { ACCESS_API_HELPER_SOURCE, ACCESS_HELPER_SOURCE } from "../identity/access.js";
 import { LATENCY_HELPER_SOURCE, LATENCY_TEST_TIMEOUT_MS } from "../performance/latency.js";
 import { isLoadStep, LOAD_CALL_SOURCE, LOAD_HELPER_SOURCE, normalizeLoadBudgets } from "../performance/load.js";
-import { SECURITY_HELPER_SOURCE, isSecurityCheck } from "../security/checks.js";
+import { HELD_HELPER_SOURCE, SECURITY_HELPER_SOURCE, isSecurityCheck } from "../security/checks.js";
 import { assertCredentialsStayHome, CREDENTIAL_ORIGIN_HELPER_SOURCE } from "../spec/credential-origin.js";
 import { RUN_ADDRESS_HELPER_SOURCE, RUN_ADDRESS_IMPORT } from "../spec/run-address.js";
 import { CLEANUP_IMPORTS, TLS_IMPORT } from "./node-imports.js";
@@ -146,6 +147,13 @@ const API_SIGN_IN_SOURCE = `/**
 let apiBrowser: Browser | undefined;
 let apiSession: { test: string; request?: APIRequestContext } | undefined;
 test.afterAll(async () => { await apiBrowser?.close().catch(() => undefined); });
+/** Why the calls go unsigned, kept with the run: the first line only (the lines after it can quote what was typed). */
+async function apiUnsigned(why: string): Promise<undefined> {
+    const note = ${JSON.stringify(API_NOT_SIGNED_IN)} + why.split("\\n")[0].replace("“project-sign-in-from-settings”", "the project's account").slice(0, 300);
+    console.log("AITP: " + note);
+    await test.info().attach("notes", { body: JSON.stringify([note]), contentType: "application/json" });
+    return undefined;
+}
 async function apiSignedIn(): Promise<APIRequestContext | undefined> {
     if (process.env.API_TOKEN || process.env.API_AUTH_HEADER) return undefined;
     const testId = test.info().testId;
@@ -168,8 +176,7 @@ async function apiSignedIn(): Promise<APIRequestContext | undefined> {
     } catch (e) {
         // No browser to sign in with (a runner that has not fetched one): a named account says so; the project's own account goes unsigned, as before C1.
         if (API_SIGN_IN_AS) throw e;
-        console.log("AITP: the API calls are not signed in: no browser could be started (" + String((e as Error)?.message ?? e).split("\\n")[0] + ")");
-        return undefined;
+        return apiUnsigned("no browser could be started (" + String((e as Error)?.message ?? e).split("\\n")[0] + ")");
     }
     const page = await context.newPage();
     try {
@@ -178,8 +185,7 @@ async function apiSignedIn(): Promise<APIRequestContext | undefined> {
         // A named account was asked for: say why it could not be used. The project's own account: the calls go unsigned, as before C1.
         await context.close().catch(() => undefined);
         if (API_SIGN_IN_AS) throw e;
-        console.log("AITP: the API calls are not signed in: " + String((e as Error)?.message ?? e).split("\\n")[0]);
-        return undefined;
+        return apiUnsigned(String((e as Error)?.message ?? e));
     } finally {
         await page.close().catch(() => undefined);
     }
@@ -286,6 +292,9 @@ function renderStep(step: Step, declared: Set<string>, prev?: Extract<Step, { ac
     return `${uses.length ? `need(${uses.map(lit).join(", ")});\n        ` : ""}${stepLine(step, prev)}`;
 }
 
+/** A leaked sign-in secret checked again: gone, empty and masked are all fixed (security/functional.ts sensitiveFieldSpecs, which names its source). */
+const isSecretGone = (s: Step) => s.action === "assertResponse" && s.check === "jsonType" && s.expected === "undefined" && Boolean(s.path && s.source);
+
 function stepLine(step: Step, prev?: Extract<Step, { action: "request" }>): string {
     switch (step.action) {
         case "request": {
@@ -310,6 +319,7 @@ function stepLine(step: Step, prev?: Extract<Step, { action: "request" }>): stri
                     if (hasPlaceholder(exp)) return `expect(String(at(last.json, ${lit(step.path ?? "")}))).toBe(${expr(exp)});`;
                     return `expect(at(last.json, ${lit(step.path ?? "")})).toEqual(${JSON.stringify(exp)});`;
                 case "jsonType": {
+                    if (isSecretGone(step)) return `expect(heldType(last.json, ${JSON.stringify(step.path!.split("."))})).toBe("undefined");`;
                     const target = step.path ? `at(last.json, ${lit(step.path)})` : "last.json";
                     return `expect(typeOf(${target})).toBe(${lit(String(exp))});`;
                 }
@@ -345,7 +355,7 @@ function stepLine(step: Step, prev?: Extract<Step, { action: "request" }>): stri
                 case "tlsCertificate":
                 case "openRedirect":
                     // Judged over every response of the test (`calls`), see ../security/checks.ts.
-                    return `await secAssert(calls, ${lit(step.check)}, ${exp === undefined ? "undefined" : lit(String(exp))});`;
+                    return `await secAssert(calls, ${lit(step.check)}, ${exp === undefined ? "undefined" : lit(String(exp))}, (name, body) => test.info().attach(name, { body, contentType: "application/json" }));`;
             }
             return "";
         }
@@ -400,7 +410,7 @@ const IGNORE_HTTPS_ERRORS = ${passive};
 const DRIFT_OBSERVE = ${!passive};
 ${signs ? `/** The named test account the API calls sign in as when there is no token ("" = the project's own account). */\nconst API_SIGN_IN_AS = ${lit(signInAs(spec))};\n` : ""}${dataRows ? dataSetDeclaration(spec, dataRows) : dataDeclaration(spec, true)}
 ${helpers}
-${signs || spec.steps.some((s) => s.action === "assertResponse" && s.check === "statusDenied") ? `// The sign-in and access helpers' pages are not this API test's evidence: no screenshot or recording of them is kept.\ntest.use({ screenshot: "off", video: "off" });\n` : ""}${DRIFT_HELPER_SOURCE}${security ? `\n${SECURITY_HELPER_SOURCE}` : ""}${spec.steps.some((s) => s.action === "assertResponse" && s.check === "matchesSchema") ? `\n${CONTRACT_HELPER_SOURCE}` : ""}${spec.steps.some((s) => s.action === "assertResponse" && s.check === "relation") ? `\n${RELATION_HELPER_SOURCE}` : ""}${dbCheckSetup(spec.steps).helper}${spec.steps.some((s) => s.action === "request" && s.parallel !== undefined) ? `\n${PARALLEL_HELPER_SOURCE}` : ""}${spec.steps.some((s) => s.action === "assertResponse" && s.check === "latency") ? `\n${LATENCY_HELPER_SOURCE}` : ""}${hasLoad ? `\n${LOAD_HELPER_SOURCE}${LOAD_CALL_SOURCE}` : ""}${spec.steps.some((s) => s.action === "assertResponse" && s.check === "statusDenied") ? `\n${ACCESS_API_HELPER_SOURCE}` : ""}${signs ? `\n${API_SIGN_IN_SOURCE}${ACCESS_HELPER_SOURCE}` : ""}${cleanup ? `\n${CLEANUP_HELPER_SOURCE}${cleanupSource}` : ""}
+${signs || spec.steps.some((s) => s.action === "assertResponse" && s.check === "statusDenied") ? `// The sign-in and access helpers' pages are not this API test's evidence: no screenshot or recording of them is kept.\ntest.use({ screenshot: "off", video: "off" });\n` : ""}${DRIFT_HELPER_SOURCE}${security ? `\n${SECURITY_HELPER_SOURCE}` : ""}${spec.steps.some(isSecretGone) ? `\n${HELD_HELPER_SOURCE}` : ""}${spec.steps.some((s) => s.action === "assertResponse" && s.check === "matchesSchema") ? `\n${CONTRACT_HELPER_SOURCE}` : ""}${spec.steps.some((s) => s.action === "assertResponse" && s.check === "relation") ? `\n${RELATION_HELPER_SOURCE}` : ""}${dbCheckSetup(spec.steps).helper}${spec.steps.some((s) => s.action === "request" && s.parallel !== undefined) ? `\n${PARALLEL_HELPER_SOURCE}` : ""}${spec.steps.some((s) => s.action === "assertResponse" && s.check === "latency") ? `\n${LATENCY_HELPER_SOURCE}` : ""}${hasLoad ? `\n${LOAD_HELPER_SOURCE}${LOAD_CALL_SOURCE}` : ""}${spec.steps.some((s) => s.action === "assertResponse" && s.check === "statusDenied") ? `\n${ACCESS_API_HELPER_SOURCE}` : ""}${signs ? `\n${API_SIGN_IN_SOURCE}${ACCESS_HELPER_SOURCE}` : ""}${cleanup ? `\n${CLEANUP_HELPER_SOURCE}${cleanupSource}` : ""}
 
 ${dataRows ? "for (const [rowIndex, row] of ROWS.entries()) {\n" : ""}test(${dataRows ? rowTitle(spec) : lit(`${spec.testId}: ${spec.title}`)}, ${testDetails(spec)}, async ({ request }) => {
 ${knownBugLine(spec, ctx)}${riskyGateLine(spec)}${sessionEndLine(spec)}${dataRows ? `    ${ROW_SETUP}\n    // Each row is judged on its own responses.\n    responses.length = 0;\n    calls.length = 0;\n` : ""}    ${hasLoad ? "// A load check runs for about 10 seconds (twice at most), may wait its turn behind another load check, and waits for slow answers: far more than the default time limit.\n    test.setTimeout(180_000);\n    " : ""}let last!: Call;

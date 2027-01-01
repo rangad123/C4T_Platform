@@ -3,6 +3,8 @@
  * not hold is one line and no application fault, while a call that alone refuses the signed-in account stays a problem.
  */
 import { describe, expect, it } from "vitest";
+import { API_NOT_SIGNED_IN, apiTokenStoppedReason, MISSING_API_TOKEN_REASON, SESSION_REFUSED_REASON, SIGNED_IN_401_REASON } from "../../../src/engine/evidence/failure-facts.js";
+import { ACCESS_HELPER_SOURCE } from "../../../src/engine/identity/access.js";
 import type { ApiFinding, ApiTestRow } from "../../../src/platform/agent-outcomes/api.js";
 import { apiTitle, callWords, judgeSignIn, problemsOf } from "../../../src/platform/agent-outcomes/api-problems.js";
 
@@ -15,8 +17,8 @@ function row(call: string, result: "pass" | "fail", got: number, o: Partial<ApiT
     return { testId: id, testKey: id, title: `${call}: a check`, method, path, expectedStatus: "2xx", contract: "not-checked", contractNote: null, result, jobId: "j1", answered: [got], got, auth: "sent", checks: ["happy-path"], evidence: { request: { method: m, path: p, query: null, body: null }, response: { statuses: [got], reason } }, ...over };
 }
 const noAuth = (call: string) => row(call, "pass", 401, { auth: "none", expectedStatus: "4xx", checks: ["auth"] });
-const judged = (tests: ApiTestRow[], findings: ApiFinding[] = []) => {
-    judgeSignIn(tests, new Set(findings.map((f) => f.testId)));
+const judged = (tests: ApiTestRow[], findings: ApiFinding[] = [], said = "") => {
+    judgeSignIn(tests, new Set(findings.map((f) => f.testId)), () => said);
     const problems = problemsOf(tests, findings);
     return { problems, title: apiTitle(tests, problems) };
 };
@@ -64,6 +66,60 @@ describe("401 on signed-in calls", () => {
     });
 });
 
+describe("why the sign-in did not hold", () => {
+    const why = (reason: string, said = "") => {
+        const { problems } = judged([row("GET /api/orders", "fail", 401, { reason }), row("GET /api/notes", "fail", 401, { reason })], [], said);
+        expect(problems.map((p) => p.kind)).toEqual(["sign-in"]);
+        return problems[0]!;
+    };
+    it.each([
+        ["Could not sign in as “x”: the sign-in details were not accepted.", /did not accept the saved user name and password.*may be locked/, /correct them in Settings/],
+        ["Could not find the sign-in form to sign in as “x”.", /No sign-in form was found/, /sign-in page opens/],
+        ["The sign-in form for “x” is on https://sso.example, not on the application's own address (https://app.example), so the password was not typed there.", /another site \(single sign-on\)/, /API token/],
+        ["Signing in for the API calls asks for a one-time code, which API tests cannot enter yet.", /one-time code/, /API token/],
+        ["page.goto: net::ERR_CONNECTION_REFUSED at https://app.example/", /could not be opened/, /can be reached/],
+        ["no browser could be started (Executable doesn't exist)", /had no browser/, /Install the browser/],
+    ])("the script's own note: %s", (note, what, fix) => {
+        const p = why(API_NOT_SIGNED_IN + note);
+        expect(p.what).toMatch(what);
+        expect(p.fix).toMatch(fix);
+        // The kept text itself is never shown.
+        expect(`${p.title} ${p.what} ${p.fix}`).not.toContain("example");
+    });
+    it("the words looked for are the ones the sign-in helper throws", () => {
+        for (const s of ["the sign-in details were not accepted", "Could not find the sign-in form", "not on the application's own address", "one-time code"]) expect(ACCESS_HELPER_SOURCE).toContain(s);
+    });
+    it("a captcha the exploration saw says more than the script's “not accepted”", () => {
+        expect(why(`${API_NOT_SIGNED_IN}the sign-in details were not accepted.`, "This page has a captcha (hCaptcha) at /login; use a saved session.").what).toMatch(/^The sign-in page has a captcha/);
+    });
+    it("a token that ran out, was refused from the start, or could not be fetched", () => {
+        expect(why(apiTokenStoppedReason(2, [])).what).toMatch(/^The API did not accept the saved API token\. It is wrong, or it has run out/);
+        expect(why("Expected: 2", "api_token_refused").what).toMatch(/^The API did not accept the saved API token/);
+        const notFetched = why(MISSING_API_TOKEN_REASON, "oauth2_token_failed");
+        expect(notFetched.what).toMatch(/^The API token could not be fetched/);
+        expect(notFetched.title).not.toContain("No sign-in is saved");
+    });
+    it("nothing saved, and a sign-in the page accepted but the API did not", () => {
+        expect(why(MISSING_API_TOKEN_REASON).title).toBe("No sign-in is saved for the API (2 calls answered 401)");
+        // The exploration's own failure is not the cause once the script did sign in.
+        expect(why(SESSION_REFUSED_REASON, "Login did not succeed with the supplied credentials").what).toMatch(/^The sign-in page accepted the test account, but the API did not/);
+    });
+    it("says so when the run kept nothing that tells (an older run)", () => {
+        expect(why(SIGNED_IN_401_REASON).what).toMatch(/^We could not tell why\./);
+        expect(why("Expected: 2\nReceived: 4").what).toMatch(/^We could not tell why\./);
+    });
+    it("an account other calls accepted was signed in: the exploration's failed sign-in is not why it ended", () => {
+        const { problems } = judged([row("GET /api/notes", "pass", 200), noAuth("GET /api/notes"), row("GET /api/notes", "fail", 401), row("GET /api/orders", "fail", 401)], [], "Login did not succeed");
+        expect(problems.map((p) => p.what.split(".")[0])).toEqual(["We could not tell why"]);
+    });
+    it("calls refused for lack of rights (403) are never the sign-in's, also beside one that did not hold", () => {
+        const forbidden = [row("GET /api/admin/users", "fail", 403), row("GET /api/admin/report", "fail", 403)];
+        expect(judged(forbidden, [], "Login did not succeed").problems.map((p) => [p.kind, p.title])).toEqual([["problem", "Listing admin users is refused"], ["problem", "Reading admin report is refused"]]);
+        const { problems } = judged([...forbidden, row("GET /api/orders", "fail", 401)]);
+        expect(problems.map((p) => [p.kind, p.testIds.length]).sort()).toEqual([["problem", 1], ["problem", 1], ["sign-in", 1]]);
+    });
+});
+
 describe("one row per problem", () => {
     it("says every difference from the document that one call showed, each once", () => {
         const differs = (contractNote: string) => row("GET /api/cart", "fail", 200, { contract: "differs", contractNote });
@@ -74,6 +130,11 @@ describe("one row per problem", () => {
     it("a failure a person marked not a bug is listed with their words, and is no problem", () => {
         const { problems, title } = judged([row("GET /api/cart", "fail", 500, { dismissed: "A person marked this not a bug: by design" })]);
         expect(problems.map((p) => [p.kind, p.what])).toEqual([["dismissed", "A person marked this not a bug: by design"]]);
+        expect(title).toBe("Nothing to fix");
+    });
+    it("a call that alone refuses the signed-in account, marked not a bug, keeps the person's words too", () => {
+        const { problems, title } = judged([row("GET /api/orders", "fail", 401, { dismissed: "A person marked this not a bug: admins only" }), noAuth("GET /api/orders"), row("GET /api/notes", "pass", 200), noAuth("GET /api/notes")]);
+        expect(problems.map((p) => [p.kind, p.what])).toEqual([["dismissed", "A person marked this not a bug: admins only"]]);
         expect(title).toBe("Nothing to fix");
     });
     it("puts the failures of one call for one reason together, a workflow's and a set-up call's included; worst first", () => {

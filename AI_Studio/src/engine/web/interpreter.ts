@@ -411,8 +411,10 @@ async function continueAs(session: BrowserSession, baseUrl: string, accounts: re
             }
         })
         .catch(() => undefined);
-    if (account.storageState) {
-        const state = playwrightState(parseStorageState(account.storageState));
+    const state = account.storageState ? playwrightState(parseStorageState(account.storageState)) : undefined;
+    // IndexedDB too, where some apps keep their sign-in.
+    await session.context.setStorageState?.(state ?? { cookies: [], origins: [] });
+    if (state) {
         await session.context.addCookies(state.cookies);
         await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
         const saved = state.origins.find((o) => o.origin === new URL(page.url()).origin)?.localStorage ?? [];

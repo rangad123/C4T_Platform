@@ -426,5 +426,55 @@ describe("a platform with an access key and people", () => {
             const replay = await new Browser(app).call("GET", `/api/auth/sso/callback?code=x&state=${lastAuthorize.searchParams.get("state")}`);
             expect(decodeURIComponent(String(replay.headers.location))).toMatch(/was not started here/);
         });
+
+        it("has no password for someone who uses the company sign-in, and lets an owner bring them back once it is gone", async () => {
+            const personOf = async (email: string) => (await olga.call("GET", "/api/users")).body.people.find((p: { email: string }) => p.email === email);
+            const signInWith = (email: string, password: string) => new Browser(app).call("POST", "/api/auth/sign-in", { email, password });
+            const old = "dana's old long password";
+            const invited = await olga.call("POST", "/api/users", { email: "dana@corp.example", name: "Dana", role: "editor" });
+            await new Browser(app).call("POST", "/api/auth/invite/accept", { token: invited.body.inviteLink.split("/").pop(), password: old });
+            // Only a password so far: nothing changes for them while single sign-on is on.
+            expect((await signInWith("dana@corp.example", old)).status).toBe(200);
+            const id = (await personOf("dana@corp.example")).id as string;
+            const early = (await olga.call("POST", `/api/users/${id}/reset-link`)).body.link.split("/").pop();
+
+            const { b: dana, location } = await roundTrip({ claims: { sub: "dana-1", email: "dana@corp.example", name: "Dana" } });
+            expect(location).toBe("http://localhost:80/#/");
+            const made = await dana.call("POST", "/api/me/tokens", { name: "ci" });
+            const refused = await signInWith("dana@corp.example", old);
+            expect(refused.status).toBe(403);
+            expect(refused.body.error).toMatch(/company’s sign-in.*Choose “Sign in with Corp” instead/);
+            expect((await signInWith("dana@corp.example", "not the password at all")).status).toBe(401);
+            expect((await dana.call("PUT", "/api/me/password", { current: old, next: "dana's other long password" })).status).toBe(403);
+            expect((await dana.call("GET", "/api/auth/state")).body.companySignIn).toBe(true);
+            expect(await personOf("dana@corp.example")).toMatchObject({ companySignIn: true });
+            expect((await olga.call("POST", `/api/users/${id}/reset-link`)).status).toBe(409);
+            // A link made before the first company sign-in does not help either.
+            expect((await new Browser(app).call("POST", "/api/auth/invite/check", { token: early })).status).toBe(403);
+            expect((await new Browser(app).call("POST", "/api/auth/invite/accept", { token: early, password: "dana's other long password" })).status).toBe(403);
+            // Sessions and tokens are as before.
+            expect((await withKey(app, "GET", "/api/projects", undefined, made.body.token)).status).toBe(200);
+            expect((await olga.call("GET", "/api/auth/state")).body.companySignIn).toBe(false);
+
+            // Turned off: the old password stays closed, and a link from an owner is the way back in.
+            const settings = { issuer: IDP, clientId: "platform-client", clientSecret: SSO_SECRET, allowedDomain: "corp.example", defaultRole: "viewer", label: "Sign in with Corp" };
+            await olga.call("DELETE", "/api/sso-settings");
+            const gone = await signInWith("dana@corp.example", old);
+            expect(gone.status).toBe(403);
+            expect(gone.body.error).toMatch(/Ask an owner of this platform for a reset link/);
+            const back = await olga.call("POST", `/api/users/${id}/reset-link`);
+            expect((await new Browser(app).call("POST", "/api/auth/invite/accept", { token: back.body.link.split("/").pop(), password: "dana's new long password" })).status).toBe(200);
+            expect((await signInWith("dana@corp.example", "dana's new long password")).status).toBe(200);
+
+            // Someone still signed in when it is turned off chooses a password themselves.
+            await olga.call("PUT", "/api/sso-settings", settings);
+            const again = await roundTrip({ claims: { sub: "dana-2", email: "dana@corp.example", name: "Dana" } });
+            expect(again.location).toBe("http://localhost:80/#/");
+            expect((await signInWith("dana@corp.example", "dana's new long password")).status).toBe(403);
+            await olga.call("DELETE", "/api/sso-settings");
+            expect((await again.b.call("PUT", "/api/me/password", { next: "dana's third long password" })).status).toBe(200);
+            expect((await signInWith("dana@corp.example", "dana's third long password")).status).toBe(200);
+            await olga.call("PUT", "/api/sso-settings", settings);
+        });
     });
 });

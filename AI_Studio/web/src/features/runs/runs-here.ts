@@ -1,4 +1,5 @@
 import type { PlatformConfig } from "../../api.js";
+import { andList } from "../../lib/format.js";
 import { useConfig } from "../../lib/hooks.js";
 
 /** Said before a click wherever a run or an exploration would start, while tests are switched off on this server (no worker). */
@@ -44,7 +45,7 @@ export const BUILDS_ON_RUNNER = "The AI writes the steps from your words and che
 
 /** Before a run sends code scripts to the person's own computer. */
 export function codeScriptsNotice(authors: string[]): string {
-    const names = authors.length <= 1 ? authors.join("") : `${authors.slice(0, -1).join(", ")} and ${authors.at(-1)}`;
+    const names = andList(authors);
     return names ? `This run includes code scripts written by ${names}. They run on your computer with your user’s rights.` : "This run includes code scripts. They run on your computer with your user’s rights.";
 }
 

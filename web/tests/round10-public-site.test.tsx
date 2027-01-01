@@ -235,3 +235,11 @@ test('the skip link comes before the navigation', async () => {
   const firstLink = html.match(/<a [^>]*>/)?.[0] ?? ''
   assert.ok(firstLink.includes('href="#main"'), `first link was ${firstLink}`)
 })
+
+test('the footer offers no newsletter sign-up while there is nowhere to send one', async () => {
+  const { MarketingShell } = await import('@/components/sections/MarketingShell')
+  const html = await renderPage(<MarketingShell>page</MarketingShell>)
+  const footer = html.match(/<footer[\s\S]*<\/footer>/)?.[0] ?? ''
+  assert.ok(footer.includes('mailto:'), 'the footer itself still renders')
+  assert.ok(!footer.includes('<form'), 'the newsletter form is back')
+})

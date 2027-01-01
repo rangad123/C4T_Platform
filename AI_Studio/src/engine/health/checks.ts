@@ -294,13 +294,18 @@ async function healthInsecure(page, health) {
     return [...new Set([...health.insecure, ...dom])].filter((u) => !HEALTH_NOISE_URL.test(u));
 }
 
+/** The errors of the site's own scripts, each once. */
+async function healthOwnErrors(health) {
+    await Promise.all(health.reading);
+    const seen = new Set();
+    return health.errors.filter((e) => { const k = e.kind + e.text; if (seen.has(k) || (e.scripts.length && !e.scripts.some(health.ownScript))) return false; seen.add(k); return true; });
+}
+
 /** Run one health check against what the collector has seen. Throws "<prefix> ..." when it fails. */
 async function healthAssert(page, health, check) {
     await healthSettle(page);
     if (check === "noConsoleErrors") {
-        await Promise.all(health.reading);
-        const seen = new Set();
-        const errs = health.errors.filter((e) => { const k = e.kind + e.text; if (seen.has(k) || (e.scripts.length && !e.scripts.some(health.ownScript))) return false; seen.add(k); return true; });
+        const errs = await healthOwnErrors(health);
         if (errs.length === 0) return;
         // Where it came from: the first of the site's own scripts in its stack, "/app.js:12" (the end of a long path is the part that tells).
         const at = (e) => {
@@ -397,17 +402,30 @@ export interface HealthRuntime {
     installHealthCollector(page: Page, origin: string): HealthCollector;
     healthAssert(page: Page, health: HealthCollector, check: HealthCheck): Promise<void>;
     healthOnlyPage(health: HealthCollector, path: string): void;
+    healthOwnErrors(health: HealthCollector): Promise<Array<{ kind: string; text: string }>>;
 }
 
 let runtime: HealthRuntime | undefined;
 
 /** The exact helper the generated scripts carry, compiled for use inside the engine and in tests. */
 export function loadHealthRuntime(): HealthRuntime {
-    runtime ??= new Function(`${HEALTH_HELPER_SOURCE}\nreturn { installHealthCollector, healthAssert, healthOnlyPage };`)() as HealthRuntime;
+    runtime ??= new Function(`${HEALTH_HELPER_SOURCE}\nreturn { installHealthCollector, healthAssert, healthOnlyPage, healthOwnErrors };`)() as HealthRuntime;
     return runtime;
 }
 
 const collectors = new WeakMap<Page, HealthCollector>();
+
+/**
+ * For the exploration: starts a page's visit (what an earlier one reported is forgotten) and returns how to read the uncaught errors of
+ * the site's own scripts since then, judged as noConsoleErrors judges them. One collector per page, however often it is explored.
+ */
+export function watchUncaughtErrors(page: Page, origin: string): () => Promise<string[]> {
+    const rt = loadHealthRuntime();
+    const health = collectors.get(page) ?? rt.installHealthCollector(page, origin);
+    collectors.set(page, health);
+    Object.assign(health, { errors: [], failed: [], insecure: [] });
+    return async () => (health.errors.length ? (await rt.healthOwnErrors(health)).filter((e) => e.kind === "Uncaught error").map((e) => e.text) : []);
+}
 
 /**
  * Live (interpreter) execution of a health assert. A page already navigated has missed its own load

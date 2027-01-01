@@ -10,8 +10,8 @@ import type { ScriptInput, ScriptRun } from "./runner.js";
 const MAIN_SIGN_IN = /\{\{\s*credentials\.(?:username|password|totp)\s*\}\}|process\.env\.TEST_(?:USERNAME|PASSWORD|TOTP_SECRET)\b/;
 const ROLE_SIGN_IN = /\{\{\s*credentials\.([a-z][a-z0-9_-]*)\.(?:username|password|totp)\s*\}\}|process\.env\.TEST_(?!ENV_)([A-Z][A-Z0-9_]*?)_(?:USERNAME|PASSWORD|TOTP_SECRET)\b/;
 
-/** The lane key of a named account: "role:<name>", lower case, "-" and "_" alike (as TEST_<NAME>_* spells it). */
-export const roleLane = (name: string): string => `role:${name.toLowerCase().replace(/-/g, "_")}`;
+/** The lane key of a named account: "role:<name>", lower case, "-" and "_" alike (as TEST_<NAME>_* spells it); "main" is the project's own. */
+export const roleLane = (name: string): string => name === "main" ? "main" : `role:${name.toLowerCase().replace(/-/g, "_")}`;
 
 /** The account some text signs in as, as a lane key: "main", "role:<name>", or undefined when it never signs in. */
 export function textAccountLane(text: string): string | undefined {
@@ -36,6 +36,28 @@ export function testAccountLane(t: { spec: { kind?: string; steps: unknown[]; te
     });
     if (!signs) return undefined;
     return t.spec.testData?.signInAs ? roleLane(t.spec.testData.signInAs) : mainAccount ? "main" : undefined;
+}
+
+/**
+ * One lane per item that holds several accounts (a hand-over between people): accounts one item holds together share a lane, so nothing that
+ * signs in as either of them runs beside it. An item with one account keeps its lane unless a hand-over joins it to another.
+ */
+export function mergeLanes(held: ReadonlyArray<ReadonlyArray<string | undefined>>): Array<string | undefined> {
+    const joined = new Map<string, string>();
+    const root = (l: string): string => (joined.has(l) ? root(joined.get(l)!) : l);
+    for (const [first, ...rest] of held) for (const l of rest) if (first && l && root(l) !== root(first)) joined.set(root(l), root(first));
+    return held.map(([l]) => l && root(l));
+}
+
+/** The lanes of a batch of tests (testAccountLane), each account a test continues as included. */
+export function testAccountLanes(tests: ReadonlyArray<Parameters<typeof testAccountLane>[0]>, mainAccount = true): Array<string | undefined> {
+    return mergeLanes(
+        tests.map((t) => {
+            const own = testAccountLane(t, mainAccount);
+            const switched = t.custom ? [] : (t.spec.steps as Array<{ action?: string; account?: string }>).flatMap((s) => (s.action === "continueAs" && s.account ? [roleLane(s.account)] : []));
+            return own ? [own, ...switched] : switched;
+        }),
+    );
 }
 
 /** A script's own limit as the generators write it: `test.setTimeout(180_000)` or `test.setTimeout(Math.max(test.info().timeout, 240000))`. */

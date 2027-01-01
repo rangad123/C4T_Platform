@@ -284,11 +284,14 @@ async function repair(i: PhoneRepairInput): Promise<HealResult> {
             ...(i.target.avd ? { avd: i.target.avd } : {}),
             ...(i.credentials ? { credentials: i.credentials } : {}),
             ...(i.ctx.signal ? { signal: i.ctx.signal } : {}),
+            ...(i.target.cleanStart ? { cleanStart: true } : {}),
+            ...(i.target.grantPermissions?.length ? { grantPermissions: i.target.grantPermissions } : {}),
             maxActions: REPAIR_LIMITS.maxActions,
             maxMinutes: REPAIR_LIMITS.maxMinutes,
         });
         // From the app's first screen, the way every test starts.
         let r = await session.act({ kind: "restart" });
+        if (!r.ok) return none(`the app could not be started the way the test starts it (${r.error ?? "the phone could not do it"})`);
         snap = r.snapshot ?? (await session.snapshot());
         for (const prior of i.spec.steps.slice(0, stepIndex)) {
             if (i.ctx.signal?.aborted) return none("the job was stopped");

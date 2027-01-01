@@ -5,6 +5,7 @@
  * with the pages or calls it is on.
  */
 import type { EndpointResult, PageTiming, PerformanceOutcome } from "../../agent-outcomes/performance.js";
+import { SPEED_CHECK_SERVER_ERROR } from "../../../engine/performance/latency.js";
 import { pageName, problemsOf, type SpeedProblem } from "../../agent-outcomes/performance-problems.js";
 import type { Sample } from "../../quality/perf-store.js";
 import { claim, type Claim, type ReportFinding, type ReportSection } from "../agent-report.js";
@@ -69,10 +70,16 @@ function endpoints(id: string, title: string, rows: EndpointResult[], ev: Eviden
     const within = rows.filter((r) => r.verdict === "within").length;
     // A call that was not measured is neither within nor over its budget: said apart.
     const unmeasured = rows.length - bad.length - within;
+    // An answer with a server error is a failure, not a slow answer.
+    const failed = load ? [] : bad.filter((r) => SPEED_CHECK_SERVER_ERROR.test(r.note ?? ""));
+    const slow = bad.filter((r) => !failed.includes(r));
     const noun = load ? "endpoint" : "call";
     const limit = load ? "the load check's limits" : "their time budget";
     const text = bad.length
-        ? `${counted(bad.length, noun)} of ${rows.length} ${load ? "did not hold up under the load check" : bad.length === 1 ? "was over its time budget" : "were over their time budget"}: ${listed(bad.map((r) => r.endpoint))}${unmeasured ? `; ${unmeasured} not measured` : ""}.`
+        ? `${[
+              ...(slow.length ? [`${counted(slow.length, noun)} of ${rows.length} ${load ? "did not hold up under the load check" : slow.length === 1 ? "was over its time budget" : "were over their time budget"}: ${listed(slow.map((r) => r.endpoint))}`] : []),
+              ...(failed.length ? [`${counted(failed.length, noun)} of ${rows.length} answered with a server error: ${listed(failed.map((r) => r.endpoint))}`] : []),
+          ].join("; ")}${unmeasured ? `; ${unmeasured} not measured` : ""}.`
         : !unmeasured
           ? `All ${counted(rows.length, noun)} stayed within ${limit}.`
           : `${counted(within, noun)} of ${rows.length} stayed within ${load ? limit : within === 1 ? "its time budget" : limit}; ${unmeasured} not measured.`;
@@ -101,7 +108,7 @@ function problemFinding(p: SpeedProblem, o: PerformanceOutcome, ev: EvidenceInde
         id: `perf:${p.kind}`,
         title: p.title,
         severity: p.severity,
-        severityBasis: "how far the worst one is over its target",
+        severityBasis: p.kind === "call-error" ? "a server error (5xx)" : "how far the worst one is over its target",
         impact: cited("observation", p.what, refs)[0] ?? null,
         confidence: null,
         confidenceBasis: onPage ? "Median of 3 fresh loads in one run; timings depend on the test environment" : "One measured run; timings depend on the test environment",
@@ -131,19 +138,6 @@ export const performanceSections: AgentSectionBuilder<PerformanceOutcome> = {
         if (o.pages.length && !o.load.length) out.push(claim("recommendation", "No load check ran in these runs; turn on load checks for a run (never against production) to see how safe calls hold up with up to 10 users at once.", [], "rules"));
         if (o.load.length) out.push(claim("recommendation", "The load check is small by design (at most 10 users, 300 requests per call); it is not a stress or capacity test.", [], "rules"));
         return out;
-    },
-    metrics: (o) => {
-        const lcps = o.pages.flatMap((p) => (metric(p, "lcp") ? [metric(p, "lcp")!.value] : []));
-        return {
-            pages: o.pages.length,
-            pagesOver: o.pages.filter((p) => p.verdict === "over").length,
-            pagesNotMeasured: o.pages.filter((p) => p.verdict === "not-measured").length,
-            calls: o.calls.length,
-            callsOver: o.calls.filter((c) => c.verdict === "over").length,
-            loadChecks: o.load.length,
-            loadOver: o.load.filter((c) => c.verdict === "over").length,
-            ...(lcps.length ? { slowestLcpMs: Math.max(...lcps) } : {}),
-        };
     },
     verdict: (o) => {
         if (!o.runs) return "not-run";

@@ -250,6 +250,5 @@ describe("the pages the checks did not look at are said (MM-LIVE B8)", () => {
         expect(o.notAudited).toEqual(["/broken", "/slow"]);
         const r = (await call(`/api/projects/${of}/workspace/ux/report?format=json`)).body;
         expect(r.limitations.map((c: { text: string }) => c.text).join("\n")).toContain("Checked 2 pages of the 4 the exploration found; not checked: /broken and /slow.");
-        expect(r.metrics.pagesNotAudited).toBe(2);
     });
 });

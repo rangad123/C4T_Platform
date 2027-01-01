@@ -18,7 +18,7 @@ import { HttpError } from "../http/http-error.js";
 import { accessControlOf, actorOf } from "./access.js";
 import { clearSsoCaches, discover, idpUrlProblem, SsoError } from "./oidc.js";
 import { MAX_PEOPLE, type Person } from "./user-store.js";
-import { Email, publicBase } from "./routes.js";
+import { COMPANY_SIGN_IN, Email, publicBase } from "./routes.js";
 import type { RouteCtx } from "../routes/types.js";
 
 const RoleSchema = z.enum(["owner", "editor", "viewer"]);
@@ -52,7 +52,11 @@ export function registerUserRoutes(ctx: RouteCtx): void {
     const lastOwner = (u: Person) => u.role === "owner" && u.status === "active" && (users.activeOwners() <= 1 || (seesAll(u.id) && users.list().filter((x) => x.role === "owner" && x.status === "active" && seesAll(x.id)).length <= 1));
 
     // `access`: all projects, or only some with a role in each (per-project access, auth/project-access-routes.ts).
-    app.get("/api/users", async () => ({ people: users.list().map((u) => ({ ...publicPerson(u), access: projectAccess.view(u.id, u.role) })), maxPeople: MAX_PEOPLE }));
+    // `companySignIn`: they sign in through the company's sign-in provider, so there is no password or reset link for them here.
+    app.get("/api/users", async () => {
+        const sso = users.ssoSettings();
+        return { people: users.list().map((u) => ({ ...publicPerson(u), companySignIn: users.companySignInWorks(u, sso), access: projectAccess.view(u.id, u.role) })), maxPeople: MAX_PEOPLE };
+    });
 
     app.post("/api/users", async (req, reply) => {
         reachesEveryProject(req);
@@ -89,6 +93,7 @@ export function registerUserRoutes(ctx: RouteCtx): void {
         reachesEveryProject(req);
         const u = person(userId);
         if (u.crowd4testLinked) throw new HttpError(409, "This person signs in with Crowd4Test, so there is no reset link for them here.");
+        if (users.companySignInWorks(u)) throw new HttpError(409, `${COMPANY_SIGN_IN} They can sign in again with the company’s sign-in.`);
         if (u.status !== "active") throw new HttpError(409, "Turn the account on first.");
         const purpose = u.hasPassword ? "reset" : "invite";
         const made = users.createInvite(userId, purpose);

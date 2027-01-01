@@ -13,6 +13,16 @@ import { onBugStatusChanged } from './hooks.js'
  * reports a bug in one of `from` would move to `to`. Issue states not listed
  * move no bug.
  */
+const TO_FIXED = {
+  from: [
+    BugStatus.NEW,
+    BugStatus.TRIAGED,
+    BugStatus.CONFIRMED,
+    BugStatus.IN_PROGRESS,
+    BugStatus.REOPENED,
+  ],
+  to: BugStatus.FIXED,
+}
 const BUG_MOVES: Partial<Record<TriageIssueStatus, { from: BugStatus[]; to: BugStatus }>> = {
   CONFIRMED: {
     from: [BugStatus.NEW, BugStatus.TRIAGED, BugStatus.REOPENED],
@@ -29,16 +39,10 @@ const BUG_MOVES: Partial<Record<TriageIssueStatus, { from: BugStatus[]; to: BugS
     ],
     to: BugStatus.REJECTED,
   },
-  RETESTING: {
-    from: [
-      BugStatus.NEW,
-      BugStatus.TRIAGED,
-      BugStatus.CONFIRMED,
-      BugStatus.IN_PROGRESS,
-      BugStatus.REOPENED,
-    ],
-    to: BugStatus.FIXED,
-  },
+  // Fixed moves the reports itself, so Verified completes them without a retest (owner decision).
+  // Sending for retest still moves any report that joined or was left since.
+  FIXED: TO_FIXED,
+  RETESTING: TO_FIXED,
   VERIFIED: { from: [BugStatus.FIXED], to: BugStatus.VERIFIED },
   REOPENED: { from: [BugStatus.FIXED, BugStatus.VERIFIED], to: BugStatus.REOPENED },
 }

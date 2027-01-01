@@ -139,6 +139,8 @@ export interface ProjectAssignmentRow {
 export interface ProjectBuild {
   id: string
   name: string
+  /** `CLOSED` takes no new bugs, test results or testers. */
+  status: string
   isDefault: boolean
   createdAt: string
 }

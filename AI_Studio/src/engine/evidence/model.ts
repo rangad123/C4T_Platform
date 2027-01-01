@@ -99,6 +99,7 @@ const CaptchaSchema = z.object({
     h: z.number().int().min(0).max(100_000),
     inForm: z.boolean(),
     form: z.string().max(80).optional(),
+    fields: z.boolean().optional(),
     path: z.string().max(260),
 });
 

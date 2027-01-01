@@ -340,6 +340,19 @@ describe("plain-English tests: refusals and job rules", () => {
             expect(res.body.error, description).toMatch(reason);
         }
         expect((await call("GET", `/api/projects/${id}/jobs`)).body.length).toBe(jobsBefore);
+
+        // The project's "Include API tests that change data" lets a test pay, under the rule planned tests have; it then stays off production.
+        const on = await call("PUT", `/api/projects/${id}/agent-inputs`, { allowMutatingApiTests: true });
+        expect(on.status, JSON.stringify(on.body)).toBe(200);
+        expect((await create(id, { description: "Pay with card number 4242 4242 4242 4242" })).body.error).toMatch(/full card number/);
+        queue.push(...ADD_MUG);
+        const paying = await create(id, { description: "Place the order for the Blue Mug and check the total shows $12.00" });
+        expect(paying.status, JSON.stringify(paying.body)).toBe(202);
+        await waitJob(paying.body.jobId);
+        expect(seenPrompts.join("\n")).toContain("making payments in the application under test is allowed");
+        expect(seenPrompts.join("\n")).toContain("Never type a real card number");
+        expect((await detail((await plainTests(id))[0]!.id)).spec.tags).toContain("changes-data");
+
         // A description that only mentions the same words harmlessly is not refused.
         queue.push(click("link", "Products"), assertText({ by: "role", role: "status" }, "Total: $0.00"), finish("complete", "Checked the empty cart"));
         const ok = await create(id, { description: "Open the products page and check the cart total is $0.00" });

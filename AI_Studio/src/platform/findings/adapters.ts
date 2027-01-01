@@ -12,6 +12,7 @@ import type { TestSpec } from "../../engine/spec/schema.js";
 import { savedSignInRanOut } from "../../engine/auth/captcha-run.js";
 import { testStepFault } from "../../engine/validation/test-fault.js";
 import { assessSeverity } from "../../engine/validation/severity.js";
+import { accountSwitchFailure } from "../../engine/identity/signed-in.js";
 import { testAccountLane } from "../../engine/validation/lanes.js";
 import { namesASecret } from "../../engine/evidence/secret-policy.js";
 import type { ScriptRun } from "../../engine/validation/runner.js";
@@ -105,6 +106,8 @@ export function accountOf(spec: TestSpec): string {
         }
         if (typeof cfg.as === "string") return `the “${cfg.as}” test account${typeof cfg.by === "string" && cfg.by !== cfg.as ? `, and the “${cfg.by}” test account` : ""}`;
     }
+    const switched = [...new Set(spec.steps.flatMap((s) => (s.action === "continueAs" ? [s.account === "main" ? "the project's test account" : `the “${s.account}” test account`] : [])))];
+    if (switched.length) return switched.join(", then ");
     const lane = testAccountLane({ spec }) ?? (spec.steps.some((s) => s.action === "request" && field(s, "auth") === "default") ? "main" : undefined);
     if (lane) return lane === "main" ? "the project's test account" : `the “${lane.slice(5)}” test account`;
     return spec.steps.some((s) => s.action === "request" && /regist|sign-?up/i.test(String(field(s, "path") ?? ""))) ? "an account the test registers itself" : NO_ACCOUNT;
@@ -141,6 +144,9 @@ function expectationOf(spec: TestSpec, run: Pick<ScriptRun, "failedStepIndex">):
 }
 
 const failedError = (run: Pick<ScriptRun, "steps" | "error">): string => run.steps.find((st) => st.status === "failed")?.error ?? run.error ?? "";
+
+/** The fingerprint executionFinding gives a failed run, without the finding (findings/dismissed.ts). */
+export const failureFingerprint = (spec: TestSpec, run: Pick<ScriptRun, "failedStepIndex">): string => executionFingerprint(spec.testId, expectationOf(spec, run));
 
 /** A failed run of an ordinary test (or Phase 4 layer check) as a candidate finding to store (V1; S2 noted none were written). */
 export function executionFinding(test: TestOf, run: ScriptRun): CandidateFindingInput {
@@ -286,7 +292,8 @@ export function attemptOf(run: ScriptRun, spec: TestSpec, ev?: Pick<Evidence, "r
     if (run.status === "skipped") return AttemptSchema.parse({ outcome: "error", environment: `The attempt did not run: the test skipped itself${run.error ? ` (${run.error.split("\n")[0]})` : ""}.` });
     const outcome = run.status === "passed" ? "passed" : run.status === "error" ? "error" : "failed";
     // The saved sign-in ran out during the run (auth/captcha-run.ts): the environment, whatever check it failed at.
-    const ranOut = outcome === "passed" ? undefined : savedSignInRanOut(spec, ev);
+    // So did another test account's sign-in partway.
+    const ranOut = outcome === "passed" ? undefined : (accountSwitchFailure(spec, run) ?? savedSignInRanOut(spec, ev));
     const at = run.failedStepIndex >= 0 ? run.failedStepIndex : undefined;
     const step = at === undefined ? undefined : spec.steps[at];
     const full = run.steps.find((s) => s.status === "failed")?.error ?? run.error ?? "";

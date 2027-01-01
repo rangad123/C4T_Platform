@@ -106,13 +106,12 @@ const a11y = (): AccessibilityOutcome => {
 // ── P2: a rule-based fact needs no replay ─────────────────────────────────────────────────────────────────────────────────────
 
 describe("P2: rule-based facts are never \"not verified\"", () => {
-    it("Security: the Server header problem is a rule-based fact; the summary and the metrics agree", async () => {
+    it("Security: the Server header problem is a rule-based fact, and the summary agrees", async () => {
         const r = await report("security", security(), job("PARTIALLY_COMPLETED"));
         const f = r.findings.find((x) => x.id === "f13")!;
         expect(f).toMatchObject({ verified: false, ruleBased: true, stateLabel: "Reproduced" });
         expect(texts(r).join(" ")).not.toMatch(/not verified yet/i);
         expect(r.summary.claims).toEqual([]);
-        expect(r.metrics.notVerified).toBe(0);
         const html = renderAgentReportHtml(r);
         expect(html).not.toMatch(/Not verified|Not confirmed/);
         expect(html).toContain("<dt>How sure</dt><dd>Reproduced. A fixed rule applied to what the server answered: a fact, so it needs no replay.</dd>");

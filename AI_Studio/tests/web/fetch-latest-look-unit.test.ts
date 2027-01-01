@@ -3,7 +3,7 @@
  * must not replace the newer one, and polling must go on as one chain. No browser: fetch and the timers are stood in for.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { startPolling } from "../../web/src/lib/hooks.js";
+import { refreshUnder, startPolling } from "../../web/src/lib/hooks.js";
 
 afterEach(() => {
     vi.useRealTimers();
@@ -34,5 +34,26 @@ describe("a reload during a poll", () => {
         await vi.advanceTimersByTimeAsync(1000);
         expect(calls).toBe(1); // one chain, not two
         p.stop();
+    });
+});
+
+describe("something on the page changed what other parts of it read", () => {
+    it("the reads under that address ask again and keep their answer until then; an unrelated or closed one does not", async () => {
+        vi.stubGlobal("window", { setTimeout: (f: () => void, ms: number) => setTimeout(f, ms) });
+        vi.stubGlobal("document", { cookie: "" });
+        const asked: string[] = [];
+        let n = 0;
+        vi.stubGlobal("fetch", async (url: string) => (asked.push(String(url).replace(/^.*\/api/, "")), n++ < 4 ? Response.json({ n }) : Response.json({ error: "down" }, { status: 500 })));
+        const paths = ["/projects/p1/workspace?agent=ux", "/projects/p1/workspace/ux/outcome", "/projects/p2/workspace/ux/outcome", "/projects/p1/workspace/ux/report"];
+        const shown: unknown[] = [];
+        const reads = paths.map((path) => startPolling(path, () => undefined, (d) => shown.push(d), () => undefined));
+        for (const r of reads) await r.run();
+        reads[3]!.stop();
+        asked.length = 0;
+        refreshUnder("/projects/p1/workspace");
+        await vi.waitFor(() => expect(asked).toEqual(paths.slice(0, 2)));
+        // Its own answers stay: nothing was shown in their place by asking, and a failed look changes nothing.
+        expect(shown).toHaveLength(4);
+        for (const r of reads) r.stop();
     });
 });

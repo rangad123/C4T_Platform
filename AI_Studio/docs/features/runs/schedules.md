@@ -46,6 +46,9 @@ check that it works, and watch the **Recent alerts** log to see what was sent an
 | **A test is unreliable** (`flaky`) | A test failed and then passed when run again straight away. It is **not** reported as a regression. |
 | **A failing test is fixed** (`recovered`) | A test that was failing passes again. |
 
+* **New findings of a Localization run.** That agent's run makes no tests. When a scheduled one finds a problem the runs before it did
+  not have, the channels that hear about **A run has failures** get one message, "New findings to review" (`new_findings`). What is only
+  to consider, and what was already found, is not sent. A run that failed sends its failure alert as any other.
 * **No repeats.** An alert is sent once per situation. If the same tests are still failing on the next run,
   nothing more is sent. When the situation clears and comes back, you are told again. A message that could not be
   delivered is tried again after the next run.
@@ -98,7 +101,7 @@ A **Webhook** channel receives `POST` requests with `content-type: application/j
 ```
 
 * `event` is the most important event in the message; `events` lists all of them. Possible values:
-  `regression`, `run_failed`, `flaky`, `recovered`. The message sent by **Send test** has `event: "test"` and
+  `regression`, `run_failed`, `flaky`, `recovered`, `new_findings` (`run` is `null` and `findings` lists them, at most 10). The message sent by **Send test** has `event: "test"` and
   `test: true`.
 * `run.passRate` is a percentage (or `null` when no test ran); `run.failed` counts tests that could not be made
   to pass, `run.needsReview` counts tests that found something in your application, `run.flaky` counts tests that

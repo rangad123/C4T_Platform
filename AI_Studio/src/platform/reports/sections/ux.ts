@@ -4,6 +4,7 @@
  * apart as an AI judgement. The agent checks pages one at a time; it does not walk journeys, and the report never claims it did.
  */
 import type { HealthCheck } from "../../../engine/health/checks.js";
+import { COULD_NOT_CHECK } from "../../agent-outcomes/accessibility.js";
 import type { UxCheck, UxOutcome, UxPage } from "../../agent-outcomes/ux.js";
 import { issuesOf, type UxIssue } from "../../agent-outcomes/ux-issues.js";
 import { claim, hash, type Claim, type ReportFinding, type ReportSection } from "../agent-report.js";
@@ -142,7 +143,7 @@ export const uxSections: AgentSectionBuilder<UxOutcome> = {
     ],
     limitations: (o, ev) => {
         const out: Claim[] = [];
-        for (const p of o.pages.filter((x) => x.state === "not-checked")) out.push(...cited("fact", `${p.path} was not checked: ${firstLine(p.note?.replace(/^Could not be checked: /, ""), 160) || "no result yet"}.`, ids(pageRef(ev, p), shotRef(ev, p))));
+        for (const p of o.pages.filter((x) => x.state === "not-checked")) out.push(...cited("fact", `${p.path} was not checked: ${firstLine(p.note?.replace(COULD_NOT_CHECK, ""), 160) || "no result yet"}.`, ids(pageRef(ev, p), shotRef(ev, p))));
         for (const p of o.pages.filter((x) => x.state === "dismissed")) out.push(...cited("fact", `${p.path}: ${p.note}`, ids(pageRef(ev, p)), "person"));
         // The pages checked, as the problems section counts them; a page with no finished check is one of those not checked.
         const unchecked = [...o.pages.filter((x) => x.state === "not-checked").map((x) => x.path), ...(o.notAudited ?? [])];
@@ -151,22 +152,6 @@ export const uxSections: AgentSectionBuilder<UxOutcome> = {
         if (o.pages.length && !o.visualReview) out.push(claim("recommendation", "AI screen review was off, so only rule-based checks judged the pages; visual problems (overlaps, cut-off text) are not looked for. Turn on AI screen review for a run to have each key page looked at (it needs a model that can read images).", [], "rules"));
         if (o.pages.length) out.push(claim("recommendation", "The checks look at each page on its own; they do not follow a journey such as sign-in to checkout. Use Test Case Generation or a test of the journey for that.", [], "rules"));
         return out;
-    },
-    metrics: (o) => {
-        const kinds = byKind(o);
-        const n = (c: HealthCheck) => kinds.find((k) => k.check === c)?.hits.reduce((s, h) => s + seen(h.c), 0) ?? 0;
-        return {
-            pages: o.pages.length,
-            pagesWithProblems: o.counts.problems,
-            pagesHealthy: o.counts.healthy,
-            pagesNotChecked: o.counts.notChecked,
-            pagesNotAudited: o.notAudited?.length ?? 0,
-            pagesDismissed: o.counts.dismissed,
-            brokenLinks: n("noBrokenLinks"),
-            scriptErrors: n("noConsoleErrors"),
-            failedRequests: n("noFailedRequests"),
-            visualNotes: o.pages.reduce((s, p) => s + (p.visual?.state === "please-look" ? p.visual.notes.length : 0), 0),
-        };
     },
     verdict: (o) => (!o.runs ? "not-run" : o.counts.problems ? "problems-found" : !o.pages.length || o.counts.notChecked ? "incomplete" : "no-problems-found"),
 };

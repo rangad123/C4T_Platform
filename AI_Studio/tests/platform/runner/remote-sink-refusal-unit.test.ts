@@ -3,10 +3,11 @@
  * so a caller waiting for an answer (createTest, nextTestKey...) gets the platform's sentence instead of waiting forever, and the job ends
  * with it. A stand-in platform (no HTTP); fast tier.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ExplorePostError } from "../../../src/agent/explore-child.js";
-import type { ExplorePost } from "../../../src/agent/explore-transport.js";
+import { EXPLORE_RETRY_MS, retrying, type ExplorePost } from "../../../src/agent/explore-transport.js";
 import { remoteGenerationSink } from "../../../src/agent/remote-sink.js";
+import { EXPLORE_AWAY_MS } from "../../../src/agent-protocol/schema.js";
 
 const REFUSAL = "The runner named a test this job did not create.";
 const within = <T>(p: Promise<T>, ms = 3_000) => Promise.race([p, new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`still waiting after ${ms} ms`)), ms))]);
@@ -44,5 +45,41 @@ describe("a refused batch", () => {
         expect(await within(sink.nextTestKey("WEB"))).toBe("WEB-001");
         await expect(within(sink.nextTestKey("WEB"))).rejects.toThrow(REFUSAL);
         await expect(within(sink.flush())).rejects.toThrow(REFUSAL);
+    });
+});
+
+describe("the platform cannot be reached (a network loss)", () => {
+    afterEach(() => void vi.useRealTimers());
+    const MIN = 60_000;
+    /** A platform out of reach for `awayMs` from now; each call takes `hangMs` to fail. */
+    const unreachable = (awayMs: number, hangMs = 0): ExplorePost => {
+        const back = Date.now() + awayMs;
+        return async () => {
+            if (Date.now() >= back) return "answer";
+            await new Promise((r) => setTimeout(r, hangMs));
+            throw new ExplorePostError("Could not reach the platform.");
+        };
+    };
+
+    it("a call is sent again for longer than the platform waits for the runner, and gives up after that", async () => {
+        vi.useFakeTimers();
+        expect(EXPLORE_RETRY_MS).toBeGreaterThan(EXPLORE_AWAY_MS + MIN); // the lease, then the wait
+        for (const away of [4 * MIN, EXPLORE_AWAY_MS + MIN]) {
+            const answer = retrying(unreachable(away))("llm", {});
+            await vi.advanceTimersByTimeAsync(away + 15_000);
+            await expect(answer).resolves.toBe("answer");
+        }
+        const never = retrying(unreachable(Infinity))("llm", {});
+        const refused = expect(never).rejects.toThrow("Could not reach the platform.");
+        await vi.advanceTimersByTimeAsync(EXPLORE_RETRY_MS + 15_000);
+        await refused;
+    });
+
+    it("a call that hung for its whole time limit before it failed is still sent again", async () => {
+        vi.useFakeTimers();
+        const hang = EXPLORE_RETRY_MS + MIN;
+        const answer = retrying(unreachable(hang, hang))("sink", {});
+        await vi.advanceTimersByTimeAsync(hang + 2_000);
+        await expect(answer).resolves.toBe("answer");
     });
 });

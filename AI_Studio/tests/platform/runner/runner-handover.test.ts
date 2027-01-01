@@ -10,7 +10,8 @@
  *  - a finished task picked up again stores its cleanup ledger once, and its withheld trace is not reported as never uploaded;
  *  - a run sequence stopped by a deploy leaves its step's runner job alone (it finishes on the runner) and says so;
  *  - the hand-over of a job with two tests going at once is atomic: the writes already going are stored before the lease is released,
- *    and nothing of that attempt is written after it (the job's closed write queue and the engine's fenced sink, also on their own).
+ *    and nothing of that attempt is written after it (the job's closed write queue and the engine's fenced sink, also on their own);
+ *  - an exploration waits for a runner that lost its network, and carries on with the same attempt when it is back.
  * No browser, no model, no network.
  */
 import { randomUUID } from "node:crypto";
@@ -32,8 +33,10 @@ import { buildServer } from "../../../src/platform/server.js";
 import { runAs } from "../../../src/platform/auth/actor.js";
 import { UserStore } from "../../../src/platform/auth/user-store.js";
 import { personalRunner } from "../../helpers/personal-runner.js";
-import type { TaskOffer } from "../../../src/agent-protocol/schema.js";
+import { EXPLORE_AWAY_MS, type TaskOffer } from "../../../src/agent-protocol/schema.js";
 import { exploreOnRunner } from "../../../src/platform/explore/dispatch.js";
+import { EXPLORE_RUNNER_GONE } from "../../../src/platform/explore/task.js";
+import { assessOnRunner } from "../../../src/security/assessment/on-runner.js";
 import type { ObjectStore } from "../../../src/platform/storage/object-store.js";
 import { defaultCaps, failedRun, FakeAgent, passedRun, viaInject } from "../../fixtures/fake-agent.js";
 
@@ -358,6 +361,97 @@ describe("an exploration on a runner after a crash (runs-2)", () => {
         expect(sent.id).not.toBe("");
         platform.repo.setJobStatus(job.id, "FAILED", "test over");
     }, 60_000);
+});
+
+describe("an exploration whose runner loses its network", () => {
+    const SUMMARY = { testsGenerated: 1, testsValidated: 0, testsFailedValidation: 0, testsNeedingReview: 0, errors: [] };
+    /** An exploration accepted by its person's runner, with the platform waiting for it. */
+    async function exploring(name: string) {
+        const { projectId, agent } = await setup(name, 1);
+        expect((await agent.hello({ protocols: [1, 2], capabilities: defaultCaps({ explore: true }) })).status).toBe(200);
+        platform.db.run("UPDATE generation_jobs SET status = 'FAILED' WHERE status = 'QUEUED'");
+        await jobFor(projectId, { mode: "generate" });
+        const job = platform.repo.claimNextJob(600_000, "worker")!;
+        const events: Array<{ kind: string; message: string }> = [];
+        const abort = new AbortController();
+        const going = settle(exploreOnRunner(svc(), { deps: { repo: platform.repo, config: platform.config }, job, request: { url: APP } as never, modelName: "scripted-model", signal: abort.signal, emit: (e) => events.push(e) }));
+        const offer = (await agent.next())!;
+        const beat = () => agent.heartbeat(offer.taskId, { attemptId: offer.attemptId, phase: "running" });
+        expect((await beat()).json.cancel).toBe(false);
+        return {
+            job, agent, offer, events, abort, going, beat,
+            task: () => svc().store.getTask(offer.taskId)!,
+            /** Nothing was heard from the runner for the lease and `ms` more. */
+            silentFor: (ms: number) => platform.db.run("UPDATE agent_tasks SET lease_until = ? WHERE id = ?", Date.now() - ms, offer.taskId),
+            told: (kind: string) => until(kind, () => events.find((e) => e.kind === kind)),
+            result: () => agent.result(offer.taskId, { ok: true, attemptId: offer.attemptId, runs: [], explore: SUMMARY }),
+        };
+    }
+
+    it("carries on with the same attempt when the runner is back within the wait; the person is told both times", async () => {
+        const x = await exploring("Short loss");
+        x.silentFor(EXPLORE_AWAY_MS - 60_000);
+        expect((await x.told("explore_runner_silent")).message).toBe("Your runner “Short loss pc” is not answering. The exploration waits up to 10 minutes for it and then ends. Check that the computer is on and online, or stop the exploration now.");
+        // It is given to nobody else meanwhile, this runner's own next poll included.
+        expect((await x.agent.poll()).status).toBe(204);
+        expect(x.task()).toMatchObject({ status: "running", attemptId: x.offer.attemptId, attempt: 1 });
+        expect((await x.beat()).json.cancel).toBe(false);
+        expect((await x.told("explore_runner_back")).message).toBe("Your runner “Short loss pc” answers again; the exploration carries on.");
+        expect((await x.result()).status).toBe(200);
+        expect(await x.going).toMatchObject({ ok: true, v: { testsGenerated: 1 } });
+        // The same result again is not a second one.
+        expect((await x.result()).json).toMatchObject({ alreadyReceived: true });
+        expect(x.events.filter((e) => e.kind.startsWith("explore_runner_"))).toHaveLength(2);
+    }, 60_000);
+
+    it("a runner that does not come back ends the exploration, and its late messages are refused", async () => {
+        const x = await exploring("Long loss");
+        x.silentFor(EXPLORE_AWAY_MS + 1_000);
+        expect(await x.going).toMatchObject({ ok: false, e: { message: EXPLORE_RUNNER_GONE } });
+        expect(x.task()).toMatchObject({ status: "failed", phase: "lost_connection" });
+        expect((await x.beat()).json.cancel).toBe(true);
+        expect((await x.result()).status).toBe(410);
+        expect(x.task().status).toBe("failed");
+    }, 60_000);
+
+    it("a stop while the runner is silent ends it at once, and a result that comes later is not used", async () => {
+        const x = await exploring("Stopped while silent");
+        x.silentFor(60_000);
+        await x.told("explore_runner_silent");
+        x.abort.abort();
+        expect(await x.going).toMatchObject({ ok: false, e: { message: "Job cancelled" } });
+        svc().sweep();
+        expect(x.task()).toMatchObject({ status: "cancelled" });
+        expect((await x.beat()).json.cancel).toBe(true);
+        await x.result();
+        expect(x.task()).toMatchObject({ status: "cancelled", resultEnc: null });
+    }, 60_000);
+
+    it("a security assessment on a runner says in its progress that the runner is not answering", async () => {
+        const { projectId, agent } = await setup("Assessed, silent", 1);
+        await agent.hello({ protocols: [1, 2], capabilities: defaultCaps({ explore: true, exploreModes: ["assessment"] }) });
+        const said: string[] = [];
+        const abort = new AbortController();
+        const going = settle(assessOnRunner(platform, {} as never)({ assessment: { id: randomUUID(), projectId }, ownerId: ownerOf.get(projectId)!, request: { url: APP }, secrets: [], signal: abort.signal, keepTask: () => false, update: (p: { progressText?: string }) => said.push(p.progressText ?? "") } as never));
+        const offer = (await agent.next())!;
+        await agent.heartbeat(offer.taskId, { attemptId: offer.attemptId, phase: "running" });
+        platform.db.run("UPDATE agent_tasks SET lease_until = ? WHERE id = ?", Date.now() - 60_000, offer.taskId);
+        await until("the assessment to say it", () => said.some((t) => t.startsWith("Your runner “Assessed, silent pc” is not answering. The security assessment waits up to 10 minutes")));
+        abort.abort();
+        await going;
+    }, 60_000);
+
+    it("a run of tests still goes back to the queue when its lease runs out", async () => {
+        const { projectId, agent } = await setup("Tests, short loss");
+        const job = await jobFor(projectId);
+        const id = randomUUID();
+        svc().store.enqueue({ id, projectId, jobId: job.id, adapterId: "playwright", payloadEnc: svc().encrypt({}), files: [] });
+        const ag = svc().store.getAgent(agent.agentId)!;
+        expect(svc().store.claimFor(id, { id: ag.id, tokenId: ag.tokenId }, -1)).toBeTruthy();
+        svc().store.sweep();
+        expect(svc().store.getTask(id)).toMatchObject({ status: "queued" });
+        platform.repo.setJobStatus(job.id, "FAILED", "test over");
+    });
 });
 
 describe("a schedule's run handed over at a restart (runs-3)", () => {

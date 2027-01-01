@@ -61,6 +61,22 @@ export async function retestSetFor(
   return { testCaseIds: [...new Set(ranked)].slice(0, RETEST_LIMIT) }
 }
 
+/** Test cases the team is waiting on: the latest retest set of every issue still being retested. */
+export async function casesAwaitingRetest(projectId: string): Promise<Set<string>> {
+  const issues = await prisma.triageIssue.findMany({
+    where: { projectId, status: 'RETESTING' },
+    select: {
+      decisions: {
+        where: { action: 'SEND_RETEST' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: 1,
+        select: { toValue: true },
+      },
+    },
+  })
+  return new Set(issues.flatMap((i) => i.decisions.flatMap((d) => retestIdsOf(d.toValue))))
+}
+
 // ─── Asking the testers already on those cases (after commit) ────────────────
 
 /** Eligible = the case's assigned tester holds an ACCEPTED/ACTIVE roster row on the case's build (as assignTesters). */

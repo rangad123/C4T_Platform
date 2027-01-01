@@ -19,7 +19,7 @@ import { ForbiddenError, NotFoundError, BadRequestError } from '../../lib/errors
 import { recordAudit } from '../../lib/audit.js'
 import { createNotifications, markReadByLink } from '../notifications/notifications.service.js'
 import { PERMISSIONS } from '../../config/permissions.js'
-import { threadScope, projectScope } from '../../lib/access/scopes.js'
+import { liveTeamOf, threadScope, projectScope } from '../../lib/access/scopes.js'
 
 /**
  * §2.2 "Communication" — message threads between Customers, Testers and
@@ -580,9 +580,7 @@ function announcementVisibility(
     )
   } else if (user.role === Role.CUSTOMER) {
     projectScopeOr.push({
-      project: {
-        organisation: { members: { some: { userId: user.id } } },
-      },
+      project: { organisation: liveTeamOf(user) },
     })
   }
 

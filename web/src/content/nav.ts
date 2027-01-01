@@ -393,8 +393,7 @@ export const SOCIAL_PROFILES = [
 
 /**
  * The footer's "Contact block" — content.md, verbatim, immediately after the
- * newsletter block it defines. Never rendered: the footer has a logo,
- * tagline, social row and newsletter form, and stops there.
+ * newsletter block it defines.
  *
  * `addressLines` is kept as two lines rather than joined, the way a postal
  * address is actually read. The address itself was corrected on 2026-09-19

@@ -266,7 +266,6 @@ export const PLATFORM_PAGE = {
     'Bugs go to your tracker. Runs trigger from your pipeline. Reports go to your dashboards. Nobody has to check another tool.',
 
   security: [
-    'SSO and SAML',
     'Role-based access control',
     'Audit logging',
     'Regional data residency',
@@ -373,7 +372,7 @@ export const PRICING_PAGE = {
         'Dedicated testing team who learn your product',
         'Unlimited markets and languages',
         'Full AI quality suite: red teaming, bias evaluation, monitoring',
-        'SSO, SAML, audit logs, custom data retention',
+        'Audit logs, custom data retention',
         'Regional data residency',
         'Custom SLAs',
         'Named account team and quarterly business reviews',

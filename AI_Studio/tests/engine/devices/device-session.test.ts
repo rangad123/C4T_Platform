@@ -497,6 +497,26 @@ describe("faults of the phone are plain words, and are never a verdict", { timeo
         expect((state() as { uninstalled?: string[] }).uninstalled).toEqual([SHOP]);
     });
 
+    it("a restart prepares the app as the project starts each test, when asked; else it clears nothing", async () => {
+        fake();
+        type Prepared = { cleared?: number; granted?: string[][] };
+        const plain = await start();
+        await go(plain, { kind: "restart" });
+        await plain.close();
+        expect((state() as Prepared).cleared ?? 0).toBe(0);
+        const s = await start({ cleanStart: true, grantPermissions: ["android.permission.POST_NOTIFICATIONS", "not a permission; rm"] });
+        expect((state() as Prepared).cleared ?? 0).toBe(0); // only on a restart
+        const home = await go(s, { kind: "restart" });
+        expect(state() as Prepared).toMatchObject({ cleared: 1, granted: [[SHOP, "android.permission.POST_NOTIFICATIONS"]] });
+        // The granted permission is not asked for.
+        expect(texts(home)).not.toContain("Allow");
+        // Stopped, cleared, granted, then opened: in that order.
+        const calls = adbLog().map((c) => c.join(" "));
+        const at = (re: RegExp) => calls.findLastIndex((c) => re.test(c));
+        expect(at(/force-stop/)).toBeLessThan(at(/pm clear/));
+        expect(at(/pm clear/)).toBeLessThan(at(/pm grant/));
+    });
+
     it("one session at a time uses the device: a second waits until the first is closed", async () => {
         fake();
         const first = await start();

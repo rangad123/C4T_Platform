@@ -1,10 +1,11 @@
 import { ArrowLeft, Languages, Sparkles } from "lucide-react";
 import { useState } from "react";
-import { artifactUrl, type Job } from "../../../api";
+import type { Job } from "../../../api";
 import { BadgeKey } from "../../../components/Tooltip";
 import { Badge, Button, Callout, Disclosure, EmptyState, ErrorState, ListSkeleton } from "../../../components/ui";
 import type { Tone } from "../../../lib/labels";
 import { isActive } from "../../../lib/labels";
+import { cap } from "../../../lib/format";
 import { useFetch, useOnFinish } from "../../../lib/hooks";
 import { routes } from "../../../lib/router";
 import type { LocalizationSettings } from "../../../../../src/engine/localization/settings";
@@ -13,7 +14,7 @@ import type { AgentView } from "../registry";
 import type { AgentSettingsAnswer } from "../AgentSettings";
 import { RunProgress } from "../RunStatus";
 import { RunAgentLink } from "../Preflight";
-import { plural, ResultCard, ResultGroup, ResultList, type ResultRow } from "../Results";
+import { Fold, pagesLine, plural, ResultCard, ResultGroup, ResultList, Shot, type ResultRow } from "../Results";
 
 const ID = "localization";
 
@@ -62,7 +63,7 @@ interface Outcome {
     baselineLocale: string | null;
     pages: Array<{ page: string; cells: Record<string, Cell> }>;
     findings: Finding[];
-    notes: Array<{ jobId: string; text: string }>;
+    notes: Array<{ jobId: string; text: string; engine?: string }>;
 }
 
 const CELL: Record<Cell["status"], { label: string; tone: Tone; help: string }> = {
@@ -76,24 +77,6 @@ const SEV: Record<Sev, { label: string; tone: Tone }> = {
     minor: { label: "Minor", tone: "neutral" },
     info: { label: "Info", tone: "neutral" },
 };
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-const thumb = { display: "block", width: 160, maxWidth: "100%", height: 100, objectFit: "cover", objectPosition: "top", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-sm)" } as const;
-
-function Shot({ id, alt }: { id: string; alt: string }) {
-    return (
-        <a href={artifactUrl(id)} target="_blank" rel="noreferrer" aria-label={`Open ${alt}`}>
-            <img src={artifactUrl(id)} alt={alt} loading="lazy" width={160} height={100} style={thumb} />
-        </a>
-    );
-}
-
-/** The first 10 pages of a problem seen on several, then how many more (as the report's `listed`). */
-const PAGES_SHOWN = 10;
-const pagesLine = (f: Finding) => {
-    const pages = f.where.map((w) => w.page ?? "No page named");
-    return pages.slice(0, PAGES_SHOWN).join(", ") + (pages.length > PAGES_SHOWN ? ` and ${pages.length - PAGES_SHOWN} more` : "");
-};
-
 /** Pictures and texts shown when a problem opens; the rest are under its technical details, up to EXAMPLES_SHOWN texts. */
 const SHOTS_SHOWN = 2;
 const TEXTS_SHOWN = 6;
@@ -136,7 +119,7 @@ function rowOf(f: Finding): ResultRow {
                 <dl className="ws-inputs">
                     <dt>{f.where.length > 1 ? `Pages (${f.where.length})` : "Page"}</dt>
                     <dd className="mono" style={{ overflowWrap: "anywhere" }}>
-                        {f.where.length > 1 ? pagesLine(f) : (f.page ?? "No page named")}
+                        {f.where.length > 1 ? pagesLine(f.where.map((w) => w.page ?? "No page named")) : (f.page ?? "No page named")}
                     </dd>
                     {f.element && (
                         <>
@@ -189,8 +172,9 @@ function rowOf(f: Finding): ResultRow {
 }
 
 /** What the last run could not check: how much, and what went wrong only when asked (the sentence is agent-outcomes/localization.ts scanNote). */
-function Note({ text }: { text: string }) {
-    const [said, why] = text.split(" What went wrong: ");
+function Note({ text, engine }: { text: string; engine?: string }) {
+    const [said, errors] = text.split(" What went wrong: ");
+    const why = [errors, engine].filter(Boolean).join(" ");
     return (
         <Callout tone="warning" title="Not everything was checked">
             <p style={{ margin: 0 }}>{said}</p>
@@ -217,7 +201,7 @@ function OutcomeBody({ projectId, run }: { projectId: string; run?: string }) {
     const notes = (
         <>
             {o.notes.map((n) => (
-                <Note key={`${n.jobId}-${n.text}`} text={n.text} />
+                <Note key={`${n.jobId}-${n.text}`} text={n.text} engine={n.engine} />
             ))}
         </>
     );
@@ -280,16 +264,9 @@ function OutcomeBody({ projectId, run }: { projectId: string; run?: string }) {
                     note={`The translation did not cause ${source.length === 1 ? "this" : "these"}: look at the page’s own design.`}
                     rows={source.map(rowOf)}
                 />
-                {quiet.length > 0 && (
-                    <div data-testid="l10n-quiet">
-                        <Disclosure label={`Probably fine today (${quiet.length})`}>
-                            <p className="t-meta" style={{ margin: "0 0 12px" }}>
-                                A reader most likely sees nothing wrong here: text a few pixels taller than its box, or a place with no room for the longer text a translation often needs.
-                            </p>
-                            <ResultList rows={quiet.map(rowOf)} testId="l10n-finding" />
-                        </Disclosure>
-                    </div>
-                )}
+                <Fold label="Probably fine today" count={quiet.length} note="A reader most likely sees nothing wrong here: text a few pixels taller than its box, or a place with no room for the longer text a translation often needs." testId="l10n-quiet">
+                    <ResultList rows={quiet.map(rowOf)} testId="l10n-finding" />
+                </Fold>
             </ResultCard>
             <section className="card card-pad" data-testid="l10n-grid">
                 <Disclosure label="Pages in each language">

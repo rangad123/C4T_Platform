@@ -7,14 +7,17 @@
  *   - localization-3: a newer run decides an older run's row for the same page in the same language, also when one of the two runs was
  *     sent on to another language's page (/de/about answered with /en/about).
  *   - localization-4 (owner 2026-12-25, round 9 question 29): a problem the source language shows too is one to consider, not a problem found.
+ *   - round 12 item 28: a scheduled run tells the channels about the problems the runs before it did not have, once.
  */
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../../../src/config.js";
 import { doneEvent, localizationConfig } from "../../../src/engine/localization/index.js";
 import type { LocalizationOutcome } from "../../../src/platform/agent-outcomes/localization.js";
+import { getScheduleServices } from "../../../src/platform/automation/schedule-services.js";
 import { bootstrap, type Platform } from "../../../src/platform/bootstrap.js";
 import type { AgentReport } from "../../../src/platform/reports/agent-report.js";
 import { buildServer } from "../../../src/platform/server.js";
@@ -129,5 +132,64 @@ describe("localization-4: a problem the source language shows too", () => {
         const r = await get<AgentReport>(`/api/projects/${pid}/workspace/localization/report?format=json&run=${runs[0]}`);
         expect(r.findings.map((f) => Boolean(f.toConsider))).toEqual([false]);
         expect(r.summary.verdict).toBe("problems-found");
+    });
+});
+
+describe("the alert of a scheduled run with new findings", () => {
+    it("names only what the runs before it did not have, once per run, to the channels that hear about runs with problems", async () => {
+        const at = (fingerprint: string, page: string, description: string, over = {}) => ({ ...LANG, fingerprint, page: `${SITE}/de${page}`, description, element: `#${fingerprint}`, ...over });
+        const about = at("a1", "/about", "About is not translated.");
+        const home = at("a2", "/", "Home is not translated.");
+        const minor = at("a3", "/", "A small thing.", { severity: "minor" });
+        const unsure = at("a4", "/", "Maybe a thing.", { confidence: 0.4 });
+        /** A run that checked these pages and found these. */
+        const ran = (pages: string[], findings: unknown[]) => {
+            const r = clone();
+            r.checkedScopes = pages.map((pg) => `html-lang@1|de|${SITE}/de${pg}`);
+            r.findings = findings;
+            return r;
+        };
+        const { pid, runs } = await seedL10nReports(platform, "Nightly", [
+            ran(["/", "/about"], [about]),
+            ran(["/"], [home, minor, unsure]), // /about was not checked: its finding is not new later
+            ran(["/", "/about"], [about, home]),
+            ran(["/", "/about"], []),
+            ran(["/", "/about"], [home]), // fixed and back
+        ]);
+        const got: Array<{ to: string; body: any }> = [];
+        const rx = http.createServer((req, res) => {
+            let b = "";
+            req.on("data", (d) => (b += d));
+            req.on("end", () => {
+                got.push({ to: req.url!, body: JSON.parse(b) });
+                res.end("ok");
+            });
+        });
+        await new Promise<void>((r) => rx.listen(0, "127.0.0.1", r));
+        const services = getScheduleServices(platform);
+        const channel = (name: string, over: object) => services.alertStore.create({ projectId: pid, kind: "webhook", name, url: `http://127.0.0.1:${(rx.address() as { port: number }).port}/${name}`, events: ["run_failed"], ...over });
+        channel("all", {});
+        channel("high", { minSeverity: "high" });
+        channel("other", { events: ["recovered"] });
+        channel("off", { enabled: false });
+        const finished = async (i: number, over: object = {}, trigger = "schedule") => {
+            const job = platform.repo.getJob(runs[i]!)!;
+            await services.onJobFinished({ ...job, ...over, options: { ...job.options, trigger } } as never);
+            await services.flush();
+            return Object.fromEntries(got.splice(0).map((m) => [m.to.slice(1), [m.body.event, ...m.body.findings.map((f: { title: string; severity: string }) => `${f.title} ${f.severity}`)]]));
+        };
+        try {
+            expect(await finished(0)).toEqual({ all: ["new_findings", "About is not translated. high"], high: ["new_findings", "About is not translated. high"] });
+            expect(await finished(1)).toEqual({ all: ["new_findings", "Home is not translated. high", "A small thing. medium"], high: ["new_findings", "Home is not translated. high"] });
+            expect(await finished(2)).toEqual({});
+            expect(await finished(3)).toEqual({});
+            expect(await finished(4, {}, "manual")).toEqual({});
+            // A run that failed sends its failure alert, and only that.
+            expect(Object.fromEntries(Object.entries(await finished(4, { status: "FAILED", error: "The scan stopped" })).map(([k, v]) => [k, v[0]]))).toEqual({ all: "run_failed", high: "run_failed" });
+            expect(await finished(4)).toEqual({ all: ["new_findings", "Home is not translated. high"], high: ["new_findings", "Home is not translated. high"] });
+            expect(services.alertStore.listLog(pid, 1)[0]).toMatchObject({ event: "new_findings", jobId: runs[4], status: "sent", summary: "Nightly: the scheduled localization run has 1 new finding to review." });
+        } finally {
+            rx.close();
+        }
     });
 });

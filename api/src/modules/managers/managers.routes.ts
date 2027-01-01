@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { param } from '../../lib/http.js'
 import { z } from 'zod'
-import { Role, UserStatus } from '@prisma/client'
+import { type Prisma, Role, UserStatus } from '@prisma/client'
 import { prisma } from '../../lib/prisma.js'
 import { searchTerms } from '../../lib/search.js'
 import { authenticate } from '../../middleware/authenticate.js'
@@ -24,6 +24,17 @@ export const managersRouter = Router()
 managersRouter.use(authenticate)
 managersRouter.use(requirePermission(PERMISSIONS.MANAGER_READ))
 
+/**
+ * A Sub-Admin held to their assigned projects sees, and assigns managers on,
+ * only those projects, whichever manager they are looking at.
+ */
+function visibleProjects(user: Express.AuthenticatedUser): Prisma.ProjectWhereInput {
+  return {
+    deletedAt: null,
+    ...(isScopedSubAdmin(user) ? { managers: { some: { managerId: user.id } } } : {}),
+  }
+}
+
 const MANAGER_SORT_FIELDS = [
   'createdAt',
   'firstName',
@@ -39,7 +50,7 @@ const listQuery = paginationQuery.extend({
 })
 
 /** Everyone eligible to manage a project, with their current load. */
-managersRouter.get('/', validate({ query: listQuery }), async (_req, res) => {
+managersRouter.get('/', validate({ query: listQuery }), async (req, res) => {
   const query = validatedQuery<z.infer<typeof listQuery>>(res)
 
   const where = {
@@ -73,8 +84,10 @@ managersRouter.get('/', validate({ query: listQuery }), async (_req, res) => {
         lastName: true,
         role: true,
         status: true,
-        // Archived projects are hidden from the manager's list below, so the count leaves them out too.
-        _count: { select: { projectsManaged: { where: { project: { deletedAt: null } } } } },
+        // The same projects as the manager's list below.
+        _count: {
+          select: { projectsManaged: { where: { project: visibleProjects(req.user!) } } },
+        },
       },
       orderBy: buildOrderBy(query.sort, query.order, MANAGER_SORT_FIELDS, 'createdAt'),
       ...toSkipTake(query),
@@ -91,7 +104,7 @@ managersRouter.get(
   validate({ params: z.object({ id: z.string().cuid() }) }),
   async (req, res) => {
     const assignments = await prisma.managerAssignment.findMany({
-      where: { managerId: param(req, 'id'), project: { deletedAt: null } },
+      where: { managerId: param(req, 'id'), project: visibleProjects(req.user!) },
       select: {
         assignedAt: true,
         project: {
@@ -112,30 +125,14 @@ managersRouter.get(
   },
 )
 
-/**
- * Projects this manager could still be assigned to — deliberately every
- * non-deleted project on the platform, not `projectScope(req.user!)`'s view
- * of them.
- *
- * Those are two different questions. `projectScope` answers "which projects
- * can the CALLER browse", and for a Sub-Admin holding
- * `project.scope_to_assigned` that is only the projects *they themselves*
- * already manage — correct for the main Projects list, where that Sub-Admin
- * is looking at their own work. Here the caller is deciding which project
- * SOMEONE ELSE (the manager named in the URL) should pick up next, which is
- * exactly what `manager.read`/`manager.write` (already required on every
- * route in this file) exists to gate. Reusing the scoped list silently
- * capped this picker to the caller's own projects, so a scoped Sub-Admin
- * with manager.write could see "no more projects to assign" for a manager
- * who, in fact, had every platform project still available.
- */
+/** Projects this manager could still be assigned to: those the assignment below accepts. */
 managersRouter.get(
   '/:id/assignable-projects',
   validate({ params: z.object({ id: z.string().cuid() }) }),
   async (req, res) => {
     const managerId = param(req, 'id')
     const projects = await prisma.project.findMany({
-      where: { deletedAt: null, managers: { none: { managerId } } },
+      where: { AND: [visibleProjects(req.user!), { managers: { none: { managerId } } }] },
       select: { id: true, reference: true, title: true, status: true },
       orderBy: { createdAt: 'desc' },
       take: 100,
@@ -166,11 +163,7 @@ managersRouter.post(
       // those projects, the rule the DELETE below uses. This also stops them
       // widening their own scope, or another account's they can sign in as.
       prisma.project.findFirst({
-        where: {
-          id: projectId,
-          deletedAt: null,
-          ...(isScopedSubAdmin(user) ? { managers: { some: { managerId: user.id } } } : {}),
-        },
+        where: { id: projectId, ...visibleProjects(user) },
         select: { id: true, title: true },
       }),
       prisma.managerAssignment.findUnique({

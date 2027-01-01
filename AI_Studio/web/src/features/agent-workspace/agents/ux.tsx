@@ -2,12 +2,11 @@ import { HeartPulse } from "lucide-react";
 import type { ReactNode } from "react";
 import { artifactUrl } from "../../../api";
 import { Badge, Disclosure } from "../../../components/ui";
-import type { Tone } from "../../../lib/labels";
-import { isActive } from "../../../lib/labels";
+import { isActive, SEVERITY } from "../../../lib/labels";
 import { routes } from "../../../lib/router";
 import { aiReadyOf, useMyAi } from "../../aiconfig/aiconfig";
 import type { AgentView } from "../registry";
-import { plural, ResultCard, ResultGroup, type ResultRow } from "../Results";
+import { Fold, plural, ResultCard, ResultGroup, type ResultRow } from "../Results";
 import { runStatusOf, useAgentRuns } from "../workspace";
 import { InputsFrame, OutcomeFrame, RunLink } from "./accessibility";
 
@@ -60,12 +59,6 @@ interface Outcome {
     canOpenMore: boolean;
 }
 
-const SEVERITY: Record<Severity, { label: string; tone: Tone }> = {
-    critical: { label: "Critical", tone: "danger" },
-    high: { label: "High", tone: "danger" },
-    medium: { label: "Medium", tone: "warning" },
-    low: { label: "Low", tone: "neutral" },
-};
 const LOOK: Record<Visual["state"], string> = {
     "looks-right": "AI screen review: looks right",
     "please-look": "AI screen review: has a suggestion",
@@ -112,7 +105,7 @@ function issueRow(i: Issue, projectId: string, inRun: boolean): ResultRow {
                 {!inRun && (
                     <div className="row" style={{ gap: 8 }}>
                         {runs.map((p) => (
-                            <RunLink key={p.jobId} projectId={projectId} agentId={ID} page={p} inRun={inRun} />
+                            <RunLink key={p.jobId} projectId={projectId} agentId={ID} page={p} />
                         ))}
                     </div>
                 )}
@@ -155,7 +148,7 @@ function PageLine({ p, problems, projectId, inRun }: { p: Page; problems: number
                 </span>
                 {p.state === "dismissed" ? <Badge tone="neutral">Not a bug</Badge> : p.state === "problems" && <Badge tone="warning">{plural(problems, "problem")}</Badge>}
                 <span className="spacer" />
-                <RunLink projectId={projectId} agentId={ID} page={p} inRun={inRun} />
+                {!inRun && <RunLink projectId={projectId} agentId={ID} page={p} />}
             </div>
             {p.note && <Meta>{p.note}</Meta>}
             {dismissed.length > 0 && <Texts list={dismissed} label="What was found" />}
@@ -252,26 +245,21 @@ function Report({ o, projectId, jobId }: { o: Outcome; projectId: string; jobId?
             </ResultCard>
             {total > 0 && (
                 <section className="card card-pad" data-testid="ux-pages">
-                    {unchecked.length > 0 && (
-                        <Disclosure label={`Could not be checked (${unchecked.length})`}>
-                            <PageList pages={unchecked} o={o} projectId={projectId} inRun={inRun} />
-                        </Disclosure>
-                    )}
-                    {checked.length > 0 && (
-                        <Disclosure label={`Pages checked (${checked.length})`}>
-                            <PageList pages={checked} o={o} projectId={projectId} inRun={inRun} />
-                        </Disclosure>
-                    )}
-                    {notOpened.length > 0 && (
-                        <Disclosure label={`Pages not opened (${notOpened.length})`}>
-                            <div className="stack-sm">
-                                <p style={{ margin: 0 }}>Exploring found these pages, but a run opens a choice: first pages whose scripts already failed, then a few of each kind (one product page stands for the others). A problem that is only on one of these is not known.</p>
-                                <p className="mono" style={{ margin: 0, overflowWrap: "anywhere" }}>
-                                    {notOpened.join(", ")}
-                                </p>
-                            </div>
-                        </Disclosure>
-                    )}
+                    <Fold label="Could not be checked" count={unchecked.length}>
+                        <PageList pages={unchecked} o={o} projectId={projectId} inRun={inRun} />
+                    </Fold>
+                    <Fold label="Pages checked" count={checked.length}>
+                        <PageList pages={checked} o={o} projectId={projectId} inRun={inRun} />
+                    </Fold>
+                    <Fold
+                        label="Pages not opened"
+                        count={notOpened.length}
+                        note="Exploring found these pages, but a run opens a choice: first pages whose scripts already failed, then a few of each kind (one product page stands for the others). A problem that is only on one of these is not known."
+                    >
+                        <p className="mono" style={{ margin: 0, overflowWrap: "anywhere" }}>
+                            {notOpened.join(", ")}
+                        </p>
+                    </Fold>
                     <Disclosure label="How it was checked">
                         <p style={{ margin: 0 }} data-testid="ux-scope">
                             Each page is opened in a browser like a visitor would, and nothing is clicked or submitted. The browser reports links and pictures that do not load, script errors, failed requests to the site, insecure content, and whether the page has a title, a language, a phone setting and one main heading.{" "}

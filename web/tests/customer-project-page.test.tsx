@@ -12,7 +12,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { ApiError } from '@/lib/api/types'
 
-function project(status: string) {
+function project(status: string, organisationStatus = 'ACTIVE') {
   return {
     id: 'p1',
     reference: 'PRJ-1',
@@ -31,7 +31,7 @@ function project(status: string) {
     progressPercent: 0,
     createdAt: '2026-12-01T00:00:00Z',
     updatedAt: '2026-12-01T00:00:00Z',
-    organisation: { id: 'o1', name: 'Acme', slug: 'acme', status: 'ACTIVE' },
+    organisation: { id: 'o1', name: 'Acme', slug: 'acme', status: organisationStatus },
     _count: { bugs: 0, assignments: 0, materials: 0 },
     distinctTesterCount: 0,
     builds: [{ id: 'b1', name: 'Build 1', isDefault: true, createdAt: '2026-12-01T00:00:00Z' }],
@@ -71,6 +71,25 @@ test('a draft offers the brief and priority forms, without a Progress field', as
   const dashboard = await tab('DRAFT', 'dashboard', 'brief')
   assert.match(dashboard, /edit=brief/)
   assert.match(dashboard, /Edit the brief/)
+})
+
+test('a suspended organisation is told why a draft cannot be submitted, and may still drop it', async () => {
+  const { default: Page } = await import('@/app/app/customer/projects/[id]/page')
+  const draft = (organisationStatus: string) => {
+    api.reset()
+    api.reply('projects/p1', project('DRAFT', organisationStatus))
+    return renderPage(
+      Page({
+        params: Promise.resolve({ id: 'p1' }),
+        searchParams: Promise.resolve({ section: 'build' }),
+      }),
+    )
+  }
+  const suspended = await draft('SUSPENDED')
+  assert.match(suspended, /Your organisation is suspended/)
+  assert.doesNotMatch(suspended, /Change status/)
+  assert.match(suspended, /Cancel this project/)
+  assert.match(await draft('ACTIVE'), /Change status/)
 })
 
 test('a project in progress offers neither, since the API refuses both', async () => {

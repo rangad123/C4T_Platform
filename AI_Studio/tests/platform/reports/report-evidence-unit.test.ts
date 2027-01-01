@@ -127,7 +127,6 @@ describe("assertTraceable", () => {
         generatedAt: "2026-11-28T00:00:00.000Z",
         scope: { projectName: "Shop", application: null, runs: [{ jobId: "job-a", number: 1, status: "completed", startedAt: "2026-11-28T00:00:00.000Z" }], single: true, objective: "Test the API." },
         summary: { headline: "One problem.", verdict: "problems-found", claims, author: "rules" },
-        metrics: {},
         sections: [],
         findings: [],
         recommendations: [],

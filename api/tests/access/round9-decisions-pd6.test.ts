@@ -138,7 +138,8 @@ describe('removing the only owner of a team by a role change or the status route
 
   it('refuses a role change away from customer with the same 409', async () => {
     const owner = await team({ member: true })
-    for (const role of ['TESTER', 'SUB_ADMIN']) {
+    // "User" too: it also takes the person off their team (round 12).
+    for (const role of ['TESTER', 'SUB_ADMIN', 'USER']) {
       const res = await admin.post(`/v1/users/${owner.id}/role`, { role })
       expect(res.status).toBe(409)
       expect(res.body.error.message).toBe(
@@ -165,7 +166,7 @@ describe('removing the only owner of a team by a role change or the status route
     expect(row.deletedAt).toBeNull()
   })
 
-  it('still allows it alone on the team, with another owner, or to another customer-side role', async () => {
+  it('still allows it alone on the team, with another owner, or to a status that keeps access', async () => {
     const alone = await team()
     expect((await admin.post(`/v1/users/${alone.id}/role`, { role: 'TESTER' })).status).toBe(200)
 
@@ -175,7 +176,6 @@ describe('removing the only owner of a team by a role change or the status route
     )
 
     const owner = await team({ member: true })
-    expect((await admin.post(`/v1/users/${owner.id}/role`, { role: 'USER' })).status).toBe(200)
     expect((await admin.post(`/v1/users/${owner.id}/status`, { status: 'PENDING' })).status).toBe(
       200,
     )

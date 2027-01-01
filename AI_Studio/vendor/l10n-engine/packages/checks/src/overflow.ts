@@ -18,7 +18,7 @@ function collectOverflow(px: number): OverflowFact[] {
   const H = (globalThis as any).__l10nChecks as InPageHelpers;
   const clips = (v: string) => v === 'hidden' || v === 'clip';
   const scrolls = (v: string) => v === 'auto' || v === 'scroll';
-  const out: OverflowFact[] = [];
+  const out: OverflowFact[] = [], counts = new Map<Node, Map<string, number>>();
   for (const el of H.all('*:not(script):not(style):not(noscript):not(template)', document.body) as HTMLElement[]) {
     if (!H.hasDirectText(el) || !H.analyzable(el)) continue;
     const s = getComputedStyle(el);
@@ -36,17 +36,19 @@ function collectOverflow(px: number): OverflowFact[] {
       const r = range.getBoundingClientRect();
       tr = { left: Math.min(tr.left, r.left), right: Math.max(tr.right, r.right), top: Math.min(tr.top, r.top), bottom: Math.max(tr.bottom, r.bottom) };
     }
-    const fact = {
-      selector: H.sel(el), text: text.slice(0, 200),
+    // E11: built only for an element that is reported: sel() costs O(DOM) per query, which took minutes on a page with thousands
+    // of text elements. Nothing changes the DOM meanwhile, so the candidate counts are shared (T119).
+    const fact = () => ({
+      selector: H.sel(el, counts), text: text.slice(0, 200),
       fullTextIn: H.fullTextSource(el, text),
       scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight,
       overflowX: s.overflowX, overflowY: s.overflowY, textOverflow: s.textOverflow, lineClamp, textRect: tr,
-    };
+    });
 
     if ((clips(s.overflowX) || clips(s.overflowY)) && (dx > px || dy > px)) {
       const kind: OverflowKind = lineClamp !== 'none' && dy > px ? 'line-clamp-truncation'
         : s.textOverflow === 'ellipsis' && dx > px ? 'ellipsis-truncation' : 'text-clipped';
-      out.push({ kind, ...fact });
+      out.push({ kind, ...fact() });
       continue;
     }
     // Nearest ancestor that clips; stop at a scroll container since its content stays reachable.
@@ -59,12 +61,12 @@ function collectOverflow(px: number): OverflowFact[] {
       const r = a.getBoundingClientRect();
       const box = { left: r.left + a.clientLeft, top: r.top + a.clientTop, right: r.left + a.clientLeft + a.clientWidth, bottom: r.top + a.clientTop + a.clientHeight };
       if ((cx && (tr.left < box.left - px || tr.right > box.right + px)) || (cy && (tr.top < box.top - px || tr.bottom > box.bottom + px))) {
-        out.push({ kind: 'clipped-by-ancestor', ...fact, clipper: H.sel(a), clipRect: box });
+        out.push({ kind: 'clipped-by-ancestor', ...fact(), clipper: H.sel(a, counts), clipRect: box });
         clipped = true;
       }
       break;
     }
-    if (!clipped && (dx > px || dy > px)) out.push({ kind: 'text-overflow', ...fact });
+    if (!clipped && (dx > px || dy > px)) out.push({ kind: 'text-overflow', ...fact() });
   }
   return out;
 }

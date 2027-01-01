@@ -129,7 +129,7 @@ describe('answering an invitation', () => {
       select: { status: true, notes: true },
     })
 
-  it("sends the tester's note to the owner and keeps the inviter's note", async () => {
+  it("sends the tester's note to the delivery side and keeps the inviter's note", async () => {
     await prisma.projectAssignment.updateMany({
       where: { projectId: world.projectA.id, testerId: world.testerInvited.id },
       data: { notes: 'Please cover checkout on Android' },
@@ -144,7 +144,7 @@ describe('answering an invitation', () => {
     expect((await inviteRow()).notes).toBe('Please cover checkout on Android')
 
     const notice = await prisma.notification.findFirst({
-      where: { userId: world.customerA.id, title: { contains: 'accepted' } },
+      where: { userId: world.admin.id, title: { contains: 'accepted' } },
       select: { body: true },
     })
     expect(notice?.body).toBe('I can start on Monday')

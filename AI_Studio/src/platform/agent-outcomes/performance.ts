@@ -15,7 +15,7 @@ import type { ScriptRun } from "../../engine/validation/runner.js";
 import { testHistory, type Sample } from "../quality/perf-store.js";
 import { TERMINAL_STATES, type JobRow, type TestRow } from "../repo.js";
 import { gapsOf, problemsOf, RUN_STOPPED, type SpeedGap, type SpeedProblem } from "./performance-problems.js";
-import { counted, type AgentOutcomeCtx, type AgentOutcomeModule } from "./types.js";
+import { counted, type AgentOutcomeCtx, type WorkspaceOutcomeModule } from "./types.js";
 
 /** Within its budgets, over one (the check failed on a budget), or no measurement to judge (the check could not run). */
 export type Verdict = "within" | "over" | "not-measured";
@@ -128,7 +128,7 @@ async function build(ctx: AgentOutcomeCtx, runs: JobRow[]): Promise<PerformanceO
     return { ...o, problems: problemsOf(o), notMeasured: gapsOf(o) };
 }
 
-export const outcome: AgentOutcomeModule<PerformanceOutcome> = {
+export const outcome: WorkspaceOutcomeModule<PerformanceOutcome> = {
     outcome: (ctx) => build(ctx, ctx.runs),
     runOutcome: async (ctx, jobId) => {
         const run = ctx.runs.find((j) => j.id === jobId);
@@ -139,6 +139,9 @@ export const outcome: AgentOutcomeModule<PerformanceOutcome> = {
         const problems = problemsOf(o).length;
         // A page that could not be measured was not timed: counted apart, so "2 pages timed" never stands for pages with no timing.
         const unmeasured = o.pages.filter((p) => p.verdict === "not-measured").length;
-        return [counted(o.pages.length - unmeasured, "page") + " timed", problems ? `${counted(problems, "thing")} to fix` : null, unmeasured ? `${unmeasured} not measured` : null].filter(Boolean).join(", ");
+        const calls = [...o.calls, ...o.load].filter((c) => c.verdict === "not-measured").length;
+        return [counted(o.pages.length - unmeasured, "page") + " timed", problems ? `${counted(problems, "thing")} to fix` : null, unmeasured ? `${unmeasured} not measured` : null, calls ? `${counted(calls, "API check")} without a timing` : null].filter(Boolean).join(", ");
     },
+    // A gap with no fix is the agent's own limit (only a few signed-in pages are timed): nothing for a person to do.
+    unresolved: (o) => (problemsOf(o).length ? "problems" : gapsOf(o).some((g) => g.fix) || !(o.pages.length + o.calls.length + o.load.length) ? "unclear" : null),
 };

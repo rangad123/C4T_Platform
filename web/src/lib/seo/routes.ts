@@ -364,7 +364,7 @@ export const ROUTES: readonly RouteDef[] = [
   {
     path: '/company/trust',
     title: 'Trust Centre — Security, Privacy & Compliance',
-    description: 'Our privacy practices, sub-processors and compliance documentation in one place.',
+    description: 'Our privacy practices in one place.',
     group: 'company',
   },
   {

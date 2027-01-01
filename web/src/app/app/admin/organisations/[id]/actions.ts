@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { actionFetch } from '@/lib/api/action-fetch'
+import { refusalSentence } from '@/lib/api/refusal'
 import { ApiError } from '@/lib/api/types'
 import { formTrimmed } from '@/lib/form-data'
 import { combinePhoneFromForm } from '@/lib/phone/combine'
@@ -60,10 +61,9 @@ function detailPath(id: string): string {
 
 /**
  * Back to the record, on the tab the form was on. Without the section every
- * add, remove, notes save and archive refusal landed on Profile, away from
- * the list it changed (and the archive form it refused).
+ * add, remove and notes save landed on Profile, away from the list it changed.
  */
-function backTo(id: string, notice: string, section?: 'members' | 'notes' | 'danger'): never {
+function backTo(id: string, notice: string, section?: 'members' | 'notes'): never {
   redirect(`${detailPath(id)}?${section ? `section=${section}&` : ''}notice=${notice}`, 'replace')
 }
 
@@ -249,31 +249,29 @@ export async function removeOrganisationMember(formData: FormData): Promise<void
 /**
  * DELETE organisations/:id — which archives rather than deletes.
  *
- * The service sets `deletedAt` and `status = ARCHIVED`; the row, its members,
- * its projects and its transactions all stay. It refuses with a 409 while the
- * organisation still has projects in flight. The button copy and the confirm
+ * The service sets `deletedAt` and `status = ARCHIVED` on the organisation and
+ * archives its remaining projects; every row stays. It refuses with a 409 while
+ * a project is live or the wallet holds money. The button copy and the confirm
  * step below say exactly that, because "delete" here would be a lie.
+ *
+ * A refusal is RETURNED, and the form (`keepInputOnRefusal`) shows it: the API
+ * names the projects or the amount, which a fixed notice cannot.
  *
  * On success the detail page would 404 (every read filters `deletedAt: null`),
  * so this redirects to the list instead of back to the record.
  */
-export async function archiveOrganisation(formData: FormData): Promise<void> {
+export async function archiveOrganisation(formData: FormData): Promise<string | undefined> {
   const id = formTrimmed(formData, 'id')
   if (!id) return
 
-  let failure: string | null = null
-
   if (formTrimmed(formData, 'confirm').toUpperCase() !== 'ARCHIVE') {
-    failure = 'archive-unconfirmed'
-  } else {
-    try {
-      await actionFetch<unknown>(`organisations/${id}`, { method: 'DELETE' })
-      refresh(id)
-    } catch (error) {
-      failure = failureNotice(error, { 403: 'forbidden-delete', 409: 'archive-blocked' })
-    }
+    return 'Nothing was archived. Type ARCHIVE in the confirmation field to go ahead.'
   }
-
-  if (failure) backTo(id, failure, 'danger')
+  try {
+    await actionFetch<unknown>(`organisations/${id}`, { method: 'DELETE' })
+  } catch (error) {
+    return refusalSentence(error) ?? 'Nothing was archived. Reload the page and try again.'
+  }
+  refresh(id)
   redirect(LIST_PATH, 'replace')
 }

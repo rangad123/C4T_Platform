@@ -130,7 +130,7 @@ export function TestAccountsPanel({ projectId, onClose, byHand }: { projectId: s
             </div>
             <p className="t-secondary">
                 More accounts besides the main one, with different permissions, such as “user” and “admin”. We sign in as each of them (and as a visitor), note which pages each one can open, and then check
-                that pages only a more privileged account reached can’t be opened by the others. A test can also type one: {"{{credentials.admin.password}}"}. Use dedicated test accounts, never real ones.
+                that pages only a more privileged account reached can’t be opened by the others. When a flow passes from one person to another, such as a request and its approval, a test can sign in as each of them in turn. A test can also type one: {"{{credentials.admin.password}}"}. Use dedicated test accounts, never real ones.
             </p>
             {saved.loading ? (
                 <ListSkeleton rows={2} />

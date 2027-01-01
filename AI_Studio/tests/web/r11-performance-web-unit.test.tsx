@@ -6,13 +6,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { gapsOf, problemsOf } from "../../src/platform/agent-outcomes/performance-problems.js";
+import { answers } from "../fixtures/web-screen.js";
 
-const answers = new Map<string, unknown>();
-vi.mock("../../web/src/lib/hooks.js", async (original) => ({
-    ...(await original<object>()),
-    useFetch: (path: string | null) => ({ data: path === null ? undefined : [...answers].find(([k]) => path.includes(k))?.[1], error: undefined, loading: false, reload: async () => {} }),
-    useOnFinish: () => {},
-}));
+vi.mock("../../web/src/lib/hooks.js", async (orig) => ({ ...(await orig<object>()), ...(await import("../fixtures/web-screen.js")) }));
 // The run's stages need a whole job; the page's own part is under test.
 vi.mock("../../web/src/components/JobProgress.js", () => ({ JobProgress: () => null }));
 const { view } = await import("../../web/src/features/agent-workspace/agents/performance.js");
@@ -24,8 +20,8 @@ const load = (endpoint: string) => ({ ...call(endpoint, 1), testId: `l${endpoint
 const gone = (x: object, note: string) => ({ ...x, verdict: "not-measured", metrics: [], note });
 function show(rows: { pages?: object[]; calls?: object[]; load?: object[] }, job: object = { jobId: "j", status: "COMPLETED", createdAt: "2026-12-30T10:00:00.000Z" }) {
     const o = { runs: 1, pages: [], calls: [], load: [], ...rows };
-    answers.set("/outcome", { ...o, problems: problemsOf(o as never), notMeasured: gapsOf(o as never) });
-    answers.set("/runs", [job]);
+    answers.set("/projects/p1/workspace/performance/outcome", { ...o, problems: problemsOf(o as never), notMeasured: gapsOf(o as never) });
+    answers.set("/projects/p1/workspace/performance/runs", [job]);
     return renderToStaticMarkup(createElement(view.Outcome!, { projectId: "p1" })).replaceAll("<!-- -->", "");
 }
 const count = (html: string, re: RegExp) => (html.match(re) ?? []).length;

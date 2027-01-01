@@ -35,7 +35,7 @@ A deploy therefore takes a second or two instead of up to `SHUTDOWN_GRACE_SECOND
   - finished with its result stored (that result is used, and its cleanup ledger is not stored a second time).
 - The task keeps its id and its protocol-2 attempt id, so fencing is unchanged, and protocol-1 runners see no difference.
 - When the new attempt sends tests that an earlier task it did not pick up still holds (for example, a script changed in between), that earlier task is stopped first, and the new attempt waits until it has really stopped before it sends anything: a test never runs twice at once. Earlier tasks that hold none of these tests are left alone: the attempt picks them up when it gets to their tests, and any it never gets to are stopped when the job ends (the sweep's rule for a finished job).
-- A task that is really lost (no heartbeat for a full lease after the start) follows the usual rules: it is offered once more, then fails. If its runner comes back and posts the finished result before another runner took it, that result is used (`runner-protocol-2.md`, "Durable results").
+- A task that is really lost (no heartbeat for a full lease after the start) follows the usual rules: it is offered once more, then fails (an exploration waits 10 minutes more for its runner instead). If its runner comes back and posts the finished result before another runner took it, that result is used (`runner-protocol-2.md`, "Durable results").
 - A run of more than 500 scripts (or 500 results) goes to the runner as several tasks, one after the other; each is picked up on its own as above.
 
 ## When a test can run a second time

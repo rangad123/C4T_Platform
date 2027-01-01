@@ -4,7 +4,7 @@
  */
 import { expect, it } from "vitest";
 import { evaluateSecurity, type SecurityCall } from "../../../src/engine/security/checks.js";
-import { splitProblem } from "../../../src/platform/reports/sections/security.js";
+import { splitProblem } from "../../../src/platform/agent-outcomes/security-words.js";
 
 it("every missing header's fix names that header", async () => {
     const call: SecurityCall = { status: 200, headers: {}, text: "", url: "https://shop.test/", sent: {}, setCookies: [] };

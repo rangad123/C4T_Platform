@@ -19,6 +19,12 @@ export function pollDelay<T>(pollMs: ((data: T | undefined) => number | null) | 
     return d === null || d === undefined ? d : d * Math.min(2 ** fails, 8);
 }
 
+const refreshers = new Set<(under: string) => void>();
+/** Something on this page changed what these addresses answer: every read whose path starts with `under` asks again, its old answer shown until then. */
+export function refreshUnder(under: string): void {
+    for (const r of [...refreshers]) r(under);
+}
+
 /**
  * The fetch-and-poll loop of `useFetch`. Only the newest look counts: a reload made while a poll is still out would otherwise be
  * overwritten by the older, slower answer, and each such pair would leave a second polling chain running.
@@ -67,6 +73,8 @@ export function startPolling<T>(path: string, pollMs: () => ((data: T | undefine
             schedule();
         }
     };
+    const again = (under: string) => void (path.startsWith(under) && run());
+    refreshers.add(again);
     return {
         run,
         // The poll's rule may depend on more than its own answer (a run another read says is going): once that rule asks for looks again,
@@ -78,6 +86,7 @@ export function startPolling<T>(path: string, pollMs: () => ((data: T | undefine
             cancelled = true;
             clearTimeout(timer);
             resume();
+            refreshers.delete(again);
         },
     };
 }

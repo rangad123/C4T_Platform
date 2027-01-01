@@ -2,13 +2,14 @@ import { Gauge } from "lucide-react";
 import type { Job } from "../../../api";
 import { Callout, Disclosure, EmptyState, ErrorState, ListSkeleton } from "../../../components/ui";
 import { useFetch, useOnFinish } from "../../../lib/hooks";
+import { andList } from "../../../lib/format";
 import { friendlyError, isActive, SEVERITY } from "../../../lib/labels";
 import { routes } from "../../../lib/router";
 import type { AgentInputs } from "../../requirements/AgentInputs";
 import { RelTime } from "../../runs/RunTime";
 import { formatValue, METRIC_LABEL, type Measured } from "../../performance/performance";
 import type { AgentView } from "../registry";
-import { plural, ResultCard, ResultList, type ResultRow } from "../Results";
+import { Fold, plural, ResultCard, ResultList, type ResultRow } from "../Results";
 import { useAgentRuns } from "../workspace";
 import { RunAgentLink } from "../Preflight";
 import { RunProgress, RunStatus } from "../RunStatus";
@@ -51,7 +52,6 @@ const CALL_COLUMNS = ["p50", "p95"];
 const LOAD_COLUMNS = ["load_users", "load_requests", "load_p95", "load_error_rate"];
 const valueOf = (x: { metrics: Measured[] }, metric: string) => x.metrics.find((m) => m.metric === metric)?.value;
 const measured = <T extends { verdict: Verdict }>(xs: T[]) => xs.filter((x) => x.verdict !== "not-measured");
-const join = (parts: string[]) => (parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`);
 const users = (load: Endpoint[]) => Math.max(0, ...load.map((l) => valueOf(l, "load_users") ?? 0));
 /** "within 0.3 seconds": rounded up, so every one of them is. */
 const within = (values: number[]) => {
@@ -70,7 +70,7 @@ export function restLine(o: PerformanceOutcome): string | null {
         calls.length && `${plural(calls.length, "API call")} usually ${calls.length === 1 ? "answers" : "answer"} ${within(calls)}`,
         load.length && `${plural(load.length, "API call")} ${load.length === 1 ? "stays" : "stay"} fast with ${users(load)} people at once`,
     ].filter((x): x is string => Boolean(x));
-    return parts.length ? `${o.problems.length ? "The rest is fine: " : ""}${join(parts)}.` : null;
+    return parts.length ? `${o.problems.length ? "The rest is fine: " : ""}${andList(parts)}.` : null;
 }
 
 const NAMES_SHOWN = 3;
@@ -104,7 +104,7 @@ function NotTimed({ gaps, of }: { gaps: Gap[]; of: number }) {
     const shown = gaps.filter((g) => g.fix);
     if (!shown.length) return null;
     const WORD = { page: "page", call: "API call", load: "load check" } as const;
-    const what = (g: Gap) => join((["page", "call", "load"] as const).flatMap((k) => (g.items.some((i) => i.kind === k) ? [plural(g.items.filter((i) => i.kind === k).length, WORD[k])] : [])));
+    const what = (g: Gap) => andList((["page", "call", "load"] as const).flatMap((k) => (g.items.some((i) => i.kind === k) ? [plural(g.items.filter((i) => i.kind === k).length, WORD[k])] : [])));
     return (
         <div data-testid="performance-gaps">
             <Callout tone="warning" title={`${shown.reduce((n, g) => n + g.items.length, 0)} of ${of} checks gave no timing`}>
@@ -119,37 +119,33 @@ function NotTimed({ gaps, of }: { gaps: Gap[]; of: number }) {
 }
 
 function Timings({ label, note, first, columns, rows, testId }: { label: string; note: string; first: string; columns: string[]; rows: Array<{ id: string; name: string; metrics: Measured[] }>; testId: string }) {
-    if (!rows.length) return null;
     return (
-        <Disclosure label={`${label} (${rows.length})`}>
-            <div className="stack-sm">
-                <p className="t-meta" style={{ margin: 0 }}>{note}</p>
-                {/* Wider than a phone: focusable, so the keyboard can scroll it. */}
-                <div className="data-table-wrap" role="region" aria-label={label} tabIndex={0}>
-                    <table className="data-table" data-testid={testId} style={{ minWidth: 200 + columns.length * 110 }}>
-                        <thead>
-                            <tr>
-                                <th scope="col">{first}</th>
-                                {columns.map((c) => (
-                                    <th key={c} scope="col">{METRIC_LABEL[c]}</th>
-                                ))}
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {rows.map((r) => (
-                                <tr key={r.id}>
-                                    <td className="mono">{r.name}</td>
-                                    {columns.map((c) => {
-                                        const m = r.metrics.find((x) => x.metric === c);
-                                        return <td key={c} className="tnum nowrap">{m ? formatValue(m) : "–"}</td>;
-                                    })}
-                                </tr>
+        <Fold label={label} count={rows.length} note={note}>
+            {/* Wider than a phone: focusable, so the keyboard can scroll it. */}
+            <div className="data-table-wrap" role="region" aria-label={label} tabIndex={0}>
+                <table className="data-table" data-testid={testId} style={{ minWidth: 200 + columns.length * 110 }}>
+                    <thead>
+                        <tr>
+                            <th scope="col">{first}</th>
+                            {columns.map((c) => (
+                                <th key={c} scope="col">{METRIC_LABEL[c]}</th>
                             ))}
-                        </tbody>
-                    </table>
-                </div>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {rows.map((r) => (
+                            <tr key={r.id}>
+                                <td className="mono">{r.name}</td>
+                                {columns.map((c) => {
+                                    const m = r.metrics.find((x) => x.metric === c);
+                                    return <td key={c} className="tnum nowrap">{m ? formatValue(m) : "–"}</td>;
+                                })}
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
             </div>
-        </Disclosure>
+        </Fold>
     );
 }
 
@@ -175,7 +171,7 @@ function Body({ projectId, run, job }: { projectId: string; run?: string; job?: 
     const partial = job?.status === "FAILED" || notMeasured.some((g) => g.fix);
     const atOnce = users(timed.load);
     const title = problems.length ? `${plural(problems.length, "thing")} to fix` : any ? (partial || active ? "Nothing to fix in what was timed" : "Nothing to fix") : active ? "Nothing timed yet" : "Nothing was timed";
-    const checked = join([timed.pages.length && plural(timed.pages.length, "page"), timed.calls.length && plural(timed.calls.length, "API call"), timed.load.length && `${plural(timed.load.length, "API call")} with ${atOnce} people at once`].filter((x): x is string => Boolean(x)));
+    const checked = andList([timed.pages.length && plural(timed.pages.length, "page"), timed.calls.length && plural(timed.calls.length, "API call"), timed.load.length && `${plural(timed.load.length, "API call")} with ${atOnce} people at once`].filter((x): x is string => Boolean(x)));
     const rest = restLine(o.data);
     return (
         <div className="stack" data-testid="performance-outcome">
@@ -193,8 +189,8 @@ function Body({ projectId, run, job }: { projectId: string; run?: string; job?: 
                 <Timings testId="performance-pages" label="Page speeds" first="Page" columns={PAGE_COLUMNS} note="Slowest first. Each page was loaded three times from scratch; this is the middle one." rows={timed.pages.map((p) => ({ id: p.testId, name: `${p.path}${p.signedIn ? ` (signed in${p.account ? ` as ${p.account}` : ""})` : ""}`, metrics: p.metrics }))} />
                 <Timings testId="performance-calls" label="API speeds" first="Call" columns={CALL_COLUMNS} note="Each call was sent several times, one after the other." rows={timed.calls.map((c) => ({ id: c.testId, name: c.endpoint, metrics: c.metrics }))} />
                 <Timings testId="performance-load" label={`With ${atOnce} users at once`} first="Call" columns={LOAD_COLUMNS} note="A small check of calls that only read data: it does not say how many users the application can take." rows={timed.load.map((l) => ({ id: l.testId, name: l.endpoint, metrics: l.metrics }))} />
-                {gaps.length > 0 && !active && (
-                    <Disclosure label={`Not measured (${gaps.length})`}>
+                {!active && (
+                    <Fold label="Not measured" count={gaps.length}>
                         <ul className="stack-sm" style={{ margin: 0, paddingLeft: 20 }} data-testid="performance-not-measured">
                             {gaps.map((g) => (
                                 <li key={g.testId} style={{ overflowWrap: "anywhere" }}>
@@ -202,7 +198,7 @@ function Body({ projectId, run, job }: { projectId: string; run?: string; job?: 
                                 </li>
                             ))}
                         </ul>
-                    </Disclosure>
+                    </Fold>
                 )}
                 <Disclosure label="How it was checked">
                     <ul className="t-secondary" style={{ margin: 0, paddingLeft: 20 }}>

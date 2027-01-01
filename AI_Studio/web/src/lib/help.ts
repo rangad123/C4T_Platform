@@ -77,7 +77,7 @@ export function jobHelp(job: { status: JobStatus; error?: string | null; mode?: 
     if (job.status === "FAILED" && /^Nothing ran: /.test(job.error ?? "")) return "No test ran: every test in this run is a draft waiting for approval. Nothing went wrong.";
     if (stopped) return "Someone stopped it. Results recorded before that are kept; tests that did not finish keep their previous result.";
     if (job.agentId === "localization" && (job.mode ?? "generate") === "generate" && !completedWithProblems(job)) {
-        if (job.status === "COMPLETED") return "Every page was checked in every language and nothing was found to review.";
+        if (job.status === "COMPLETED") return "Every page was checked in every language and no problem was found. Findings to consider, if there are any, are listed on the run's page.";
         if (job.status === "PARTIALLY_COMPLETED") return "It finished, but part of it could not be done (some pages or languages could not be checked, for example); the reason is shown.";
     }
     if (completedWithProblems(job)) return isPagesCheckedNote(job.error) ? "Every page was checked in every language; what looks wrong is listed on the run's page, for a person to review." : "Every test ran and gave a result; some found a problem, listed on the run's page.";

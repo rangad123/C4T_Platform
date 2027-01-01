@@ -3,6 +3,7 @@ import {
   BugStatus,
   type BugSeverity,
   AssignmentStatus,
+  ExecutionReviewStatus,
   TestCaseResult,
   Role,
 } from '@prisma/client'
@@ -16,6 +17,7 @@ import { isAdminSide } from '../../middleware/authorize.js'
 import {
   bugRelations,
   projectRelations,
+  reporterKeepsBugs,
   STAFF_ACCOUNT,
   type RelationSet,
 } from '../../lib/access/relations.js'
@@ -34,7 +36,11 @@ import { assertProfileMayFile, refreshTesterAggregates } from '../testers/tester
 import { createDownloadUrl } from '../../lib/storage.js'
 import { onBugStatusChanged } from '../triage/lifecycle/hooks.js'
 import { onTestReportCreated } from '../triage/regression/index.js'
-import { resolveBuildId, isProjectOpenForWork } from '../projects/projects.service.js'
+import {
+  assertBuildOpen,
+  resolveBuildId,
+  isProjectOpenForWork,
+} from '../projects/projects.service.js'
 import { BUG_SORT_FIELDS, OPEN_BUG_STATUSES, type ListBugsQuery } from './bugs.schema.js'
 
 const bugSelect = {
@@ -467,6 +473,7 @@ export async function createBug(
   if (!activeOnThisBuild) {
     throw new ForbiddenError('You are not assigned to that build')
   }
+  await assertBuildOpen(buildId, 'bug reports')
 
   // The roster row outlives the profile it was given to: a tester an admin
   // sent back to PENDING still holds it. Only an ACTIVE profile files bugs
@@ -810,6 +817,17 @@ export async function changeBugStatus(
   return maskReporter(user, updated)
 }
 
+/** False once the reporter's account can no longer open the bug: they are not told about it either. */
+async function reporterStillReads(bug: {
+  reportedById: string
+  organisationId: string
+}): Promise<boolean> {
+  const count = await prisma.user.count({
+    where: { id: bug.reportedById, ...reporterKeepsBugs(bug.organisationId) },
+  })
+  return count > 0
+}
+
 /** Who hears about a status move. Shared by `changeBugStatus` and triage propagation. */
 export async function notifyStatusMoved(
   bug: {
@@ -830,7 +848,7 @@ export async function notifyStatusMoved(
   const label = to.toLowerCase().replace(/_/g, ' ')
 
   // The reporter always wants to know, unless they made the change.
-  if (bug.reportedById !== actorId) {
+  if (bug.reportedById !== actorId && (await reporterStillReads(bug))) {
     await createNotification({
       userId: bug.reportedById,
       type: 'BUG_STATUS_CHANGED',
@@ -1049,11 +1067,27 @@ export async function deleteBug(user: Express.AuthenticatedUser, id: string) {
     )
   }
 
-  const result = await prisma.bug.update({
-    where: { id },
-    data: { deletedAt: new Date() },
-    select: { id: true, deletedAt: true },
-  })
+  const [result] = await prisma.$transaction([
+    prisma.bug.update({
+      where: { id },
+      data: { deletedAt: new Date() },
+      select: { id: true, deletedAt: true },
+    }),
+    // "Failed — file a bug" wrote this result with the bug. Its reporter takes both back while the
+    // result still waits for review; a reviewed one stays, and so does one on a bug staff delete.
+    ...(isReporterOnly(relations)
+      ? [
+          prisma.testReport.deleteMany({
+            where: {
+              linkedBugId: id,
+              testerId: user.id,
+              result: TestCaseResult.FAIL,
+              reviewStatus: ExecutionReviewStatus.PENDING,
+            },
+          }),
+        ]
+      : []),
+  ])
 
   await refreshTesterAggregates(bug.reportedById)
   return result
@@ -1116,7 +1150,9 @@ export async function addComment(
     )
   } else {
     const recipients = new Set<string>()
-    if (bug.reportedById !== user.id) recipients.add(bug.reportedById)
+    if (bug.reportedById !== user.id && (await reporterStillReads(bug))) {
+      recipients.add(bug.reportedById)
+    }
 
     // The customer's owners and the project's managers, as for a new bug (owner decision,
     // round 8 question 24).

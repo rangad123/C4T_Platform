@@ -23,7 +23,7 @@ import { parseInputReason } from "../inputs/specs.js";
 import { parseVisionReason } from "../vision/specs.js";
 import { VISION_BASIS } from "../vision/verdict.js";
 import { PERFORMANCE_BASIS } from "../performance/checks.js";
-import { LATENCY_BASIS, parseLatencyReason } from "../performance/latency.js";
+import { LATENCY_BASIS, parseLatencyReason, SPEED_CHECK_SERVER_ERROR } from "../performance/latency.js";
 import { LOAD_BASIS, parseLoadReason } from "../performance/load.js";
 import { parsePerformanceReason } from "../performance/specs.js";
 import { SECURITY_BASIS } from "../security/checks.js";
@@ -34,12 +34,16 @@ import { DOCUMENT_DISAGREES, DOCUMENTED_REFUSAL } from "../api/documented-status
 
 export const SEVERITIES = ["critical", "high", "medium", "low"] as const;
 export type Severity = (typeof SEVERITIES)[number];
+/** Worst first; what has no severity last. */
+export const severityRank = (s: Severity | null): number => (s ? SEVERITIES.indexOf(s) : SEVERITIES.length);
 
 export interface SeverityAssessment {
     severity: Severity;
     /** Short, factual basis for the score (shown next to it). */
     basis: string;
 }
+
+const SERVER_ERROR_BASIS = "server error (5xx)";
 
 function raise(s: Severity): Severity {
     return SEVERITIES[Math.max(0, SEVERITIES.indexOf(s) - 1)]!;
@@ -68,7 +72,7 @@ export function assessSeverity(spec: TestSpec, validationStatus: string, reason:
     const input = parseInputReason(r);
     if (input) return { severity: input, basis: INPUT_BASIS };
     const latency = parseLatencyReason(r);
-    if (latency) return { severity: latency, basis: LATENCY_BASIS };
+    if (latency) return { severity: latency, basis: SPEED_CHECK_SERVER_ERROR.test(r) ? SERVER_ERROR_BASIS : LATENCY_BASIS };
     const load = parseLoadReason(r);
     if (load) return { severity: load, basis: LOAD_BASIS };
     const perf = parsePerformanceReason(r);
@@ -91,7 +95,7 @@ export function assessSeverity(spec: TestSpec, validationStatus: string, reason:
     if (/server error/i.test(r)) {
         return spec.priority === "critical"
             ? { severity: "critical", basis: "server error on a critical journey" }
-            : { severity: "high", basis: "server error (5xx)" };
+            : { severity: "high", basis: SERVER_ERROR_BASIS };
     }
 
     // A page that no longer matches its approved screenshot: worth a look, rarely an outage.

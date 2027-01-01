@@ -3,12 +3,18 @@
  * places it is on; what was not timed by cause, with what to do, also once retention cut the reason; one row per page whichever run
  * checked it; the load check's places go to calls that can answer it.
  */
-import { describe, expect, it } from "vitest";
-import { loadLatencyRuntime } from "../../../src/engine/performance/latency.js";
-import { generateLoadSpecs, loadLoadRuntime } from "../../../src/engine/performance/load.js";
+import { describe, expect, it, vi } from "vitest";
+import { reasonSeverity } from "../../../src/engine/check-finding.js";
+import { loadPerfRuntime, PERF_GOOD, PERFORMANCE_FAILURE_PREFIX } from "../../../src/engine/performance/checks.js";
+import { LATENCY_FAILURE_PREFIX, latencyFinding, loadLatencyRuntime } from "../../../src/engine/performance/latency.js";
+import { generateLoadSpecs, LOAD_HELPER_SOURCE, loadLoadRuntime } from "../../../src/engine/performance/load.js";
 import { DETAILS_EXPIRED, expiredReason } from "../../../src/engine/retention/rules.js";
 import type { ApiEndpointModel } from "../../../src/engine/understanding/app-model.js";
+import { assessSeverity } from "../../../src/engine/validation/severity.js";
+import { TestSpecSchema } from "../../../src/engine/spec/schema.js";
+import { categorize } from "../../../src/cli/model.js";
 import { outcome, type PerformanceOutcome } from "../../../src/platform/agent-outcomes/performance.js";
+import { problemsOf } from "../../../src/platform/agent-outcomes/performance-problems.js";
 import type { AgentOutcomeCtx } from "../../../src/platform/agent-outcomes/types.js";
 
 const PAGE_FAIL = "Page speed check failed: 1 measurement is over budget on this page (median of 3 fresh loads)\n- [low] ";
@@ -64,6 +70,20 @@ describe("the problems: one per kind, with its places", () => {
             { load: "GET /busy", status: "NEEDS_REVIEW", reason: "Load check failed: the endpoint struggled at 10 users at once (it coped with 5)\n- [medium] x", metrics: [["load_p95", 1500, 1000]] },
         ] }]);
         expect(o.problems!.map((p) => [p.kind, p.severity, p.places.map((x) => x.name)])).toEqual([["call-error", "high", ["GET /broken"]], ["load", "medium", ["GET /busy"]], ["call", "low", ["GET /slow"]]]);
+    });
+});
+
+describe("a server error in the speed check", () => {
+    const REASON = "API speed check failed: 1 problem: this endpoint fails instead of answering (HTTP 500)\n- [high] It answered HTTP 500 on request 2";
+    it("is called a server error, never slow: the test's severity and the exported result", () => {
+        const spec = TestSpecSchema.parse({ testId: "API-001", title: "GET /broken: responds quickly", kind: "api", type: "performance", source: { origin: "performance-check" }, steps: [{ action: "request", method: "GET", path: "/broken", auth: "default" }, { action: "assertResponse", check: "latency" }] });
+        expect(assessSeverity(spec, "NEEDS_REVIEW", REASON)).toEqual({ severity: "high", basis: "server error (5xx)" });
+        expect(assessSeverity(spec, "NEEDS_REVIEW", "API speed check failed: 1 measurement is over budget for this endpoint\n- [low] x")).toEqual({ severity: "low", basis: "API endpoint answers slowly" });
+        expect([categorize(REASON), categorize("API speed check failed: 1 measurement is over budget")]).toEqual(["server-error", "performance"]);
+        // Its advice is the server's log, not slow database queries.
+        const failed = (error: string) => latencyFinding(spec, { status: "failed", error, steps: [] } as never);
+        expect(failed(REASON)).toMatch(/How to fix: Look in the server’s log/);
+        expect(failed("API speed check failed: 1 measurement is over budget for this endpoint\n- [low] x")).toMatch(/How to fix: Look at what the endpoint does per request/);
     });
 });
 
@@ -143,5 +163,76 @@ describe("the load check's three places", () => {
         expect(paths({})).toEqual(["/api/a", "/api/b", "/api/c"]);
         expect(paths({ hasCredential: true })).toEqual(["/api/me", "/api/a", "/api/b"]);
         expect(generateLoadSpecs(eps.slice(0, 1), {})).toHaveLength(1);
+    });
+});
+
+describe("the page rates a measurement as the check that made it did", () => {
+    /** What the page says of one over-budget row with these metrics. */
+    const shown = (list: "pages" | "calls" | "load", metrics: unknown[]) =>
+        problemsOf({ pages: [], calls: [], load: [], [list]: [{ testId: "t", jobId: "j", path: "/", endpoint: "GET /a", title: "t", signedIn: false, verdict: "over", note: null, metrics }] } as unknown as PerformanceOutcome)[0]?.severity;
+    const over = Array.from({ length: 80 }, (_, i) => 1 + (i + 1) / 20); // 1.05 to 5 times the budget: past every threshold
+
+    it.each(Object.keys(PERF_GOOD) as Array<keyof typeof PERF_GOOD>)("page speed: %s, at the usual budget and at one of the project's own", async (metric) => {
+        const rated = new Set<string>();
+        for (const own of [false, true]) {
+            const budget = PERF_GOOD[metric] * (own ? 1.5 : 1);
+            for (const times of over) {
+                const value = budget * times;
+                const load = {
+                    addInitScript: async () => undefined, goto: async () => undefined, waitForLoadState: async () => undefined, waitForTimeout: async () => undefined, close: async () => undefined,
+                    on: (_: string, finished: (r: unknown) => void) => {
+                        const requests = metric === "requests" ? Math.round(value) : 1;
+                        for (let i = 0; i < requests; i++) finished({ sizes: async () => ({ responseBodySize: metric === "weight" ? value : 0, responseHeadersSize: 0 }) });
+                    },
+                    evaluate: async () => ({ ttfb: 1, fcp: 1, lcp: 1, tbt: 0, load: 1, ...(metric in { ttfb: 1, fcp: 1, lcp: 1, tbt: 1 } ? { [metric]: value } : {}), shifts: metric === "cls" ? [[0, value]] : [] }),
+                };
+                const page = { url: () => "https://app.test/", context: () => ({ browser: () => null, newPage: async () => load }) };
+                let metrics: unknown[] = [];
+                const error = await loadPerfRuntime().pageSpeedAssert(page as never, own ? `${metric}:${budget}` : undefined, (_, body) => void (metrics = JSON.parse(body))).then(() => "", (e: Error) => e.message);
+                const severity = reasonSeverity(error, PERFORMANCE_FAILURE_PREFIX);
+                expect(severity, `${metric} ${value}: ${error}`).toBeDefined();
+                expect(shown("pages", metrics), `${metric} ${value} (budget ${budget})`).toBe(severity);
+                rated.add(severity!);
+            }
+        }
+        expect([...rated].sort()).toEqual(metric === "weight" || metric === "requests" ? ["low"] : ["high", "low", "medium"]);
+    });
+
+    it("API speed", async () => {
+        let now = 0;
+        const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+        const rated = new Set<string>();
+        try {
+            for (const budget of [1000, 400]) {
+                for (const times of over.filter((x) => x <= 4)) {
+                    let metrics: unknown[] = [];
+                    const error = await loadLatencyRuntime().latencyAssert(async () => ((now += budget * times), { status: 200 }), `p95:${budget}`, (_, body) => void (metrics = JSON.parse(body))).then(() => "", (e: Error) => e.message);
+                    const severity = reasonSeverity(error, LATENCY_FAILURE_PREFIX);
+                    expect(severity, error).toBeDefined();
+                    expect(shown("calls", metrics), `${budget * times} ms (budget ${budget})`).toBe(severity);
+                    rated.add(severity!);
+                }
+            }
+        } finally {
+            clock.mockRestore();
+        }
+        expect([...rated].sort()).toEqual(["high", "low", "medium"]);
+    });
+
+    it("the load check: slow answers, failed requests, and both", () => {
+        const { loadProblems } = new Function(`${LOAD_HELPER_SOURCE}\nreturn { loadProblems };`)() as { loadProblems(b: unknown, st: unknown): Array<{ severity: string }> };
+        const budget = { p95: 1000, errors: 1 };
+        const rated = new Set<string>();
+        for (const p95 of [100, 1100, 9000]) {
+            for (let tenths = 0; tenths <= 200; tenths++) {
+                const errorPercent = tenths / 10;
+                const lines = loadProblems(budget, { times: [1], p50: 1, p95, max: p95, errorPercent, errors: tenths, done: 1000, s5xx: tenths, net: 0 });
+                if (!lines.length) continue;
+                const severity = lines.some((l) => l.severity === "high") ? "high" : lines.some((l) => l.severity === "medium") ? "medium" : "low";
+                expect(shown("load", [{ metric: "load_error_rate", value: errorPercent, budget: budget.errors }, { metric: "load_p95", value: p95, budget: budget.p95 }]), `${errorPercent}% failed, ${p95} ms`).toBe(severity);
+                rated.add(severity);
+            }
+        }
+        expect([...rated].sort()).toEqual(["low", "medium"]);
     });
 });

@@ -8,14 +8,14 @@ import { prisma } from '../../lib/prisma.js'
 import { NotFoundError, BadRequestError, ConflictError, ForbiddenError } from '../../lib/errors.js'
 import { buildMeta, buildOrderBy, toSkipTake } from '../../lib/pagination.js'
 import { bugRelations, projectRelations, STAFF_ACCOUNT } from '../../lib/access/relations.js'
-import { isProjectOpenForWork } from '../projects/projects.service.js'
+import { assertBuildOpen, isProjectOpenForWork } from '../projects/projects.service.js'
 import { assertProfileMayFile } from '../testers/testers.service.js'
 import { authorize, can } from '../../lib/access/policy.js'
 import { isAdminSide } from '../../middleware/authorize.js'
 import type { RelationSet } from '../../lib/access/relations.js'
 import { bugScope } from '../../lib/access/scopes.js'
 import { createNotifications } from '../notifications/notifications.service.js'
-import { onTestReportCreated } from '../triage/regression/index.js'
+import { casesAwaitingRetest, onTestReportCreated } from '../triage/regression/index.js'
 import { TEST_CASE_SORT_FIELDS, type ListTestCasesQuery } from './testing.schema.js'
 
 /**
@@ -189,6 +189,7 @@ export async function listTestCases(user: Express.AuthenticatedUser, query: List
   let where: Prisma.TestCaseWhereInput
   let approvedResultsOnly = false
   let plainTester = true
+  let awaitingRetest: Set<string> | null = null
 
   if (query.buildId) {
     const { projectId } = await projectIdForBuild(query.buildId)
@@ -201,6 +202,7 @@ export async function listTestCases(user: Express.AuthenticatedUser, query: List
     // reporter-only default for a plain tester.
     plainTester = isPlainTesterOn(resolved.relations)
     approvedResultsOnly = seesApprovedOnly(resolved.relations)
+    if (plainTester) awaitingRetest = await casesAwaitingRetest(projectId)
     where = {
       buildId: query.buildId,
       deletedAt: null,
@@ -264,9 +266,11 @@ export async function listTestCases(user: Express.AuthenticatedUser, query: List
   ])
 
   return {
-    items: items.map((item) =>
-      shapeTestCase(user, plainTester, approvedResultsOnly ? approvedOnly(item) : item),
-    ),
+    items: items.map((item) => ({
+      ...shapeTestCase(user, plainTester, approvedResultsOnly ? approvedOnly(item) : item),
+      // Still takes the tester's result when the build is closed (`createTestReport`).
+      ...(awaitingRetest ? { awaitingRetest: awaitingRetest.has(item.id) } : {}),
+    })),
     meta: buildMeta(query, total),
   }
 }
@@ -489,6 +493,10 @@ export async function createTestReport(
     select: { id: true },
   })
   if (!liveOnBuild) throw new ForbiddenError('You are not assigned to that build')
+  // A closed build still takes the re-runs the team asked for after a fix.
+  if (!(await casesAwaitingRetest(projectId)).has(testCaseId)) {
+    await assertBuildOpen(testCase.buildId, 'test results')
+  }
   // And the profile is active, as for a bug: a tester sent back to pending keeps the row.
   await assertProfileMayFile(user.id, 'test results')
 

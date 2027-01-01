@@ -147,6 +147,9 @@ export interface OpenDeviceOptions {
     noRealPhone?: boolean;
     /** On a real phone, uninstall the app when the session closes if this session installed it (it was not on the phone before). */
     removeInstalledApp?: boolean;
+    /** The project's own start of every phone test (state/clean-start.ts): a `restart` then clears the app's data and grants these first. Set only by the repair. */
+    cleanStart?: boolean;
+    grantPermissions?: string[];
     /** Hard caps for one session (defaults: 200 actions, 20 minutes). */
     maxActions?: number;
     maxMinutes?: number;

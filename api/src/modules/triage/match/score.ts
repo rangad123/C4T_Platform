@@ -49,6 +49,8 @@ export interface MatchFacts {
 const MIN_STEPS_CHARS = 15
 /** An error signature that is only an HTTP status, as extract.ts writes it. */
 export const BARE_STATUS = /^http [45]\d\d\b/i
+/** Only an error's class name, no message ("java.lang.nullpointerexception"). A code such as "err_ssl_protocol_error" says more. */
+const BARE_NAME = /^(?!err_)[\w$.#]*(?:error|exception):?$/i
 
 /**
  * The reproduction pattern with wording noise removed: numbering, bullets,
@@ -179,6 +181,8 @@ export function scoreDeterministic(a: MatchFacts, b: MatchFacts): Verdict | null
   let confidence: number
   // A bare HTTP status ("http 500") is shared by many causes: alone it only makes the pair related; on the same endpoint or page, likely.
   const sigNamesCause = sigEq && !BARE_STATUS.test(sigA)
+  // An error's name without its message is as common: with nothing else in common (a component does not count) the pair is only related.
+  const sigAlone = signals.every((s) => s.signal === 'errorSignature' || s.signal === 'component')
   if (sigNamesCause && (endpoints.length > 0 || stackEq || (urls.length > 0 && stepsEq))) {
     kind = 'EXACT_DUPLICATE'
     confidence = Math.min(99, 95 + extra(2))
@@ -188,7 +192,10 @@ export function scoreDeterministic(a: MatchFacts, b: MatchFacts): Verdict | null
   } else if (!sigConflict && (stackEq || (stepsEq && (urls.length > 0 || endpoints.length > 0)))) {
     kind = 'LIKELY_DUPLICATE'
     confidence = Math.min(90, 80 + extra(2))
-  } else if (sigNamesCause || (sigEq && (endpoints.length > 0 || urls.length > 0))) {
+  } else if (
+    (sigNamesCause && !(sigAlone && BARE_NAME.test(sigA))) ||
+    (sigEq && (endpoints.length > 0 || urls.length > 0))
+  ) {
     kind = 'LIKELY_DUPLICATE'
     confidence = Math.min(85, 72 + extra(1))
   } else {

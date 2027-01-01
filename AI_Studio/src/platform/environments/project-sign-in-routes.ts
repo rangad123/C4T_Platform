@@ -23,7 +23,7 @@ import { HttpError } from "../http/http-error.js";
 import { SIGN_IN_KEYS, withSignIn } from "../testing-agents/inputs-store.js";
 import type { Platform } from "../bootstrap.js";
 import type { Credentials, Repo } from "../repo.js";
-import { agentInputsStoreOf, savedInputsFor } from "../testing-agents/inputs-routes.js";
+import { agentInputsStoreOf, forgetOldSession, savedInputsFor } from "../testing-agents/inputs-routes.js";
 import type { RouteCtx } from "../routes/types.js";
 
 export interface ProjectSignIn {
@@ -99,7 +99,8 @@ function currentSignIn(repo: Repo, projectId: string): { full?: ReturnType<typeo
  * `site`, beside the agents' other saved inputs for that site, which stay as they are. The one write of the sign-in: PUT /sign-in and
  * every path that brings one (an exploration, an import, a CI run) use it.
  */
-export function saveSignIn(p: Pick<Platform, "db" | "config">, projectId: string, site: string, signIn: Credentials): void {
+export function saveSignIn(p: Pick<Platform, "db" | "config" | "repo">, projectId: string, site: string, signIn: Credentials): void {
+    forgetOldSession(p, projectId, currentSignIn(p.repo, projectId).signIn.username, signIn.username);
     const saved = savedInputsFor(p, projectId, site);
     agentInputsStoreOf(p).save(projectId, { site, credentials: withSignIn(saved.credentials, signIn), openApiUrl: saved.openApiUrl, allowMutatingApiTests: saved.allowMutatingApiTests });
 }
@@ -119,7 +120,7 @@ export function assertMaySaveSignIn(app: FastifyInstance, req: FastifyRequest, p
 }
 
 /** When `credentials` brought with a request carry a sign-in, it becomes the project's saved sign-in for `site` (Settings wins). */
-export function adoptSignIn(p: Pick<Platform, "db" | "config">, projectId: string, site: string, credentials: Credentials | undefined): void {
+export function adoptSignIn(p: Pick<Platform, "db" | "config" | "repo">, projectId: string, site: string, credentials: Credentials | undefined): void {
     if (credentials && SIGN_IN_KEYS.some((k) => credentials[k])) saveSignIn(p, projectId, site, credentials);
 }
 

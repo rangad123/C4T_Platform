@@ -143,6 +143,8 @@ const isCard = (m: string): boolean => {
     const d = m.replace(/\D/g, "");
     return d.length >= 13 && d.length <= 19 && luhn(d);
 };
+/** Does the text hold a full card number? */
+export const hasCardNumber = (text: string): boolean => (text.match(CARD) ?? []).some(isCard);
 /**
  * A phone number: international (`+` and 8 to 15 digits, grouped by spaces or dashes), or a national one with an area code in brackets
  * (`(415) 555-0111`) or grouped 3-3-4 (`415-555-0111`). Dates, times, versions and server addresses do not have these shapes.

@@ -11,20 +11,22 @@
  *
  * Runs are merged oldest first (SPEC R10): a page is one node however many runs saw it (keyed by its path), and a later run's non-empty
  * title, address and purpose win; a test case is one row however many runs planned it (keyed by its normalised title and its own start page, so a later run's pages never renumber it) and keeps
- * the TC number of its first appearance. One that says much the same in other words is a case of its own (owner 2027-01-01): both stay,
+ * the TC number of its first appearance; two that one run wrote under one title with other steps are two cases. One that says much the same in other words is a case of its own (owner 2027-01-01): both stay,
  * and each names the other as `maybeSame`. A run's `addedPages` and `addedCases` count what it was first to find. Only each requirement's
  * latest cases are shown (owner item 30): a case written from a requirement alone stays only when the latest run that wrote cases for that
- * requirement wrote it, and a case citing only requirements that are no longer active (retired or deleted) is left out.
+ * requirement wrote it, and a case that every run wrote for requirements no longer active (retired or deleted) is left out.
  *
  * The tree (SPEC P3.3): the root is "/" when it is a page, else the oldest run's first page. A page's parent is the page the explorer first
  * reached it from (navigation edges, oldest run first); without one, its nearest URL-path ancestor that is a page; else the root. A
  * parent that would close a loop is replaced the same way, so the tree always ends at the root. A test case belongs to the node of its
  * start page (the same fallbacks), so every case's page is a node; a case whose own start page is not a page keeps it as `start`. Requirement
- * areas are nodes with no page: they are never counted as pages (case-outcome-types.ts outcomeCounts).
+ * areas are nodes with no page: they are never counted as pages (cases/outcome-types.ts outcomeCounts).
  *
  * "Forget what we learned" also forgets the outcome: the time is kept in the object store (`<project>/case-outcome/forgotten.json`) and
- * runs started before it are left out. A finished run never changes, so what it found is kept in memory by job id.
+ * runs started before it are left out. A finished run never changes, so what it found is kept in memory by job id. The merged cases are kept too
+ * (`keptCases`); the pages and the tree are put together on every read.
  */
+import { createHash } from "node:crypto";
 import type { Platform } from "../bootstrap.js";
 import type { CaseOutcome, CaseOutcomeCase, CaseOutcomePage, CaseOutcomePriority, CaseOutcomeRun, CaseOutcomeRunStatus, CaseOutcomeTreeNode } from "./outcome-types.js";
 import { caseDataOf } from "../../engine/spec/schema.js";
@@ -185,9 +187,10 @@ function markAlike(cases: ReadonlyMap<string, CaseOutcomeCase>, runsOf: Readonly
 
 /**
  * Merge the runs (oldest first) into one outcome (SPEC R10, P3.3). Pure. `activeRefs`: the project's active requirement references (by
- * refKey); when given, a case citing requirements none of which is active (retired or deleted) is left out (owner item 30).
+ * refKey); when given, a case citing requirements none of which is active (retired or deleted) is left out (owner item 30). `merged`: the
+ * cases of these runs, when `mergeCases` was done before.
  */
-export function mergeCaseRuns(inputs: readonly CaseRunInput[], activeRefs?: ReadonlySet<string>): MergedRuns {
+export function mergeCaseRuns(inputs: readonly CaseRunInput[], activeRefs?: ReadonlySet<string>, merged: MergedCases = mergeCases(inputs, activeRefs)): MergedRuns {
     // ── pages: one per path, later non-empty facts win ──
     const pages = new Map<string, CaseOutcomePage>();
     const firstFrom = new Map<string, string>();
@@ -239,23 +242,68 @@ export function mergeCaseRuns(inputs: readonly CaseRunInput[], activeRefs?: Read
         parent.set(node, choices.find((c): c is string => Boolean(c) && c !== node && !closesLoop(node, c!)) ?? null);
     }
 
+    const { keysOf } = merged;
+    const cases = new Map(
+        [...merged.cases].map(([k, c]) => {
+            const page = c.area ? "" : nodeOf(c.page);
+            return [k, { ...c, page, ...(!c.area && c.page && c.page !== page ? { start: c.page } : {}) }] as const;
+        }),
+    );
+
+    const runs: CaseOutcomeRun[] = [];
+    const written = new Map<string, number>();
+    const seenPages = new Set<string>();
+    const byRun = new Map<string, { pages: string[]; cases: string[]; failed: string[] }>();
+    for (const { run, part } of inputs) {
+        const before = seenPages.size;
+        for (const pg of part.pages) seenPages.add(pg.path);
+        runs.push({ ...run, addedPages: seenPages.size - before, addedCases: merged.added.get(run.jobId) ?? 0 });
+        written.set(run.jobId, keysOf.get(run.jobId)?.size ?? 0);
+        const mine = keysOf.get(run.jobId) ?? new Set<string>();
+        byRun.set(run.jobId, { pages: [...new Set(part.pages.map((pg) => pg.path))], cases: [...mine].flatMap((k) => (cases.has(k) ? [cases.get(k)!.id] : [])), failed: [...new Set(part.failed)] });
+    }
+
+    const count = new Map<string, number>();
+    for (const c of cases.values()) count.set(c.page, (count.get(c.page) ?? 0) + 1);
+    // The requirement areas are nodes of their own, after the pages: no page, no parent (SPEC R16).
+    const areas = new Map<string, number>();
+    for (const { area } of cases.values()) if (area) areas.set(area, (areas.get(area) ?? 0) + 1);
+    const list = withoutSiteName([...pages.values()]);
+    const notOpenedPaths = [...failed].filter((f) => !nodes.has(f));
+    return {
+        runs: runs.reverse(),
+        pages: list,
+        tree: [...list.map((pg) => ({ node: pg.path, parent: parent.get(pg.path) ?? null, page: pg.path, title: pg.title, cases: count.get(pg.path) ?? 0 })), ...[...areas].map(([a, n]) => ({ node: a, parent: null, page: "", title: a, cases: n }))],
+        cases: [...cases.values()],
+        notOpened: notOpenedPaths.length,
+        notOpenedPaths,
+        written,
+        byRun,
+    };
+}
+
+/** The runs' test cases, before they are put on the tree: what takes long with thousands of them, and no page can change. */
+interface MergedCases {
+    /** By case key; `page` is the start path as planned. */
+    cases: Map<string, CaseOutcomeCase & { unchecked?: boolean }>;
+    /** By job id: the keys of the cases the run wrote, and how many of them it was first to write. */
+    keysOf: Map<string, Set<string>>;
+    added: Map<string, number>;
+}
+
+/** Whether two cases of one title and page are the same one: nothing that either says is lost when they become one. */
+const losesNothing = (a: Omit<CaseOutcomeCase, "id">, b: Omit<CaseOutcomeCase, "id">): boolean =>
+    (["preconditions", "steps", "testData", "expected", "requirement"] as const).every((f) => !a[f]?.length || !b[f]?.length || JSON.stringify(a[f]) === JSON.stringify(b[f]));
+
+function mergeCases(inputs: readonly CaseRunInput[], activeRefs?: ReadonlySet<string>): MergedCases {
     // ── test cases: one per normalised title and start page; TC numbers by first appearance ──
     const cases = new Map<string, CaseOutcomeCase & { unchecked?: boolean }>();
     /** By case key: a TC number, how many cases carry it, and the latest words of the case it was given to. */
     const numbers = new Map<string, { id: string; used: number; latest: Omit<CaseOutcomeCase, "id">; words: CaseWords }>();
-    /** By case key: the requirement area a case written from the requirements alone hangs on. */
-    const areaOf = new Map<string, string>();
-    const runs: CaseOutcomeRun[] = [];
-    const written = new Map<string, number>();
+    const added = new Map<string, number>();
     const keysOf = new Map<string, Set<string>>();
-    const seenPages = new Set<string>();
+    const retired = (requirement: string) => Boolean(activeRefs && refsOf(requirement).length && !refsOf(requirement).some((r) => activeRefs.has(r)));
     for (const { run, part } of inputs) {
-        let addedPages = 0;
-        for (const pg of part.pages) {
-            if (seenPages.has(pg.path)) continue;
-            seenPages.add(pg.path);
-            addedPages++;
-        }
         let addedCases = 0;
         const mine = new Set<string>();
         // Keyed on the case's own start page (or its requirement area), not its node: a later run's pages move nodes, never TC numbers (F3 M3).
@@ -294,22 +342,28 @@ export function mergeCaseRuns(inputs: readonly CaseRunInput[], activeRefs?: Read
             const number = { id: was?.id ?? `TC-${String(numbers.size + 1).padStart(3, "0")}`, used: was?.used ?? 0, latest, words: was ? wordsOfCase({ ...latest, page: placeOf(numberKey) }) : x.words };
             numbers.set(numberKey, number);
             // A case written from its requirement alone hands its number on: the older one goes anyway (each requirement's latest cases, below).
-            const key = area && refsOf(c.requirement).length ? numberKey : x.key;
-            const page = area ? "" : nodeOf(c.page);
+            const first = area && refsOf(c.requirement).length ? numberKey : x.key;
+            // One run can write two cases of one title and page that are not the same ("Sign in" and "Sign in."): each has its own key and
+            // the second is numbered like a reworded one (TC-001-2). A later run's goes to the one it repeats, else to the one with its title.
+            const twin = (n: number) => first.replace("\u0000", `\u0001${n}\u0000`);
+            const twins = [first];
+            while (cases.has(twin(twins.length + 1))) twins.push(twin(twins.length + 1));
+            const free = twins.filter((k) => !mine.has(k));
+            const key = twins.find((k) => cases.has(k) && losesNothing(cases.get(k)!, c)) ?? free.find((k) => cases.get(k)?.title === title) ?? free[0] ?? twin(twins.length + 1);
             mine.add(key);
-            if (area) areaOf.set(key, area);
             const had = cases.get(key);
             if (had) {
-                cases.set(key, later(had, c, title));
+                // It goes with a retired requirement only when every run that wrote it cited one.
+                const requirement = [c.requirement, had.requirement].find((r) => r && !retired(r)) ?? (c.requirement && had.requirement);
+                cases.set(key, { ...later(had, c, title), requirement });
                 continue;
             }
             addedCases++;
             number.used++;
-            cases.set(key, { ...c, title, page, ...(area ? { area } : {}), ...(!area && c.page && c.page !== page ? { start: c.page } : {}), id: number.used === 1 ? number.id : `${number.id}-${number.used}` });
+            cases.set(key, { ...c, title, ...(area ? { area } : {}), id: number.used === 1 ? number.id : `${number.id}-${number.used}` });
         }
-        written.set(run.jobId, mine.size);
         keysOf.set(run.jobId, mine);
-        runs.push({ ...run, addedPages, addedCases });
+        added.set(run.jobId, addedCases);
     }
     // Each requirement's latest cases only (owner item 30): a case written from its requirement alone (it has an area) stays only when
     // the latest completed run that wrote cases citing that requirement wrote it, or a later one did, so an edited requirement's old cases
@@ -324,34 +378,10 @@ export function mergeCaseRuns(inputs: readonly CaseRunInput[], activeRefs?: Read
     });
     for (const [k, c] of cases) {
         const refs = refsOf(c.requirement);
-        const retired = activeRefs && refs.length && !refs.some((r) => activeRefs.has(r));
-        if (retired || (c.area && refs.some((r) => (latestFor.get(r) ?? -1) > (runsOf.get(k)?.at(-1) ?? -1)))) cases.delete(k);
+        if (retired(c.requirement) || (c.area && refs.some((r) => (latestFor.get(r) ?? -1) > (runsOf.get(k)?.at(-1) ?? -1)))) cases.delete(k);
     }
     markAlike(cases, runsOf);
-
-    const byRun = new Map<string, { pages: string[]; cases: string[]; failed: string[] }>();
-    for (const { run, part } of inputs) {
-        const mine = keysOf.get(run.jobId) ?? new Set<string>();
-        byRun.set(run.jobId, { pages: [...new Set(part.pages.map((pg) => pg.path))], cases: [...mine].flatMap((k) => (cases.has(k) ? [cases.get(k)!.id] : [])), failed: [...new Set(part.failed)] });
-    }
-
-    const count = new Map<string, number>();
-    for (const c of cases.values()) count.set(c.page, (count.get(c.page) ?? 0) + 1);
-    // The requirement areas are nodes of their own, after the pages: no page, no parent (SPEC R16).
-    const areas = new Map<string, number>();
-    for (const [k, a] of areaOf) if (cases.has(k)) areas.set(a, (areas.get(a) ?? 0) + 1);
-    const list = withoutSiteName([...pages.values()]);
-    const notOpenedPaths = [...failed].filter((f) => !nodes.has(f));
-    return {
-        runs: runs.reverse(),
-        pages: list,
-        tree: [...list.map((pg) => ({ node: pg.path, parent: parent.get(pg.path) ?? null, page: pg.path, title: pg.title, cases: count.get(pg.path) ?? 0 })), ...[...areas].map(([a, n]) => ({ node: a, parent: null, page: "", title: a, cases: n }))],
-        cases: [...cases.values()],
-        notOpened: notOpenedPaths.length,
-        notOpenedPaths,
-        written,
-        byRun,
-    };
+    return { cases, keysOf, added };
 }
 
 // ── reading what a run saved ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -529,13 +559,32 @@ export function uncoveredRequirements<R extends { ref: string }>(requirements: r
     return requirements.filter((r) => !cited.has(refKey(r.ref)));
 }
 
+/** Each project's merged cases, as last worked out (bounded; the oldest entries go first). */
+const kept = new Map<string, { key: string; merged: MergedCases }>();
+const KEPT_PROJECTS = 20;
+
+/** `mergeCases`, done again only when what it reads changed: the runs and their status, a going run's cases, the active requirements. */
+function keptCases(projectId: string, inputs: readonly CaseRunInput[], activeRefs: ReadonlySet<string>): MergedCases {
+    // A finished run's cases never change (`finished`), so its id stands for them.
+    const key = createHash("sha256").update(JSON.stringify([inputs.map(({ run, part }) => [run.jobId, run.status, run.status === "running" && part.cases]), [...activeRefs].sort()])).digest("hex");
+    let hit = kept.get(projectId);
+    if (hit?.key !== key) {
+        hit = { key, merged: mergeCases(inputs, activeRefs) };
+        kept.delete(projectId);
+        if (kept.size >= KEPT_PROJECTS) kept.delete(kept.keys().next().value!);
+        kept.set(projectId, hit);
+    }
+    // A copy: the caller may change what it gets.
+    return structuredClone(hit.merged);
+}
+
 export async function mergedOf(p: Platformish, projectId: string): Promise<MergedRuns & { uncovered: Array<{ ref: string; title: string }> }> {
     const jobs = await caseRunsOf(p, projectId);
     const inputs: CaseRunInput[] = [];
     for (const j of jobs) inputs.push({ run: { jobId: j.id, startedAt: j.startedAt ?? j.createdAt, status: runStatusOf(j), ...(runStatusOf(j) === "failed" && j.error ? { reason: j.error } : {}) }, part: await readCaseRun(p, j) });
     const active = (await new RequirementStore(p.db.sql).list(projectId)).filter((r) => r.status === "active").map((r) => ({ ref: r.ref, title: r.title }));
     const refs = new Set(active.map((r) => refKey(r.ref)));
-    const merged = mergeCaseRuns(inputs, refs);
+    const merged = mergeCaseRuns(inputs, refs, keptCases(projectId, inputs, refs));
     const cases = merged.cases.map(({ unchecked, ...c }) => ({ ...c, flags: [...(unchecked ? [CASE_FLAGS.unchecked] : []), ...caseFlags(c, refs)] }));
     return { ...merged, cases, uncovered: uncoveredRequirements(active, cases) };
 }

@@ -155,12 +155,9 @@ export interface ProjectRow {
 export interface ListedRun {
     /** Null: a run that names no agent. */
     agentId: string | null;
+    jobId: string;
     status: JobStatus;
     error: string | null;
-    /** Its checks with a result, those that found a problem and those without a clear result; null when it counts none. */
-    checks: { total: number; found: number; unclear: number } | null;
-    /** It saved something to read, also when it failed. */
-    saved: boolean;
 }
 
 export interface ProjectDetail {

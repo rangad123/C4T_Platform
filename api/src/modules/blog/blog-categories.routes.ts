@@ -108,13 +108,13 @@ const updateSchema = z.object({
 })
 const idParam = z.object({ id: z.string().cuid() })
 
-async function uniqueCategorySlug(name: string, excludeId?: string): Promise<string> {
+async function uniqueCategorySlug(name: string): Promise<string> {
   const stem = slugify(name)
   let slug = stem
   let i = 2
   while (true) {
     const taken = await prisma.blogCategory.findFirst({
-      where: { slug, ...(excludeId ? { id: { not: excludeId } } : {}) },
+      where: { slug },
       select: { id: true },
     })
     if (!taken) return slug
@@ -153,16 +153,11 @@ blogCategoriesRouter.patch(
     const existing = await prisma.blogCategory.findUnique({ where: { id } })
     if (!existing) throw new NotFoundError('Category')
 
-    const slug =
-      req.body.name && req.body.name !== existing.name
-        ? await uniqueCategorySlug(req.body.name, id)
-        : undefined
-
     const category = await prisma.blogCategory.update({
       where: { id },
       data: {
+        // The slug stays: it is the category's public address, and nothing redirects an old one.
         ...(req.body.name !== undefined ? { name: req.body.name } : {}),
-        ...(slug ? { slug } : {}),
         // A blank box clears it to null, so lists fall back to the slug.
         ...(req.body.description !== undefined
           ? { description: req.body.description === '' ? null : req.body.description }

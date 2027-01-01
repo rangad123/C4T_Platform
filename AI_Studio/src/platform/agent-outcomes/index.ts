@@ -6,11 +6,11 @@ import { outcome as performance } from "./performance.js";
 import { outcome as responsiveUi } from "./responsive-ui.js";
 import { outcome as security } from "./security.js";
 import { outcome as testGeneration } from "./test-generation.js";
-import type { AgentOutcomeModule } from "./types.js";
+import type { WorkspaceOutcomeModule } from "./types.js";
 import { outcome as ux } from "./ux.js";
 
 /** Each agent's outcome, by id (null: not built yet). A builder edits only its agent's own file, never this one. */
-export const AGENT_OUTCOMES: Record<AgentId, AgentOutcomeModule<any> | null> = {
+export const AGENT_OUTCOMES: Record<AgentId, WorkspaceOutcomeModule<any> | null> = {
     api,
     accessibility,
     security,

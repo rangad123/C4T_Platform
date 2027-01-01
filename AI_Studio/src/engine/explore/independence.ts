@@ -93,7 +93,7 @@ export interface DefectTest {
     capturedObserved?: string;
     testData?: Record<string, string>;
     credentials?: { username: string; password: string; totpSecret?: string };
-    /** The test accounts its continueAs steps sign in (orchestrator.ts switchableAccounts); "main" is the project's own sign-in. */
+    /** The test accounts its continueAs steps sign in (../identity/role-differences.ts switchableAccounts); "main" is the project's own sign-in. */
     accounts?: readonly RoleLogin[];
     /** The project's test mailbox its email steps read (only emails that arrive during the replay). */
     mailbox?: MailSource;

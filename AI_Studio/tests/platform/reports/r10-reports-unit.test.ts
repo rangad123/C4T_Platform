@@ -181,11 +181,10 @@ describe("counts in good English (reports-5)", () => {
 describe("UX: a check whose message lists five problems and says “...and 3 more” (reports-6)", () => {
     const check = { check: "noConsoleErrors", summary: "8 JavaScript errors were reported", advice: "Fix the script errors.", problems: [...Array.from({ length: 5 }, (_, i) => ({ severity: "medium", text: `Error ${i + 1}` })), { severity: null, text: "...and 3 more" }] };
     const o = { runs: 1, pages: [{ path: "/", state: "problems", checks: [check], note: null, run: 1, jobId: RUN, visual: null, testId: "u1" }], counts: { problems: 1, healthy: 0, notChecked: 0, dismissed: 0 }, visualReview: false };
-    it("counts all 8 in the sentence, the table and the key numbers", () => {
+    it("counts all 8 in the sentence and the table", () => {
         const [section] = uxSections.sections(o as never, index());
         expect(texts(section!.claims)).toContain("Script errors on /: 8 in all.");
         expect(section!.table!.rows[0]!.cells.count).toBe(8);
-        expect(uxSections.metrics(o as never).scriptErrors).toBe(8);
     });
 });
 
@@ -202,7 +201,28 @@ describe("Security (reports-7)", () => {
             ],
         };
         const [areas] = securitySections.sections(o as never, index());
-        expect(texts(areas!.claims)[0]).toBe("4 checks over browser headers, cookies, CORS and HTTPS: 1 passed, 1 found a problem, 0 could not check, 1 dismissed by a person, 1 not run.");
+        expect(texts(areas!.claims)[0]).toBe("4 checks over headers, cookies and HTTPS: 1 passed, 1 found a problem, 0 could not check, 1 dismissed by a person, 1 not run.");
+    });
+
+    it("the area table adds up to its checks: what a person dismissed and what did not run have their own columns", () => {
+        const access = (testId: string, x: Record<string, unknown>) => item({ testId, area: "access", ...x });
+        const o = { runs: 1, findings: [], counts: { critical: 0, high: 0, medium: 0, low: 0, notVerified: 0 }, checks: [access("s1", { result: "passed" }), access("s2", { result: "problem", dismissed: "Ana: not a bug" }), item({ testId: "s3", result: "not-run" })] };
+        const t = securitySections.sections(o as never, index())[0]!.table!;
+        const [first, second] = t.columns.map((c) => c.key);
+        expect([first, second]).toEqual(["area", "checks"]);
+        for (const r of t.rows) expect(t.columns.slice(2).reduce((n, c) => n + Number(r.cells[c.key]), 0), String(r.cells.area)).toBe(r.cells.checks);
+    });
+
+    it("a verified finding whose check passed in the newest result has its row in the risk table, as it has its finding", () => {
+        const finding = (id: string, testId: string) => ({ id, testId, testKey: testId, title: `GET /${id} refuses a visitor`, area: "access", state: "VERIFIED", label: "Confirmed", severity: "high", expected: "401", observed: `GET /${id} answered 200`, steps: [], reproduced: { same: 3, of: 3 }, firstSeenAt: "", firstJobId: RUN, lastJobId: RUN });
+        const held = { id: "f1", state: "VERIFIED", label: "Confirmed", verified: true };
+        const o = {
+            runs: 2, findings: [finding("f1", "s1"), finding("f2", "s2")], counts: { critical: 0, high: 2, medium: 0, low: 0, notVerified: 0 },
+            checks: [item({ testId: "s1", area: "access", result: "problem", severity: "high", reason: "GET /f1 answered 200", finding: held, where: [] }), item({ testId: "s2", area: "access", result: "passed", where: [] })],
+        };
+        const rows = securitySections.sections(o as never, index()).find((s) => s.id === "security-risks")!.table!.rows;
+        expect(rows).toHaveLength(securitySections.findings(o as never, index()).length);
+        expect(rows.map((r) => r.cells.what)).toEqual(["GET /f1 answered 200", "GET /f2 answered 200"]);
     });
 
     it("a check that found more problems than its message lists says how many more", () => {

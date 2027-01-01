@@ -22,7 +22,7 @@ import { TurnReply } from "../../../src/engine/mobile/explore/explorer.js";
 import { FieldsReply, NameReply, RiskReply } from "../../../src/engine/mobile/explore/map-explorer.js";
 import { PlanReply } from "../../../src/engine/mobile/explore/planner.js";
 import { RepairReply } from "../../../src/engine/mobile/repair/phone-repair.js";
-import { PlanSchema } from "../../../src/engine/planning/planner.js";
+import { HandOverPlanSchema, PlanSchema } from "../../../src/engine/planning/planner.js";
 import { StepSchema } from "../../../src/engine/spec/schema.js";
 import { NormalisedSchema } from "../../../src/engine/requirements/parse.js";
 import { AnalysisSchema, LinkedAnalysisSchema } from "../../../src/engine/understanding/app-model.js";
@@ -93,7 +93,9 @@ const CALLS: Array<[string, string, z.ZodTypeAny]> = [
     ["src/engine/mobile/explore/map-explorer.ts", "NameReply", NameReply],
     ["src/engine/mobile/explore/planner.ts", "PlanReply", PlanReply],
     ["src/engine/mobile/repair/phone-repair.ts", "RepairReply", RepairReply],
-    ["src/engine/planning/planner.ts", "PlanSchema", PlanSchema],
+    // planner.ts: `schema` is PlanSchema, or HandOverPlanSchema when the project has accounts to hand over between.
+    ["src/engine/planning/planner.ts", "schema", PlanSchema],
+    ["src/engine/planning/planner.ts", "schema", HandOverPlanSchema],
     ["src/engine/requirements/parse.ts", "NormalisedSchema", NormalisedSchema],
     // analyzer.ts: `schema` is LinkedAnalysisSchema or AnalysisSchema; the split asks for slices of the linked one.
     ["src/engine/understanding/analyzer.ts", "schema", LinkedAnalysisSchema],

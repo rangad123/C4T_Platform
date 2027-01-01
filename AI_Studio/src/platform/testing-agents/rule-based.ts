@@ -38,6 +38,10 @@ export const pagesNotChecked = (error: string | null | undefined): number | unde
     const m = (error ?? "").startsWith(PAGES_NOT_CHECKED) ? /^(\d+) of /.exec(error!.slice(PAGES_NOT_CHECKED.length)) : null;
     return m ? Number(m[1]) : undefined;
 };
+/** First words of a partly completed run's note when only its tests have no clear result (job-runner.ts partialNote). */
+const NO_CLEAR_RESULT = "Not every one of its ";
+/** The note says how the tests ended, which the agent's outcome tells test by test; any other note says part of the run itself went wrong. */
+export const isResultsNote = (error: string | null | undefined): boolean => isFoundProblemsNote(error) || (error ?? "").startsWith(NO_CLEAR_RESULT);
 /**
  * A run that completed and found problems: never "partly completed". Its job still ends PARTIALLY_COMPLETED, so triggers, runbooks and
  * gates count its problems as before; only the words differ.

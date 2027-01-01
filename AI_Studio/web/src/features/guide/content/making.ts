@@ -100,7 +100,7 @@ export const making: Topic[] = [
         ],
         goodToKnow: [
             "If the platform cannot make a meaningful check, it keeps the attempt as Needs a look with the reason, never as a pass.",
-            "It refuses unsafe requests such as payment details, and never builds on production.",
+            "It pays for something only when Include API tests that change data is on, and never builds on production.",
         ],
         open: { label: "Open Test scripts", to: { place: "tests" } },
         words: ["needs-a-look", "production"],

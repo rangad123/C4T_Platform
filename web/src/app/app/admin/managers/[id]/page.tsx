@@ -116,12 +116,8 @@ export default async function ManagerDetailPage({
    * renders a useful page. Failures are surfaced inline rather than via an
    * overlay so the reader keeps the manager record.
    *
-   * `assignable-projects` is its own endpoint rather than a second call to
-   * `GET /projects` filtered client-side: that endpoint scopes results to
-   * whatever the CALLER (not this manager) is allowed to browse, which for a
-   * Sub-Admin restricted to their own assigned projects made this picker
-   * wrongly show "no more projects to assign" for a manager who had every
-   * project on the platform still available.
+   * `assignable-projects` offers what the assignment accepts: a Sub-Admin held
+   * to their assigned projects gets only those.
    */
   const [projectsResult, candidatesResult] = await Promise.all([
     serverFetchOrNull<ManagerProject[]>(`managers/${id}/projects`),
@@ -339,7 +335,7 @@ export default async function ManagerDetailPage({
             <EmptyState
               icon="briefcase"
               title="No more projects to assign"
-              description="This manager is already overseeing every project on the platform. Create a new project to assign it."
+              description="This manager is already overseeing every project you can assign. Create a new project to assign it."
               action={
                 <Button href="/app/admin/projects/new" variant="secondary" iconLeft="plus">
                   New project

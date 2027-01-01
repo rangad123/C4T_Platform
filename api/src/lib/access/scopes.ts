@@ -53,6 +53,11 @@ function assignedProjectsRelation(user: Express.AuthenticatedUser) {
   return { managers: { some: { managerId: user.id } } }
 }
 
+/** The user's own organisations that are still open: an archived one opens nothing to its members. */
+export function liveTeamOf(user: Express.AuthenticatedUser) {
+  return { deletedAt: null, members: { some: { userId: user.id } } }
+}
+
 // ─── Projects ────────────────────────────────────────────────────────────────
 
 /**
@@ -70,7 +75,7 @@ export function projectScope(user: Express.AuthenticatedUser): Prisma.ProjectWhe
   if (isPlatform(user)) return {}
 
   if (user.role === Role.CUSTOMER) {
-    return { organisation: { members: { some: { userId: user.id } } } }
+    return { organisation: liveTeamOf(user) }
   }
 
   if (user.role === Role.TESTER) {
@@ -108,7 +113,7 @@ export function bugScope(user: Express.AuthenticatedUser): Prisma.BugWhereInput 
   // list and dashboard counts (owner decision, round 9 question 10).
   if (user.role === Role.CUSTOMER) {
     return {
-      project: { deletedAt: null, organisation: { members: { some: { userId: user.id } } } },
+      project: { deletedAt: null, organisation: liveTeamOf(user) },
     }
   }
 
@@ -162,7 +167,7 @@ export function triageScope(user: Express.AuthenticatedUser): Prisma.ProjectWher
   }
   if (isPlatform(user)) return {}
   if (user.role === Role.CUSTOMER) {
-    return { organisation: { members: { some: { userId: user.id } } } }
+    return { organisation: liveTeamOf(user) }
   }
   return DENY_ALL
 }

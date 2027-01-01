@@ -83,7 +83,7 @@ describe("one problem several tests saw, grouped by its section", () => {
     const o = { runs: 1, pages: ["/", "/search", "/cart"].map(slow), calls: [], load: [] };
     const withFindings = (testIds: string[]) => {
         const grouped: ReportFinding = { id: "perf:lcp", title: "Pages are slow to show their content", severity: "medium", severityBasis: null, impact: null, confidence: null, confidenceBasis: null, verified: false, ruleBased: true, stateLabel: null, affected: ["/", "/search"], claims: [], recommendation: null, reproduction: null, steps: [], evidence: ["run:run-1"], testIds };
-        const builder = { objective: () => "", metrics: () => ({}), verdict: () => undefined, findings: () => [grouped], sections: () => [], limitations: () => [] };
+        const builder = { objective: () => "", verdict: () => undefined, findings: () => [grouped], sections: () => [], limitations: () => [] };
         const ctx = { p: { repo: { getProject: () => ({ name: "Shop" }), getLatestApplicationPublic: () => ({ url: "https://shop.test/" }) } }, projectId: "p", agentId: "performance", runs: [job("run-1", 27)], appModel: async () => undefined } as unknown as AgentOutcomeCtx;
         return composeAgentReport(ctx, {}, { evidenceIndex: async () => index(["run-1"]), sections: { performance: builder } as never, outcomes: { performance: { outcome: async () => o, runOutcome: async () => o, headline: () => "" } } as never });
     };

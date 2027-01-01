@@ -99,6 +99,24 @@ describe("decision 48: only application defects are problems; the rest are liste
         expect(html).toContain("<h2>To review (10)</h2>");
     });
 
+    it("the project report leaves a test in quarantine out of its numbers and lists it apart", async () => {
+        const { pid, defect } = await apiRun();
+        const held = platform.repo.getTest(defect)!;
+        const at = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+        platform.db.run("INSERT INTO quarantine_entries (id, project_id, test_id, reason, source, by_name, since, expires_at, status) VALUES (?,?,?,?,?,?,?,?,?)", `q-${pid}`, pid, defect, "Passed and failed on identical runs", "manual", "Asha", at(-1), at(1), "active");
+        const d = (await gatherReport(platform.repo, platform.store, pid))!;
+        expect([d.total, d.ran, d.counts.needsReview, d.findings.length, d.toReview.length, d.areas[0]!.total, d.areas[0]!.attention]).toEqual([10, 10, 10, 0, 10, 10, 0]);
+        expect(d.quarantined).toEqual([{ key: held.testKey, title: held.title, area: "API", status: "Needs review", reason: "Passed and failed on identical runs" }]);
+        expect(d.inventory.filter((t) => t.status.endsWith("(in quarantine)")).map((t) => t.key)).toEqual([held.testKey]);
+        const html = renderReportHtml(d);
+        expect(html).toContain("<h2>In quarantine (1)</h2>");
+        expect(html).toContain("1 quarantined test is not counted in the results above.");
+        // Over: it counts again, and nothing is said about quarantine.
+        const later = (await gatherReport(platform.repo, platform.store, pid, new Date(Date.now() + 2 * 86_400_000)))!;
+        expect([later.total, later.findings.length, later.quarantined]).toEqual([11, 1, undefined]);
+        expect(renderReportHtml(later)).not.toContain("quarantine");
+    });
+
     it("an incorrect expectation gets no high severity, even on a high-priority test", async () => {
         const { pid } = await apiRun();
         const all = await new CandidateFindingStore(platform.sql).inStates(pid, ["needs_manual_review"]);

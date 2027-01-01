@@ -5,6 +5,7 @@ import { Button, Callout, Disclosure, ErrorState, ListSkeleton } from "../../../
 import { useFetch } from "../../../lib/hooks";
 import { friendlyError, type Tone } from "../../../lib/labels";
 import { useCan } from "../../auth/permissions";
+import { cap, findingNext, howSure, meaning, sentence } from "../../../../../src/platform/reports/writing.js";
 import { ResultList, type ResultRow } from "../Results";
 import type { AgentReport, Claim, EvidenceRef, ReportFinding, ReportSection, ReportTable } from "./types";
 import "./report.css";
@@ -18,20 +19,7 @@ const SEV_TONE: Record<string, Tone> = { critical: "danger", high: "danger", med
 const PICTURES = new Set<EvidenceRef["kind"]>(["screenshot", "visual-diff", "baseline"]);
 /** More limits than this are behind "more". */
 const LIMITS_SHOWN = 5;
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-const sentence = (s: string) => (/[.!?…)]$/.test(s) ? cap(s) : `${cap(s)}.`);
 const evidenceOf = (claims: Claim[]) => claims.flatMap((c) => c.evidence);
-
-/** A finding's next steps: its own, else the report's recommendations that list it in `findingIds` (as agent-report-html.ts). */
-const findingNext = (r: AgentReport, f: ReportFinding): Claim[] => (f.recommendation ? [f.recommendation] : r.recommendations.filter((c) => c.findingIds?.includes(f.id)));
-/** What the problem is and means: an impact that is only likely stands behind what was seen (as agent-report-html.ts). */
-const meaning = (f: ReportFinding): Claim[] => (f.impact && f.impact.kind !== "hypothesis" ? [f.impact] : [...f.claims, ...(f.impact ? [f.impact] : [])]);
-/** How sure the problem is and why (as agent-report-html.ts). */
-const howSure = (f: ReportFinding) => {
-    const basis = f.reproduction?.of && f.confidenceBasis?.includes(`${f.reproduction.same} of ${f.reproduction.of}`) ? null : f.confidenceBasis;
-    const state = f.verified ? (f.stateLabel ?? "Confirmed") : f.stateLabel;
-    return [state, !f.verified && !f.ruleBased ? "Not confirmed by a repeat yet" : null, basis ?? (f.ruleBased ? "A fixed rule’s result, so it needs no repeat" : null)].filter((x): x is string => Boolean(x)).map(sentence).join(" ");
-};
 
 export function AgentReportView({ projectId, agentId, runId }: { projectId: string; agentId: string; runId?: string }) {
     const path = `/projects/${projectId}/workspace/${agentId}/report?format=json${runId ? `&run=${encodeURIComponent(runId)}` : ""}`;

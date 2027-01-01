@@ -6,6 +6,7 @@ Status:
 - **Licence: not required** (the owner's decision, prompt 77). The kit still carries the third-party notices ([LICENSING_RECOMMENDATION.md](LICENSING_RECOMMENDATION.md) §1, gap G2).
 - **E9 `resourceHosts` (2026-12-24, tag `aistudio-v2`).** AI Studio decision L1: files may load from any public host, pages stay on `scope` (§3.11).
 - **E10 fallback pages (2026-12-25, tag `aistudio-v4`).** A page the site answered with the same document as another address of that locale (an outage or fallback page at HTTP 200) is not checked, and `scan.errors` says why (§3.12).
+- **E11 time limits (2027-01-02, tag `aistudio-v5`).** A browser's time limit grows with the number of pages x locales (15 to 40 minutes), one page has at most 5 minutes, and pages with thousands of text elements are checked in seconds (§3.13).
 - **Integration prompt** for Claude Code inside AI Studio: [AI_STUDIO_CLAUDE_PROMPT.md](AI_STUDIO_CLAUDE_PROMPT.md).
 
 Evidence:
@@ -229,6 +230,26 @@ language check reported "declares en" on each German page and the fresh-context 
 - **Not caught.** Different locales are never compared (`/de/x` and `/fr/x` showing one untranslated English page are real findings);
   a locale with one page, or a fallback page that repeats its own address in the text, is not seen.
 
+### 3.13 Time limits (E11)
+
+Every browser of a scan used to close after 15 minutes, whatever the number of pages. (Live case: 9 pages in 4 languages, 36 checks;
+25 were done on a quiet laptop and 8 on a busy one.)
+
+- **Per browser.** 1 minute for each unit of work, at least 15 and at most 40 minutes. The units are pages x locales for the fixed
+  pages, pages with findings for the static replay, and recorded traces for the exploration replay. Exploration itself ends at its own
+  `deadlineMinutes`; its browser now stays open that long (it closed at 15 minutes before).
+- **Whole scan.** Without exploration, one engine uses two browsers one after the other, so a scan takes at most 80 minutes plus the
+  start and close of the browsers (36 checks: 72 minutes). The caller's own job limit must leave room for that.
+- **Per page.** 5 minutes, loading included. Then the page is closed, the scan goes on with a new one, and `scan.errors` says
+  `<url>: it took longer than 5 minutes, so it was not checked`. In the static replay the findings of such a page are `unconfirmed`, with
+  that reason.
+- **At the browser's limit.** What was done before it stays. Fixed pages: as before, each page left is an entry in `scan.errors`, or
+  one `scan failed: ...` line ends the pass. Static replay: pages already checked again keep their result (before, all were lost), the
+  others are `unconfirmed` with the reason, and one error says how many.
+- **Large pages.** The overflow check built a unique selector for every text element before it knew whether the element had a problem:
+  over 9 minutes on a page with 7,700 elements, now under a second. The overflow, predictive-overflow and RTL checks also share the
+  selector's candidate counts within one pass, as discovery does (T119). The findings are the same.
+
 ## 4. Readiness of the engine as a reusable capability
 
 | Item | State | Evidence |
@@ -262,6 +283,7 @@ language check reported "declares en" on each German page and the fresh-context 
 | E8 | Remove the process-global origin state | **Done** (per-scan identity; the old setters remain for the scripts) |
 | E9 | `resourceHosts: "any-public"`: files from any public host, pages on `scope` (AI Studio decision L1; called "E4" in AI Studio's notes) | **Done** (2026-12-24, tag `aistudio-v2`; `allowPrivate` limited to `scope` names in `aistudio-v3`) |
 | E10 | A page the site answered with the same document as another address of that locale is not checked, with the reason (owner-approved; called "E8" in AI Studio's notes) | **Done** (2026-12-25, tag `aistudio-v4`) |
+| E11 | The browser time limit grows with the number of checks, one page has its own limit, and large pages are checked in seconds (owner-approved) | **Done** (2027-01-02, tag `aistudio-v5`) |
 
 ### AI Studio (needs explicit permission first; nothing here was changed)
 

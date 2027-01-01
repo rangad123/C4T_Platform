@@ -274,18 +274,20 @@ function PeopleList({ myId }: { myId?: string }) {
                             <RoleSelect id={`role-${u.id}`} label={`Role of ${u.name || u.email}`} value={u.role} onChange={(role) => void act(() => api(`/users/${u.id}`, { method: "PATCH", body: { role } }))} />
                             <Disclosure label="More">
                                 <div className="row" style={{ flexWrap: "wrap" }}>
-                                    <Button
-                                        size="sm"
-                                        tip={u.hasPassword ? "A link to choose a new password, shown once and valid for 24 hours. An earlier unused link stops working." : "A new invite link, shown once and valid for 7 days. An earlier unused link stops working."}
-                                        onClick={() =>
-                                            void act(async () => {
-                                                const r = await api<{ link: string; note: string; purpose: string }>(`/users/${u.id}/reset-link`, { method: "POST" });
-                                                setShown({ label: r.purpose === "reset" ? `Reset link for ${u.email}` : `Invite link for ${u.email}`, value: r.link, note: r.note });
-                                            })
-                                        }
-                                    >
-                                        {u.hasPassword ? "Make reset link" : "Make new invite link"}
-                                    </Button>
+                                    {!u.companySignIn && (
+                                        <Button
+                                            size="sm"
+                                            tip={u.hasPassword ? "A link to choose a new password, shown once and valid for 24 hours. An earlier unused link stops working." : "A new invite link, shown once and valid for 7 days. An earlier unused link stops working."}
+                                            onClick={() =>
+                                                void act(async () => {
+                                                    const r = await api<{ link: string; note: string; purpose: string }>(`/users/${u.id}/reset-link`, { method: "POST" });
+                                                    setShown({ label: r.purpose === "reset" ? `Reset link for ${u.email}` : `Invite link for ${u.email}`, value: r.link, note: r.note });
+                                                })
+                                            }
+                                        >
+                                            {u.hasPassword ? "Make reset link" : "Make new invite link"}
+                                        </Button>
+                                    )}
                                     <Button size="sm" tip="Ends their sign-ins on every computer. They can sign in again." onClick={() => void act(() => api(`/users/${u.id}/sign-out`, { method: "POST" }))}>
                                         Sign out everywhere
                                     </Button>
@@ -386,31 +388,35 @@ export function YourAccount() {
             </p>
             {state?.projectAccess === "only" && <p className="t-meta">You see only the projects an owner chose for you, with the role chosen for each. Your API tokens see the same projects.</p>}
 
-            <Disclosure label="Change your password">
-                <form
-                    className="stack-sm"
-                    onSubmit={(e) => {
-                        e.preventDefault();
-                        void changePassword();
-                    }}
-                >
-                    <input type="email" autoComplete="username" value={me.email ?? ""} readOnly hidden />
-                    <div className="field">
-                        <label htmlFor="pw-current">Current password</label>
-                        <input id="pw-current" className="input" type="password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} />
-                    </div>
-                    <div className="field">
-                        <label htmlFor="pw-next">New password</label>
-                        <input id="pw-next" className="input" type="password" autoComplete="new-password" minLength={10} value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} />
-                    </div>
-                    {pwNote && <Callout tone={pwNote.tone}>{pwNote.text}</Callout>}
-                    <div className="row">
-                        <Button type="submit" loading={sending === "password"} disabled={!pw.next}>
-                            Change password
-                        </Button>
-                    </div>
-                </form>
-            </Disclosure>
+            {state?.companySignIn ? (
+                <p className="t-meta">You sign in with your company’s sign-in, so you have no password here.</p>
+            ) : (
+                <Disclosure label="Change your password">
+                    <form
+                        className="stack-sm"
+                        onSubmit={(e) => {
+                            e.preventDefault();
+                            void changePassword();
+                        }}
+                    >
+                        <input type="email" autoComplete="username" value={me.email ?? ""} readOnly hidden />
+                        <div className="field">
+                            <label htmlFor="pw-current">Current password</label>
+                            <input id="pw-current" className="input" type="password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} />
+                        </div>
+                        <div className="field">
+                            <label htmlFor="pw-next">New password</label>
+                            <input id="pw-next" className="input" type="password" autoComplete="new-password" minLength={10} value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} />
+                        </div>
+                        {pwNote && <Callout tone={pwNote.tone}>{pwNote.text}</Callout>}
+                        <div className="row">
+                            <Button type="submit" loading={sending === "password"} disabled={!pw.next}>
+                                Change password
+                            </Button>
+                        </div>
+                    </form>
+                </Disclosure>
+            )}
 
             <Disclosure label="Your API tokens">
                 <div className="stack-sm">
@@ -612,7 +618,7 @@ function SsoSettings() {
     useEffect(read, []);
 
     const turnOff = async () => {
-        if (!confirm("Turn off single sign-on? People who only used it need a reset link to sign in with a password.")) return;
+        if (!confirm("Turn off single sign-on? People who used it need a reset link from you to sign in with a password. If you use it yourself, choose a password on your Profile page before you sign out.")) return;
         setBusy(true);
         setNote(null);
         try {

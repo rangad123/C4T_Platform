@@ -6,7 +6,7 @@
  */
 import { plural } from "../../lib/format.js";
 import { friendlyJobErrors } from "../../lib/labels.js";
-import { casesLine, outcomeCounts, templateOf, type CaseOutcome, type CaseOutcomeCounts, type CaseOutcomeCase, type CaseOutcomePage, type CaseOutcomePriority, type CaseOutcomeRun, type CaseOutcomeTreeNode, type CaseOutcomeType } from "../../../../src/platform/cases/outcome-types.js";
+import { byNumber, casesLine, outcomeCounts, templateOf, type CaseOutcome, type CaseOutcomeCounts, type CaseOutcomeCase, type CaseOutcomePage, type CaseOutcomePriority, type CaseOutcomeRun, type CaseOutcomeTreeNode, type CaseOutcomeType } from "../../../../src/platform/cases/outcome-types.js";
 
 export type { CaseOutcome, CaseOutcomeCounts, CaseOutcomeCase, CaseOutcomePage, CaseOutcomePriority, CaseOutcomeRun, CaseOutcomeTreeNode, CaseOutcomeType };
 
@@ -115,8 +115,6 @@ const placesOf = (c: CaseOutcomeCounts["counts"]): string[] => [...(c.pages || !
 /** The result in one sentence, by the one count rule (outcome-types.ts). */
 export const summaryLine = (o: Pick<CaseOutcome, "tree" | "cases">): string => casesLine(outcomeCounts(o));
 
-/** By number, so TC-003-2 is beside TC-003. */
-const byNumber = (a: CaseOutcomeCase, b: CaseOutcomeCase) => a.id.localeCompare(b.id, "en", { numeric: true });
 /** Critical first, then by number: the order the cases of a page are read in. */
 const RANK: Record<CaseOutcomePriority, number> = { critical: 0, high: 1, medium: 2, low: 3 };
 export const worstFirst = (cases: CaseOutcomeCase[]): CaseOutcomeCase[] => [...cases].sort((a, b) => RANK[a.priority] - RANK[b.priority] || byNumber(a, b));

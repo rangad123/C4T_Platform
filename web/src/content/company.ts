@@ -197,7 +197,6 @@ export const TRUST_PAGE = {
       items: [
         'Encryption in transit and at rest',
         'Role-based access control',
-        'SSO and SAML',
         'Full audit logging',
         'Configurable data retention and deletion',
         'Regional data residency options',
@@ -218,15 +217,6 @@ export const TRUST_PAGE = {
       ],
     },
   ] satisfies readonly TrustGroup[],
-
-  /** Documents available on request. None are linked — they do not exist yet. */
-  docs: [
-    'Security whitepaper',
-    'Penetration test summary',
-    'DPA and sub-processor list',
-    'Business continuity plan',
-    'Insurance certificates',
-  ] as readonly string[],
 } as const
 
 /* ─── Section headers ──────────────────────────────────────────────────────── */
@@ -236,8 +226,8 @@ export const TRUST_PAGE = {
  * `design/site/pages.jsx` where it sat inline as JSX props.
  *
  * The hero CTA labels are here too, because they differ per page and none of
- * them is the generic "Book a demo": Trust asks for security documentation,
- * Careers points at open roles, Partners asks you to become one.
+ * them is the generic "Book a demo": Careers points at open roles, Partners
+ * asks you to become one.
  */
 export const COMPANY_SECTIONS = {
   aboutWhy: {
@@ -269,10 +259,6 @@ export const COMPANY_SECTIONS = {
     eyebrow: 'What partners get',
     title: "Support that isn't just a logo on a page.",
   },
-  trustDocs: {
-    eyebrow: 'On request',
-    title: 'Documentation available on request.',
-  },
 } as const satisfies Record<string, SectionCopy>
 
 /** Hero CTA pairs, per page. All land on /book-a-demo. */
@@ -280,7 +266,7 @@ export const COMPANY_CTAS = {
   about: { primary: 'Book a demo', secondary: 'Start a pilot' },
   careers: { primary: 'See open roles', secondary: 'Talk to an engineer' },
   partners: { primary: 'Become a partner', secondary: 'Talk to an expert' },
-  trust: { primary: 'Request security documentation', secondary: 'Talk to an expert' },
+  trust: { primary: 'Talk to an expert' },
 } as const
 
 /**

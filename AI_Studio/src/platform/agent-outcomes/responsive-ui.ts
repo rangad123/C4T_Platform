@@ -24,21 +24,23 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
-import { STAYED_PREFIX } from "../../engine/a11y/specs.js";
+import { notReachedReason, STAYED_PREFIX } from "../../engine/a11y/specs.js";
 import { STATE_LABEL } from "../../engine/findings/lifecycle.js";
 import { SEVERITIES, type Severity } from "../../engine/validation/severity.js";
-import { SIGN_IN_STEP_PREFIX } from "../../engine/identity/signed-in.js";
+import { SIGN_IN_STEP_PREFIX, signInFailure } from "../../engine/identity/signed-in.js";
 import { firstBlocker, isPreflightBlocked, preflightWhy, type PreflightItem } from "../../engine/preflight/types.js";
 import { CONDITION_VARIANT_IDS, isSizeVariant, RESPONSIVE_VIEWPORT_IDS, VARIANT_IDS, VARIANTS, type VariantId } from "../../engine/validation/variants.js";
 import type { TestSpec } from "../../engine/spec/schema.js";
+import type { ScriptRun } from "../../engine/validation/runner.js";
+import { visualFinding } from "../../engine/visual/baseline.js";
 import { redactText } from "../../shared/redact-text.js";
 import type { Platform } from "../bootstrap.js";
 import { CandidateFindingStore } from "../findings/candidate-finding-store.js";
 import type { Row } from "../db/db.js";
 import type { JobRow, TestRow } from "../repo.js";
 import { findingsOfTests, testsOfRuns, VERIFIED_STATES } from "./security.js";
-import { checkedLine, RESPONSIVE_KINDS, testedPages, titleOf, type CellStatus, type FindingShot, type GridCell, type GridRow, type LayoutIssue, type NotStarted, type ResponsiveFindingRow, type ResponsiveOutcome, type UncheckedCause, type Viewport } from "./responsive-ui-words.js";
-import { counted, type AgentOutcomeModule } from "./types.js";
+import { changedPages, checkedLine, judgedSizes, problemsOf, RESPONSIVE_KINDS, testedPages, titleOf, uncheckedOf, type CellStatus, type FindingShot, type GridCell, type GridRow, type LayoutIssue, type NotStarted, type ResponsiveFindingRow, type ResponsiveOutcome, type UncheckedCause, type Viewport } from "./responsive-ui-words.js";
+import { counted, type WorkspaceOutcomeModule } from "./types.js";
 
 export * from "./responsive-ui-words.js";
 
@@ -192,7 +194,20 @@ function pageOf(t: TestRow): string {
 const RANK: CellStatus[] = ["problems", "changed", "failed", "could-not-run", "not-run", "checked", "passed", "pictured", "same", "not-checked"];
 const VARIANT_STATUS: Record<string, CellStatus> = { passed: "passed", failed: "failed", unavailable: "could-not-run", skipped: "not-checked" };
 
-async function responsiveOutcome(p: Platform, projectId: string, jobs: readonly JobRow[]): Promise<ResponsiveOutcome> {
+/** The test as run `jobId` left it, when a later run has run it again since; else as it is now. `found`: that run filed a finding of it. */
+function asRunLeft(p: Platform, t: TestRow, jobId: string, found: boolean): Pick<TestRow, "validationStatus" | "validationReason"> {
+    const all = p.repo.listExecutions(t.id);
+    const mine = all.find((e) => e.jobId === jobId);
+    if (!mine) return all.length && t.jobId === jobId ? { validationStatus: "PENDING", validationReason: null } : t;
+    if (mine === all[0]) return t;
+    if (mine.status === "passed") return { validationStatus: "VALIDATED", validationReason: null };
+    const run = mine as unknown as ScriptRun;
+    const changed = visualFinding(t.spec, run);
+    return changed || found ? { validationStatus: "NEEDS_REVIEW", validationReason: changed ?? null } : { validationStatus: "FAILED_VALIDATION", validationReason: signInFailure(t.spec, run) ?? notReachedReason(t.spec, run) ?? mine.error ?? run.steps.find((x) => x.status === "failed")?.error ?? null };
+}
+
+/** `run`: these jobs are one run's page, so each desktop test reads as that run left it. */
+async function responsiveOutcome(p: Platform, projectId: string, jobs: readonly JobRow[], run = false): Promise<ResponsiveOutcome> {
     const db = p.repo.db;
     const runIds = jobs.map((j) => j.id);
     const execs = runIds.length
@@ -246,13 +261,14 @@ async function responsiveOutcome(p: Platform, projectId: string, jobs: readonly 
         const base = newest.get(`${t.id}|`);
         const id = base?.id as string | undefined;
         if (base) note("desktop", base.job_id, true);
+        const was = run ? asRunLeft(p, t, runIds[0]!, findingOf.has(t.id)) : t;
         if (isVisual(t)) {
             // A check that failed (the page would not settle, the sign-in failed) is a failed test with its reason, never "could not run":
             // that is kept for a size the platform could not start.
-            const status: CellStatus = t.validationStatus === "VALIDATED" ? "same" : t.validationStatus === "NEEDS_REVIEW" ? "changed" : t.validationStatus === "FAILED_VALIDATION" ? "failed" : "not-run";
+            const status: CellStatus = was.validationStatus === "VALIDATED" ? "same" : was.validationStatus === "NEEDS_REVIEW" ? "changed" : was.validationStatus === "FAILED_VALIDATION" ? "failed" : "not-run";
             const baseline = (p.repo.listArtifacts({ testId: t.id }).find((a) => a.kind === "baseline" && !a.pruned_at)?.id as string | undefined) ?? null;
             const f = findingOf.get(t.id);
-            const reason = status === "same" || status === "not-run" ? null : why(t.validationReason);
+            const reason = status === "same" || status === "not-run" ? null : why(was.validationReason);
             const actual = status === "changed" && id ? p.repo.listArtifacts({ executionId: id }).find((a) => a.kind === "visual-actual" && !a.pruned_at) : undefined;
             put(path, "desktop", {
                 status,
@@ -267,8 +283,8 @@ async function responsiveOutcome(p: Platform, projectId: string, jobs: readonly 
                 ...(status === "changed" && f && SEVERITIES.includes(f.severity as Severity) ? { severity: f.severity as Severity } : {}),
             });
         } else {
-            const status = t.validationStatus === "VALIDATED" ? "passed" : "failed";
-            const reason = status === "passed" ? null : why(t.validationReason);
+            const status = was.validationStatus === "VALIDATED" ? "passed" : "failed";
+            const reason = status === "passed" ? null : why(was.validationReason);
             put(path, "desktop", { status, testKey: t.testKey, testId: t.id, reason, ...causeOf(status, reason), shot: artifactsOf(id, "screenshot"), diff: null, finding: null });
         }
         for (const v of VIEWPORT_IDS) {
@@ -435,16 +451,21 @@ function approvedFor(p: Platform, testId: string, actualPath: string): string | 
     return found ? String(found.id) : null;
 }
 
-export const outcome: AgentOutcomeModule<ResponsiveOutcome> = {
+export const outcome: WorkspaceOutcomeModule<ResponsiveOutcome> = {
     outcome: (ctx) => responsiveOutcome(ctx.p, ctx.projectId, ctx.runs),
     runOutcome: async (ctx, jobId) => {
         const job = ctx.runs.find((j) => j.id === jobId);
-        return job ? responsiveOutcome(ctx.p, ctx.projectId, [job]) : undefined;
+        return job ? responsiveOutcome(ctx.p, ctx.projectId, [job], true) : undefined;
     },
     /** What the agent's page says first, then how much was really checked. */
     headline: (o) => {
         if (!testedPages(o).length && !o.pages.some((p) => Object.values(p.cells).some((c) => c.cause && c.cause !== "stopped"))) return null;
         const dismissed = o.findings.filter((f) => f.dismissed).length;
         return `${titleOf(o)}${dismissed ? ` (${dismissed} marked not a bug)` : ""}, ${testedPages(o).length ? checkedLine(o) : counted(o.pages.length, "page")}`;
+    },
+    unresolved: (o) => {
+        if (problemsOf(o).length || changedPages(o).length) return "problems";
+        const { sizes, pages } = uncheckedOf(o);
+        return sizes.length || pages.length || !judgedSizes(o).length ? "unclear" : null;
     },
 };

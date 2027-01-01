@@ -69,11 +69,12 @@ export function PaymentMethodFields({
             <Input id="branchName" name="branchName" maxLength={255} />
           </Field>
           {paymentType === 'IND_BANK_ACCOUNT' ? (
-            <Field label="IFSC code" htmlFor="ifscCode">
+            <Field label="IFSC code" htmlFor="ifscCode" required>
               <Input
                 id="ifscCode"
                 name="ifscCode"
                 maxLength={25}
+                required
                 style={{ textTransform: 'uppercase' }}
               />
             </Field>

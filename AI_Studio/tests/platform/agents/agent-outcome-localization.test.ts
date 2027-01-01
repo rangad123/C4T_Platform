@@ -163,10 +163,34 @@ describe("what a run could not check is said, never shown as a finding or as not
         });
         expect(o.findings).toEqual([]);
         expect(o.pages.flatMap((p) => Object.values(p.cells)).every((c) => c.status === "checked")).toBe(true);
-        expect(o.notes.map((n) => n.text)).toEqual([
-            'The scan could not check everything it was asked to. What went wrong: checks/overflow@1 did not run on http://127.0.0.1:4100/en/: Check "overflow" failed to run: boom.',
-            "Some content was not checked: The frame https://video.example/embed is cross-origin, so its content was not checked.",
+        expect(o.notes.map(({ text, engine }) => ({ text, engine }))).toEqual([
+            {
+                text: 'The scan could not check everything it was asked to. Some content on 2 pages could not be read. What went wrong: checks/overflow@1 did not run on http://127.0.0.1:4100/en/: Check "overflow" failed to run: boom.',
+                engine: "The frame https://video.example/embed is cross-origin, so its content was not checked.",
+            },
         ]);
+    });
+
+    const longPage = (locale: string, page: string, left: number) => ({ ...clone().findings[0], fingerprint: `d${locale}${page}`.replace(/[^a-z]/g, "").padEnd(32, "0"), locale, page: `http://127.0.0.1:4100/${locale}${page}`, element: "html", category: "functional", subcategory: "not-checked", detector: "checks/coverage@1", severity: "info", confidence: 1, description: `The text-leak check ran out of its in-page time budget: ${left} text node(s) and 9 labelled element(s), field(s), heading(s) or control(s) were not checked.`, expected: "content the checks can enter", actual: "leak-budget", evidence: [], status: "detected" });
+
+    it("pages not opened and long pages read in part are one note, in plain words; the engine's words are apart", async () => {
+        const o = await oneRun("Both at once", (r) => {
+            r.verdict.exitCode = 2;
+            r.scan.config.locales = ["en", "de", "fr"];
+            r.scan.coverage = { ...r.scan.coverage, pages: 4 };
+            r.scan.errors = ["http://127.0.0.1:4100/fr/: HTTP 404", "http://127.0.0.1:4100/fr/about: HTTP 404"];
+            r.findings = [longPage("en", "/", 638), longPage("de", "/", 640), longPage("de", "/about", 12)];
+        });
+        expect(o.notes).toHaveLength(1);
+        expect(o.notes[0]!.text).toBe("Not every page could be checked in every language: 2 of 6 were not checked. 2 long pages were only read in part. What went wrong: http://127.0.0.1:4100/fr/: HTTP 404; http://127.0.0.1:4100/fr/about: HTTP 404.");
+        expect(o.notes[0]!.engine).toMatch(/^The text-leak check ran out of its in-page time budget: 638 text node/);
+    });
+
+    it("a run that opened every page but read one only in part still says so", async () => {
+        const o = await oneRun("Only read in part", (r) => {
+            r.findings = [longPage("de", "/about", 12)];
+        });
+        expect(o.notes).toMatchObject([{ text: "1 long page was only read in part.", engine: expect.stringContaining("12 text node(s)") }]);
     });
 
     it("a finding the engine's re-check did not see again says so", async () => {

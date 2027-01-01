@@ -9,6 +9,7 @@ import { StatusBadge } from '@/components/admin/StatusBadge'
 import { Button } from '@/components/ds/core/Button'
 import type { TableColumn } from '@/components/ds/admin/Table'
 import { requireHrRole } from '@/lib/hrms/hr-session'
+import { OWN_LEAVE_NOTE, mayApproveOwnLeave } from '@/lib/hrms/own-leave'
 import { decideLeaveFromList } from './actions'
 
 export const metadata: Metadata = { title: 'Leaves' }
@@ -97,6 +98,11 @@ export default async function HrAdminLeavesPage({
   // stays true while someone is looking at Approved or All.
   const pending = 'meta' in result ? (result.meta as { pending?: number }).pending : undefined
 
+  const ownPending =
+    'items' in result &&
+    result.items.some((row) => row.status === 'PENDING' && row.employee.id === viewer.id)
+  const approvesOwn = ownPending && (await mayApproveOwnLeave())
+
   const tabs = TABS.map((t) => (t.value === 'pending' && pending ? { ...t, count: pending } : t))
 
   const columns: readonly TableColumn<LeaveRow>[] = [
@@ -131,11 +137,14 @@ export default async function HrAdminLeavesPage({
       // Its own controls, so the row's link to the employee must not swallow
       // the click — see `interactive` on `TableColumn`.
       interactive: true,
-      // Nobody decides their own leave: another HR administrator does.
+      // Another HR administrator decides your own leave; a sole one may approve it.
       render: (row) =>
-        row.status === 'PENDING' && row.employee.id !== viewer.id ? (
+        row.status === 'PENDING' && (row.employee.id !== viewer.id || approvesOwn) ? (
           <span style={{ display: 'inline-flex', gap: 'var(--space-3)' }}>
-            {(['APPROVED', 'REJECTED'] as const).map((decision) => (
+            {(row.employee.id === viewer.id
+              ? (['APPROVED'] as const)
+              : (['APPROVED', 'REJECTED'] as const)
+            ).map((decision) => (
               <form key={decision} action={decideLeaveFromList}>
                 <input type="hidden" name="employeeId" value={row.employee.id} />
                 <input type="hidden" name="requestId" value={row.id} />
@@ -180,6 +189,11 @@ export default async function HrAdminLeavesPage({
         section === 'pending'
           ? 'Requests employees submit will appear here for you to approve.'
           : 'Requests in this state will appear here.'
+      }
+      summary={
+        approvesOwn ? (
+          <p style={{ margin: 0, color: 'var(--text-secondary)' }}>{OWN_LEAVE_NOTE}</p>
+        ) : null
       }
       tabs={<SectionTabs basePath={BASE} tabs={tabs} active={section} preserve={{ search }} />}
       toolbar={

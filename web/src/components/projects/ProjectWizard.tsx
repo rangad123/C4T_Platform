@@ -11,6 +11,7 @@ import { Select } from '@/components/ds/forms/Select'
 import { TEST_TYPE_OPTIONS } from '@/lib/testing/test-types'
 import { Textarea } from '@/components/ds/forms/Textarea'
 import { countryOptions, languageOptions } from '@/lib/admin/locales'
+import { SUSPENDED_NOTICE } from '@/lib/suspended-organisation'
 import { FormBackButton } from '@/components/projects/BackButton'
 
 /**
@@ -80,6 +81,7 @@ const SUBJECTS = [
 ] as const
 
 const ERRORS: Record<string, NoticeCopy> = {
+  ...SUSPENDED_NOTICE,
   title: { tone: 'error', message: 'Give the test a title of at least three characters.' },
   build: { tone: 'error', message: 'Enter a build version.' },
   url: {

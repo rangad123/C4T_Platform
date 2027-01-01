@@ -5,6 +5,7 @@ import { redirect } from 'next/navigation'
 import { actionFetch } from '@/lib/api/action-fetch'
 import { formTrimmed, formList, formInheritedBoolean } from '@/lib/form-data'
 import { ApiError } from '@/lib/api/types'
+import { refusedAsSuspended } from '@/lib/suspended-organisation'
 import { failureDetail } from '@/lib/testing/workflow'
 import { isProjectPriority, isProjectStatus } from './constants'
 
@@ -106,7 +107,13 @@ export async function changeProjectStatus(formData: FormData): Promise<void> {
     const code = error instanceof ApiError ? error.status : 0
     // 403 is "not yours to make"; 409 is "no longer legal from here", which is
     // what a stale tab hits. Neither is a fault worth a crash screen.
-    notice = code === 403 ? 'status-forbidden' : code === 409 ? 'status-stale' : 'status-failed'
+    notice = refusedAsSuspended(error)
+      ? 'org-suspended'
+      : code === 403
+        ? 'status-forbidden'
+        : code === 409
+          ? 'status-stale'
+          : 'status-failed'
   }
 
   revalidateProject(id)
@@ -200,6 +207,7 @@ export async function addFeature(formData: FormData): Promise<void> {
   const buildId = formTrimmed(formData, 'buildId')
 
   let notice = 'feature-added'
+  let refusal: unknown
   try {
     await actionFetch(`projects/${id}/features`, {
       method: 'POST',
@@ -207,10 +215,11 @@ export async function addFeature(formData: FormData): Promise<void> {
     })
   } catch (error) {
     notice = noticeFor(error, 'feature')
+    refusal = error
   }
 
   revalidateProject(id)
-  redirect(buildHref(id, buildId, notice, { section: 'settings' }), 'replace')
+  redirect(withDetail(buildHref(id, buildId, notice, { section: 'settings' }), refusal), 'replace')
 }
 
 export async function removeFeature(formData: FormData): Promise<void> {
@@ -219,14 +228,19 @@ export async function removeFeature(formData: FormData): Promise<void> {
   if (!id || !featureId) return
 
   let notice = 'feature-removed'
+  let refusal: unknown
   try {
     await actionFetch(`projects/${id}/features/${featureId}`, { method: 'DELETE' })
   } catch (error) {
     notice = noticeFor(error, 'feature')
+    refusal = error
   }
 
   revalidateProject(id)
-  redirect(`/app/customer/projects/${id}?section=settings&notice=${notice}`, 'replace')
+  redirect(
+    withDetail(`/app/customer/projects/${id}?section=settings&notice=${notice}`, refusal),
+    'replace',
+  )
 }
 
 // ─── Builds ────────────────────────────────────────────────────────────────
@@ -424,8 +438,11 @@ export async function setBugCustomization(formData: FormData): Promise<void> {
       method: 'PATCH',
       body: { bugCustomizationEnabled: formTrimmed(formData, 'enabled') === 'yes' },
     })
-  } catch {
-    redirect(buildHref(id, buildId, 'settings-save-failed', { section: 'settings' }), 'replace')
+  } catch (error) {
+    redirect(
+      withDetail(buildHref(id, buildId, 'settings-save-failed', { section: 'settings' }), error),
+      'replace',
+    )
   }
 
   revalidateProject(id)
@@ -470,9 +487,19 @@ export async function addBugCustomField(formData: FormData): Promise<void> {
      * into a sentence rather than forwarding the API's own wording.
      */
     const status = error instanceof ApiError ? error.status : 0
-    const code = status === 409 ? 'field-exists' : status === 400 ? 'field-invalid' : 'field-failed'
+    const code =
+      status === 409
+        ? 'field-exists'
+        : status === 400
+          ? 'field-invalid'
+          : status === 403
+            ? 'field-forbidden'
+            : 'field-failed'
     redirect(
-      `/app/customer/projects/${id}?section=${section}&buildId=${buildId}&notice=${code}`,
+      withDetail(
+        `/app/customer/projects/${id}?section=${section}&buildId=${buildId}&notice=${code}`,
+        error,
+      ),
       'replace',
     )
   }
@@ -491,15 +518,20 @@ export async function removeBugCustomField(formData: FormData): Promise<void> {
   if (!id || !fieldId) return
 
   let notice = 'field-removed'
+  let refusal: unknown
   try {
     await actionFetch(`projects/${id}/custom-fields/${fieldId}`, { method: 'DELETE' })
   } catch (error) {
     notice = noticeFor(error, 'field')
+    refusal = error
   }
 
   revalidateProject(id)
   redirect(
-    `/app/customer/projects/${id}?section=settings${buildId ? `&buildId=${buildId}` : ''}&notice=${notice}`,
+    withDetail(
+      `/app/customer/projects/${id}?section=settings${buildId ? `&buildId=${buildId}` : ''}&notice=${notice}`,
+      refusal,
+    ),
     'replace',
   )
 }

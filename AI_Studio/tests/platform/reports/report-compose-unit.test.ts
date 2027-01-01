@@ -109,7 +109,6 @@ function finding(f: Partial<ReportFinding> & Pick<ReportFinding, "id" | "title">
 /** A builder that, like a careless one, also cites evidence of a run outside the report and repeats a finding. */
 const builder: SectionBuilder<Out> = {
     objective: () => "Check that each API call the shop makes answers as its API document says.",
-    metrics: () => ({ tests: 12, passed: 10, failed: 2 }),
     verdict: () => "problems-found",
     findings: (o) => [
         finding({ id: "f-1", title: "Placing an order answers 500", severity: "high", verified: true, confidence: "high", affected: ["POST /api/orders"], evidence: ["req:t1:1"], recommendation: claim("recommendation", "Look at the order service's error log for POST /api/orders.", [], "rules") }),
@@ -117,7 +116,7 @@ const builder: SectionBuilder<Out> = {
         finding({ id: "check:t2-again", title: "The profile answer holds a password field", severity: "critical", affected: ["GET /api/profile"], evidence: o.jobs.includes("j1") ? ["req:t2:1"] : [] }),
     ],
     sections: (o) => [
-        { id: "api-endpoints", kind: "results", title: "Endpoints", claims: [claim("fact", "GET /api/cart answered 200 as documented.", ["req:t3:1"])], findings: ["f-1", "check:t2"] },
+        { id: "api-endpoints", kind: "results", title: "Endpoints", claims: [claim("fact", "GET /api/cart answered 200 as documented.", ["req:t3:1"])] },
         { id: "own-limits", kind: "limitations", title: "Limitations", claims: [claim("fact", "Calls that change data were not sent.", o.jobs.includes("j1") ? ["req:t3:1"] : ["req:t1:1"])] },
     ],
     limitations: () => [],

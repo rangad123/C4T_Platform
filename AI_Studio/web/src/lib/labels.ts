@@ -81,7 +81,7 @@ export function jobLabel(job: Pick<Job, "status" | "error" | "mode"> & { planOnl
     // A Localization run makes no test (job-runner.ts localizationRunEnd): no "Test suite ready", no "some tests need a look".
     if (job.agentId === "localization" && (job.mode ?? "generate") === "generate") {
         if (job.status === "VALIDATING") return { label: "Checking each page in each language", tone: "info" };
-        if (job.status === "COMPLETED") return { label: "Completed, nothing to review", tone: "success" };
+        if (job.status === "COMPLETED") return { label: "Completed, no problems found", tone: "success" };
         if (job.status === "PARTIALLY_COMPLETED") {
             const missed = pagesNotChecked(job.error);
             return { label: missed ? `Finished, ${missed === 1 ? "1 page" : `${missed} pages`} not checked` : "Finished with a problem", tone: "warning" };

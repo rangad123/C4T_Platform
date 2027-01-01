@@ -87,7 +87,16 @@ describe("l10nfix-1: how a Localization run ends", () => {
         const job = await runWith(r);
         expect(job.status).toBe("COMPLETED");
         expect(job.error ?? null).toBeNull();
-        expect(outcomeOfJob(platform.repo, { type: "analyze" }, job)).toMatchObject({ status: "passed", reason: "The localization checks finished and found nothing to review." });
+        expect(outcomeOfJob(platform.repo, { type: "analyze" }, job)).toMatchObject({ status: "passed", reason: "The localization checks finished and found no problem." });
+    });
+
+    it("found only what is to consider: completed, as its report says 'no problems found'", async () => {
+        const r = clone();
+        r.findings = [{ ...r.findings[0], confidence: 0.4 }];
+        const job = await runWith(r);
+        expect([job.status, job.error ?? null]).toEqual(["COMPLETED", null]);
+        r.findings.push({ ...r.findings[0], confidence: 0.9, fingerprint: "00000000000000000000000000000009", description: "Another problem.", element: "main > p" });
+        expect((await runWith(r)).error).toBe("Every page was checked in every language: 2 findings to review.");
     });
 
     it("part of it could not be checked: partly completed, with what went wrong", async () => {

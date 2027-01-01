@@ -8,7 +8,6 @@ import { jobHelp } from "../lib/help";
 import { usePage } from "../components/Shell";
 import { hostOf, plural, relativeTime } from "../lib/format";
 import { friendlyError, isActive, jobLabel, type Tone } from "../lib/labels";
-import { isPagesCheckedNote, pagesNotChecked } from "../../../src/platform/testing-agents/rule-based.js";
 import { useDocumentTitle, useFetch } from "../lib/hooks";
 import { routes, useRoute } from "../lib/router";
 import { useCan } from "../features/auth/permissions";
@@ -16,6 +15,7 @@ import { aiProblemOf, aiReadyOf, useMyAi } from "../features/aiconfig/aiconfig";
 import { useReadiness } from "../features/runners/my-runner";
 import { RunnerNotReady } from "../features/runs/RunnerNotReady";
 import { SeeHow } from "../features/guide/SeeHow";
+import type { WorkspaceAgent, WorkspaceAnswer } from "../features/agent-workspace/workspace";
 import type { FoldersAnswer } from "../features/workspace/FoldersPage";
 import { KIND_HELP, KIND_WORDS, KindTile, PlatformMark, ProjectTags, shortAgentName, type TagAgent } from "../components/ProjectKind";
 import { AgentAvatar, type AgentId, type AgentList } from "../features/testing-agents/testing-agents";
@@ -55,6 +55,29 @@ function useCaseOutcomes(ids: string[], list: unknown): Map<string, CaseOutcomeC
     return map;
 }
 
+/** Which answer a row needs: none while one of its agents runs (the row shows the run), and a new one after each run that ends. */
+const resultKey = (p: ProjectRow): string | null => {
+    const runs = projectKind(p) === "agent" ? (p.latest_runs ?? []).filter((r) => r.agentId) : [];
+    return runs.length && !runs.some((r) => isActive(r.status)) ? runs.map((r) => `${r.jobId}:${r.status}`).join(" ") : null;
+};
+/**
+ * What the listed projects' agents found, as each project's Workspace says it (GET /projects/:id/workspace, one request each), so the
+ * list and the Workspace never disagree. Asked once per row and again only after a run ends, not with each look of the polled list.
+ * `known` is false until a row's answer is there; one that cannot be read has no agents.
+ */
+function useAgentResults(rows: ProjectRow[]): { of: (id: string) => WorkspaceAgent[]; known: (p: ProjectRow) => boolean } {
+    const [map, setMap] = useState<Map<string, { key: string; agents: WorkspaceAgent[] }>>(new Map());
+    const asked = useRef(new Map<string, string>());
+    useEffect(() => {
+        for (const p of rows) {
+            const key = resultKey(p);
+            if (!key || asked.current.get(p.id) === key) continue;
+            asked.current.set(p.id, key);
+            void api<WorkspaceAnswer>(`/projects/${p.id}/workspace`).then((w) => w.agents, () => []).then((agents) => setMap((m) => new Map(m).set(p.id, { key, agents })));
+        }
+    }, [rows]);
+    return { of: (id) => map.get(id)?.agents ?? [], known: (p) => resultKey(p) === null || map.get(p.id)?.key === resultKey(p) };
+}
 
 /** At most 40 ticks, in proportion; the rest are "waiting" because the project list only knows how many validated. */
 function projectTicks(validated: number, total: number): Tick[] {
@@ -121,16 +144,17 @@ export function Home() {
     const caseAgentIds = new Set((catalogue.data?.agents ?? []).flatMap((a) => a.projects.filter((r) => r.caseAgent).map((r) => r.id)));
     const caseIds = rows.filter((p) => caseAgentIds.has(p.id)).map((p) => p.id);
     const outcomes = useCaseOutcomes(caseIds, data);
+    const results = useAgentResults(rows);
     // Until the agents and the outcomes are known, an agent row says nothing about its state (it would flicker from "Plan ready").
     // An unread catalogue leaves the Test Case Generation projects unknown: their rows would say "Plan ready" for a project with test cases.
-    const pendingOf = (p: ProjectRow) => projectKind(p) === "agent" && (catalogue.loading || (catalogue.error !== undefined && !catalogue.data) || (caseIds.includes(p.id) && !outcomes.has(p.id)));
+    const pendingOf = (p: ProjectRow) => projectKind(p) === "agent" && (catalogue.loading || (catalogue.error !== undefined && !catalogue.data) || (caseIds.includes(p.id) && !outcomes.has(p.id)) || !results.known(p));
     const total = Array.isArray(data) ? data.length : (data?.total ?? 0);
     const filtering = showArchived || q !== "" || folder !== "all";
     // No project yet (a first visit, or someone not added to any project): the Projects page itself, with one card that says what to do.
     const firstRun = !loading && Boolean(data) && total === 0 && !filtering && page === 1;
     const folderList = folders.data?.folders ?? [];
     const pages = all ? 1 : Math.max(1, Math.ceil(total / PROJECTS_PAGE_SIZE));
-    const row = (p: ProjectRow) => <ProjectItem key={p.id} p={p} agents={agentsOf.get(p.id)} names={agentNames} outcome={outcomes.get(p.id) ?? undefined} pending={pendingOf(p)} />;
+    const row = (p: ProjectRow) => <ProjectItem key={p.id} p={p} agents={agentsOf.get(p.id)} names={agentNames} outcome={outcomes.get(p.id) ?? undefined} results={results.of(p.id)} pending={pendingOf(p)} />;
     const groups: Array<{ key: string; title: string; rows: ProjectRow[] }> =
         folder === "grouped"
             ? [...folderList.map((f) => ({ key: f.id, title: f.name, rows: rows.filter((p) => p.folder_id === f.id) })), { key: "none", title: "Not in a folder", rows: rows.filter((p) => !p.folder_id || !folderList.some((f) => f.id === p.folder_id)) }].filter((g) => g.rows.length > 0)
@@ -184,7 +208,7 @@ export function Home() {
                         <BadgeKey
                             label="the project statuses"
                             entries={rows.map((p) => {
-                                const st = pendingOf(p) ? null : rowStatus(p, outcomes.get(p.id) ?? undefined, agentsOf.get(p.id), agentNames);
+                                const st = pendingOf(p) ? null : rowStatus(p, outcomes.get(p.id) ?? undefined, agentsOf.get(p.id), agentNames, results.of(p.id));
                                 return !st ? null : "job" in st ? jobKey([st.job])[0] : { word: st.word, text: st.tip };
                             })}
                         />
@@ -338,32 +362,27 @@ const LAST_RUN_FAILED = { word: "Last run failed", tip: "The newest run stopped 
 /** A run that stopped with a problem: not one a person stopped, one that did not start, or one of drafts only. */
 const wentWrong = (r: { status: ListedRun["status"]; error: string | null }) => r.status === "FAILED" && jobLabel(r).tone === "danger";
 
-/** One agent's newest run: a word for the project's badge, and what it found. */
-function agentResult(r: ListedRun): { word: string; tip: string; tone: Tone; found?: string } {
-    const notPassed = r.checks ? r.checks.found + r.checks.unclear : 0;
-    const found = notPassed ? `${notPassed} of ${plural(r.checks!.total, "check")} did not pass` : undefined;
-    if (wentWrong(r)) return { ...LAST_RUN_FAILED, found: found ?? (r.saved ? "some results were saved" : undefined) };
+/** One agent's newest run and its result in the Workspace's own words (`a`; absent when that could not be read). */
+function agentResult(r: ListedRun, a: WorkspaceAgent | undefined): { word: string; tip: string; tone: Tone; found?: string } {
+    const found = (a?.status === "needs-input" ? a.needs.join(" ") : a?.headline) ?? undefined;
+    if (wentWrong(r)) return { ...LAST_RUN_FAILED, found };
     const job = { status: r.status, error: r.error, agentId: r.agentId ?? undefined, caseAgent: r.agentId === "test-generation" };
-    if (r.status === "FAILED" || job.caseAgent) return { word: jobLabel(job).label, tip: jobHelp(job), tone: jobLabel(job).tone };
-    if (r.status === "COMPLETED") return { word: "Nothing to fix", tip: "The newest run finished and found no problem.", tone: "success", found: r.checks ? `${plural(r.checks.total, "check")} passed` : undefined };
-    if (r.checks?.found || isPagesCheckedNote(r.error)) return { word: "Problems found", tip: "The newest run finished and found something to look at; it is listed in the project.", tone: "warning", found: found ?? /\d+ findings? to review/.exec(r.error ?? "")?.[0] };
-    const missed = pagesNotChecked(r.error);
-    return { word: "Needs a look", tip: "The newest run finished, but part of it gave no clear result; the project says which.", tone: "warning", found: missed ? `${plural(missed, "page")} not checked` : found };
+    if (a?.attention && a.status !== "not-started" && !job.caseAgent) return { word: "Needs attention", tip: "An agent found something to look at, could not test part of it, or misses something it needs; the line under the name says which.", tone: "warning", found };
+    if (r.status === "FAILED" || job.caseAgent) return { word: jobLabel(job).label, tip: jobHelp(job), tone: jobLabel(job).tone, found };
+    if (!a?.headline) return { word: "Last run finished", tip: "The newest run finished; the project says what it did.", tone: "neutral" };
+    return { word: "Nothing to fix", tip: "What the agents found last has nothing left to look at.", tone: "success", found };
 }
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** What the agents' newest runs say together: what went wrong first, each agent with something to do named. */
-function agentsStatus(p: ProjectRow, runs: ListedRun[], agents: number, names: Map<AgentId, string>): RowStatus {
+function agentsStatus(runs: ListedRun[], agents: number, names: Map<AgentId, string>, results: readonly WorkspaceAgent[]): RowStatus {
     const going = runs.find((r) => isActive(r.status));
     if (going) return { job: { status: going.status, error: null, agentId: going.agentId ?? undefined, caseAgent: going.agentId === "test-generation" } };
-    const results = runs.map((r) => ({ ...agentResult(r), name: names.get(r.agentId as AgentId) ?? r.agentId! }));
-    const failed = results.filter((r) => r.tone === "danger");
-    const todo = [...failed, ...results.filter((r) => r.tone === "warning")];
-    const worst = todo[0] ?? results[0]!;
-    // A test left from an earlier run that does not pass: the newest run alone does not make the project clean.
-    const left = p.test_count - p.validated_count;
-    if (!todo.length && left > 0 && worst.word === "Nothing to fix") return { word: "Last run passed", tip: "The newest run found no problem, but some checks of earlier runs have not passed.", tone: "neutral", line: `${left} of ${plural(p.test_count, "check")} from all runs not passing` };
+    const said = runs.map((r) => ({ ...agentResult(r, results.find((a) => a.id === r.agentId)), name: names.get(r.agentId as AgentId) ?? r.agentId! }));
+    const failed = said.filter((r) => r.tone === "danger");
+    const todo = [...failed, ...said.filter((r) => r.tone === "warning")];
+    const worst = todo[0] ?? said[0]!;
     if (agents > 1) {
         const line = todo.map((r) => `${r.name}: ${r.found && r.tone !== "danger" ? r.found : [r.word.toLowerCase(), r.found].filter(Boolean).join(", ")}`).join(" · ");
         const never = agents - runs.length;
@@ -375,12 +394,12 @@ function agentsStatus(p: ProjectRow, runs: ListedRun[], agents: number, names: M
 }
 
 /** A row's status badge (and its entry in the badge key); null for a Bug Triage project, which has no runs. */
-export function rowStatus(p: ProjectRow, outcome: CaseOutcomeCounts | undefined, agents: readonly AgentId[] = [], names: Map<AgentId, string> = new Map()): RowStatus | null {
+export function rowStatus(p: ProjectRow, outcome: CaseOutcomeCounts | undefined, agents: readonly AgentId[] = [], names: Map<AgentId, string> = new Map(), results: readonly WorkspaceAgent[] = []): RowStatus | null {
     const kind = projectKind(p);
     if (kind === "triage") return null;
     // Runs of the agents the project has now; a Test Case Generation agent alone has its own counts (`outcome`).
     const runs = (p.latest_runs ?? []).filter((r) => r.agentId && (!agents.length || agents.includes(r.agentId as AgentId)));
-    if (kind === "agent" && runs.length && !(outcome && agents.length < 2)) return agentsStatus(p, runs, Math.max(agents.length, runs.length), names);
+    if (kind === "agent" && runs.length && !(outcome && agents.length < 2)) return agentsStatus(runs, Math.max(agents.length, runs.length), names, results);
     const newest = { status: p.last_job_status!, error: p.latest_runs?.[0]?.error ?? null };
     if (p.last_job_status && wentWrong(newest) && p.last_job_mode !== "agent" && !(outcome && outcome.runs[0]?.status === "stopped")) return LAST_RUN_FAILED;
     if (outcome) return p.last_job_status ? { job: caseJob(p, outcome) } : { word: "Not explored yet", tip: CASES_NOT_EXPLORED };
@@ -401,11 +420,11 @@ function finished(p: ProjectRow, newest: { status: ListedRun["status"]; error: s
     return { job: newest };
 }
 
-function ProjectItem({ p, agents, names, outcome, pending }: { p: ProjectRow; agents: AgentId[] | undefined; names: Map<AgentId, string>; /** A Test Case Generation project's outcome. */ outcome?: CaseOutcomeCounts; /** Its state is not known yet: nothing is said about it. */ pending?: boolean }): ReactNode {
+function ProjectItem({ p, agents, names, outcome, results, pending }: { p: ProjectRow; agents: AgentId[] | undefined; names: Map<AgentId, string>; /** A Test Case Generation project's outcome. */ outcome?: CaseOutcomeCounts; /** What its agents found. */ results: WorkspaceAgent[]; /** Its state is not known yet: nothing is said about it. */ pending?: boolean }): ReactNode {
     const kind: ProjectKind = projectKind(p);
     const tagAgents: TagAgent[] | undefined = agents?.map((id) => ({ id, name: names.get(id) ?? id }));
     const cases = outcome ? { counts: caseCounts(outcome) } : null;
-    const status = pending ? null : rowStatus(p, outcome, agents, names);
+    const status = pending ? null : rowStatus(p, outcome, agents, names, results);
     // A check agent's test that does not pass is a finding: its row says what the runs found, never "20 of 28 tests passing".
     const byAgents = kind === "agent" && !pending && !cases && (p.latest_runs ?? []).some((r) => r.agentId);
     return (

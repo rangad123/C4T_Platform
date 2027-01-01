@@ -1,5 +1,8 @@
 import { requireRole } from '@/lib/auth/session'
 import { AdminListPage } from '@/components/admin/AdminListPage'
+import { Notice } from '@/components/admin/Notice'
+import { serverFetchOrNull } from '@/lib/api/server'
+import { isSuspended, SUSPENDED_NOTICE } from '@/lib/suspended-organisation'
 import { Button } from '@/components/ds/core/Button'
 import { ListFilters } from '@/components/admin/ListFilters'
 import { StatusBadge } from '@/components/admin/StatusBadge'
@@ -49,11 +52,15 @@ export default async function CustomerProjectsPage({
   const search = searchTerm(params.search)
   const page = parsePage(params.page)
 
-  const result = await loadList<ProjectRow>('projects', {
-    page,
-    limit: PAGE_SIZE,
-    query: { status, search },
-  })
+  const [result, organisations] = await Promise.all([
+    loadList<ProjectRow>('projects', {
+      page,
+      limit: PAGE_SIZE,
+      query: { status, search },
+    }),
+    serverFetchOrNull<readonly { status: string }[]>('organisations/mine'),
+  ])
+  const suspended = isSuspended(organisations?.[0])
 
   const columns: readonly TableColumn<ProjectRow>[] = [
     {
@@ -125,9 +132,13 @@ export default async function CustomerProjectsPage({
               ]}
             />
           </div>
-          <Button href="/app/customer/projects/new" variant="primary" iconLeft="plus">
-            New project
-          </Button>
+          {suspended ? (
+            <Notice code="org-suspended" notices={SUSPENDED_NOTICE} />
+          ) : (
+            <Button href="/app/customer/projects/new" variant="primary" iconLeft="plus">
+              New project
+            </Button>
+          )}
         </div>
       }
     />

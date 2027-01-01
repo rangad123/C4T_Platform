@@ -144,7 +144,7 @@ export function WriteTestDialog({ projectId, rewrite, busy, onClose, onStarted, 
                             onChange={(e) => setText(e.target.value)}
                         />
                         <div className="row">
-                            <span id="plain-help" className="t-meta" style={{ flex: 1 }}>Say what to check at the end, for example “check that the total shows $20”. We never enter payment details.</span>
+                            <span id="plain-help" className="t-meta" style={{ flex: 1 }}>Say what to check at the end, for example “check that the total shows $20”. We never use a real card number, and we pay only when the project allows tests that change data.</span>
                             <span id="plain-count" className="t-meta counter">{text.length} of {MAX_LENGTH}</span>
                         </div>
                     </div>

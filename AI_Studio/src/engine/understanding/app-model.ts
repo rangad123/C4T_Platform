@@ -128,6 +128,8 @@ export interface ApiEndpointModel {
     requiresAuth?: boolean;
     /** Seen on the wire with a cookie (a cookie-session app sends no token): it gets the no-credentials check, like a token call. */
     sentCookie?: boolean;
+    /** Seen on the wire answering a GET with an event stream (api/documented-status.ts streamingReason). */
+    stream?: true;
     source: "network" | "openapi" | "documentation";
     summary?: string;
     /** OpenAPI parameter / body detail when source = openapi. */

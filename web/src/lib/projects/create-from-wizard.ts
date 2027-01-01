@@ -3,6 +3,7 @@ import { revalidatePath } from 'next/cache'
 import { actionFetch } from '@/lib/api/action-fetch'
 import { formTrimmed } from '@/lib/form-data'
 import { ApiError } from '@/lib/api/types'
+import { refusedAsSuspended } from '@/lib/suspended-organisation'
 
 /**
  * Creating a project from the wizard, for whichever portal is asking.
@@ -215,6 +216,7 @@ export async function createProjectFromWizard(
      */
     if (status === 0) code = 'unreachable'
     else if (status === 422) code = 'invalid'
+    else if (refusedAsSuspended(error)) code = 'org-suspended'
     else if (status === 403 && message.includes('organisation')) code = 'no-org'
     else if (status === 400 && message.includes('several organisations')) code = 'many-orgs'
     else if (status === 400 && message.includes('logo')) code = 'logo'

@@ -120,6 +120,7 @@ describe('HR cancelling an employee’s leave', () => {
 
   it('may not cancel their own leave: another HR administrator has to', async () => {
     const hr = await employee(HrRole.ADMIN)
+    await employee(HrRole.ADMIN)
     const mine = await request(hr.id, -10, -9, HrLeaveRequestStatus.APPROVED)
     await expect(cancelLeaveRequestAsHr(hr.id, mine.id, hr.id)).rejects.toThrow(/another HR/i)
     expect(await statusOf(mine.id)).toBe(HrLeaveRequestStatus.APPROVED)

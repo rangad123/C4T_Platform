@@ -6,7 +6,7 @@ import { prisma } from '../../lib/prisma.js'
 import { authenticate } from '../../middleware/authenticate.js'
 import { hasPermission, isAdminSide } from '../../middleware/authorize.js'
 import { PERMISSIONS } from '../../config/permissions.js'
-import { isScopedSubAdmin, projectScope } from '../../lib/access/scopes.js'
+import { isScopedSubAdmin, liveTeamOf, projectScope } from '../../lib/access/scopes.js'
 import { validate, validatedQuery } from '../../middleware/validate.js'
 import { buildMeta, paginationQuery, toSkipTake } from '../../lib/pagination.js'
 import { BadRequestError, ForbiddenError, NotFoundError, ConflictError } from '../../lib/errors.js'
@@ -99,7 +99,7 @@ function awardScope(user: Express.AuthenticatedUser): Prisma.TesterBadgeWhereInp
   if (isScopedSubAdmin(user)) return { project: projectScope(user) }
   if (isAdminSide(user)) return {}
   if (user.role === Role.CUSTOMER) {
-    return { project: { organisation: { members: { some: { userId: user.id } } } } }
+    return { project: { organisation: liveTeamOf(user) } }
   }
   return { testerId: user.id }
 }
